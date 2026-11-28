@@ -1,15 +1,22 @@
 import { useState, useRef } from 'react';
 import { X, Phone, MapPin, TrendingUp, FileText, Clock, MessageCircle, Plus, Trash2, ChevronDown, ChevronUp, Globe } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { DATA_CONFIG, normalizeDisplayDate, detectCountry, getWhatsAppLink } from '../utils/dataConfig';
+import { DATA_CONFIG, normalizeDisplayDate, detectCountry, getWhatsAppLink, normalizeContact } from '../utils/dataConfig';
 
 import InvoiceModal from './InvoiceModal';
 
 function normC(raw) {
-  if (!raw) return '';
-  const d = String(raw).replace(/\D/g, '');
-  if (d.length === 12 && d.startsWith('91')) return d.slice(2);
-  return d.slice(-10);
+  return normalizeContact(raw);
+}
+
+function hasValidPhone(c) {
+  const n = normC(c);
+  return Boolean(n && n !== '0000000000' && n.length >= 7);
+}
+
+function isGenericName(name) {
+  const n = String(name || '').trim().toLowerCase();
+  return !n || n === 'unknown buyer' || n === 'indiamart buyer';
 }
 
 function StatPill({ label, value, color = 'var(--primary)' }) {
@@ -32,20 +39,28 @@ export default function Customer360({ customer, onClose }) {
   const noteInputRef = useRef(null);
 
   const custContact = normC(customer.contact);
+  const custHasPhone = hasValidPhone(custContact);
+  const custNameNorm = String(customer.name || '').trim().toLowerCase();
 
-  const custLeads = leads.filter(l => {
-    if (custContact && normC(l.contact) === custContact) return true;
-    if (customer.name && l.customerName === customer.name) return true;
+  const matchesCustomer = (recContact, recName) => {
+    const c = normC(recContact);
+    const recHasPhone = hasValidPhone(c);
+    // If both records have valid phones, match STRICTLY by phone number — never merge different buyers with the same name
+    if (custHasPhone && recHasPhone) {
+      return c === custContact;
+    }
+    // Only fall back to name matching when at least one side lacks a valid phone and name is non-generic
+    if (!isGenericName(custNameNorm) && String(recName || '').trim().toLowerCase() === custNameNorm) {
+      return true;
+    }
     return false;
-  });
+  };
 
-  const custInvoices = invoiceHistory.filter(inv => {
-    const c = normC(inv.customerContact || inv.contact || '');
-    const n = inv.customerName || '';
-    if (custContact && c === custContact) return true;
-    if (customer.name && n === customer.name) return true;
-    return false;
-  });
+  const custLeads = leads.filter(l => matchesCustomer(l.contact, l.customerName));
+
+  const custInvoices = invoiceHistory.filter(inv =>
+    matchesCustomer(inv.customerContact || inv.contact || '', inv.customerName || '')
+  );
 
   const totalBilled = custInvoices.reduce((s, inv) => {
     const l = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;

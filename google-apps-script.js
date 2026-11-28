@@ -770,6 +770,7 @@ function syncIndiaMartGmailLeads() {
         appendLeadToSheet_(ss, leadPayload);
         existingLeads.push({
           id: leadPayload.id,
+          date: leadPayload.date,
           contact: leadPayload.contact,
           product: leadPayload.product,
           remarks: leadPayload.remarks,
@@ -811,13 +812,14 @@ function parseIndiaMartEmail(message, options) {
   const catalogProducts = opts.catalogProducts || [];
 
   const subject = String(message.getSubject() || '').trim();
+  const fromHeader = String(message.getFrom() || '').trim();
   const plainBody = String(message.getPlainBody() || '');
   const htmlText = stripHtmlToText_(String(message.getBody() || ''));
   const combinedText = (plainBody.trim().length >= 40 ? plainBody : htmlText) || plainBody || htmlText;
   const fullSearchText = subject + '\n' + combinedText + (htmlText && htmlText !== combinedText ? '\n' + htmlText : '');
 
-  if (isNonLeadIndiaMartEmail_(subject, combinedText)) {
-    return { isLead: false, reason: 'Non-lead IndiaMART notification/promotional/OTP email' };
+  if (isNonLeadIndiaMartEmail_(subject, combinedText, fromHeader)) {
+    return { isLead: false, reason: 'Non-lead IndiaMART notification/reminder/feedback/OTP email' };
   }
 
   const lines = combinedText
@@ -829,6 +831,11 @@ function parseIndiaMartEmail(message, options) {
   const buyerEmail = extractBuyerEmail_(fullSearchText, sellerEmail);
   const queryId = extractIndiaMartQueryId_(fullSearchText);
 
+  // Never create junk leads without any valid buyer phone or email
+  if (contact === '0000000000' && !buyerEmail) {
+    return { isLead: false, reason: 'No valid buyer mobile number or email found' };
+  }
+
   // If neither a phone number, buyer email, nor query ID is found and subject lacks clear lead markers, skip safely
   const hasLeadKeywords = /\b(enquir|buylead|buy\s*lead|buyer|pns|missed\s*call|incoming\s*call|query|requirement)\b/i.test(subject + ' ' + combinedText);
   if (!hasLeadKeywords && contact === '0000000000' && !buyerEmail && !queryId) {
@@ -838,7 +845,7 @@ function parseIndiaMartEmail(message, options) {
     return { isLead: false, reason: 'Insufficient lead data in email body' };
   }
 
-  const customerName = extractBuyerName_(lines, combinedText, subject);
+  const customerName = extractBuyerName_(lines, combinedText, subject, fromHeader);
   const location = extractBuyerLocation_(lines, combinedText);
   const rawProduct = extractProductName_(lines, combinedText, subject);
   const matchedCatalog = matchCatalogProduct_(rawProduct, catalogProducts);
@@ -923,12 +930,26 @@ function stripHtmlToText_(html) {
     .trim();
 }
 
-function isNonLeadIndiaMartEmail_(subject, body) {
+function isNonLeadIndiaMartEmail_(subject, body, fromHeader) {
   const s = (subject || '').toLowerCase();
   const b = (body || '').toLowerCase();
+  const f = (fromHeader || '').toLowerCase();
+
+  // Skip IndiaMART Reminder & Feedback/Deal-confirmation emails (not new enquiries)
+  if (/indiamart\s+(?:reminder|feedback)\b/i.test(f) || /buyershelp(?:\+reply)?@indiamart\.com/i.test(f)) {
+    if (/\b(reminder|confirmed|deal\s*\?|feedback|rate your|did you close)\b/i.test(s)) {
+      return true;
+    }
+  }
+  if (/(?:^|\W)reminder\s+(?:for|about|on)\s+your\b/i.test(s)) {
+    return true;
+  }
+  if (/confirmed\s*["']?.+?["']?\s*deal\s*\?/i.test(s)) {
+    return true;
+  }
 
   // Explicit OTP / login / billing / newsletter / digest patterns
-  const nonLeadSubjectRe = /\b(otp|one time password|verification code|verify your|login alert|password reset|newsletter|webinar|renew|subscription|payment receipt|tax invoice|gst invoice|weekly summary|monthly report|account suspended|profile update|catalog score|tips to grow)\b/i;
+  const nonLeadSubjectRe = /\b(otp|one time password|verification code|verify your|login alert|password reset|newsletter|webinar|renew|subscription|payment receipt|tax invoice|gst invoice|weekly summary|monthly report|account suspended|profile update|catalog score|tips to grow|feedback|survey|rate your experience)\b/i;
   if (nonLeadSubjectRe.test(s) && !/\b(buylead|buy lead|buyer enquiry|enquiry for|missed call|pns call)\b/i.test(s)) {
     return true;
   }
@@ -1002,21 +1023,46 @@ function extractLabeledField_(lines, labelPatterns) {
   return '';
 }
 
-function extractBuyerName_(lines, body, subject) {
+function isValidBuyerNameCandidate_(name) {
+  if (!name) return false;
+  const cleaned = String(name).replace(/[\(\<].*?[\)\>]/g, '').replace(/^["']|["']$/g, '').trim();
+  if (cleaned.length < 2 || cleaned.length > 60) return false;
+  if (/indiamart|buyershelp|noreply|no-reply|support|feedback|reminder|notification|team\s+indiamart/i.test(cleaned)) return false;
+  if (/^[0-9+\-\s().]+$/.test(cleaned)) return false;
+  if (/@|https?:\/\/|www\./i.test(cleaned)) return false;
+  return true;
+}
+
+function extractBuyerName_(lines, body, subject, fromHeader) {
   const labeled = extractLabeledField_(lines, [
     'Buyer\\s*Name', 'Customer\\s*Name', 'Contact\\s*Person', 'Sender\\s*Name',
-    'Caller\\s*Name', 'Enquired\\s*By', 'Name', 'From', 'Company\\s*Name', 'Company', 'Buyer'
+    'Caller\\s*Name', 'Enquired\\s*By', 'Buyer\\s*Details', 'Name', 'From', 'Company\\s*Name', 'Company', 'Buyer'
   ]);
-  if (labeled) {
-    const cleaned = labeled.replace(/[\(\<].*?[\)\>]/g, '').trim();
-    if (cleaned && !/indiamart/i.test(cleaned) && !/^[0-9+\-\s]+$/.test(cleaned)) {
-      return cleaned;
+  if (isValidBuyerNameCandidate_(labeled)) {
+    return labeled.replace(/[\(\<].*?[\)\>]/g, '').replace(/^["']|["']$/g, '').trim();
+  }
+
+  const subjMatch = String(subject || '').match(/(?:from|by)\s+([A-Za-z][A-Za-z0-9\s.&'\-]{1,50})(?:\s+for|\s+on|\s*\-|\s*\||$)/i);
+  if (subjMatch && isValidBuyerNameCandidate_(subjMatch[1])) {
+    return subjMatch[1].trim();
+  }
+
+  // Extract display name from From header (e.g. "Azad <buyershelpdesk@indiamart.com>")
+  if (fromHeader) {
+    const fromMatch = String(fromHeader).match(/^([^<]+)<[^>]+>/);
+    if (fromMatch && isValidBuyerNameCandidate_(fromMatch[1])) {
+      return fromMatch[1].replace(/^["']|["']$/g, '').trim();
     }
   }
 
-  const subjMatch = subject.match(/(?:from|by)\s+([A-Za-z][A-Za-z0-9\s.&'\-]{2,50})(?:\s+for|\s*\-|$)/i);
-  if (subjMatch && subjMatch[1] && !/indiamart/i.test(subjMatch[1])) {
-    return subjMatch[1].trim();
+  // Fallback: look for a clean name line right before a mobile number or location line
+  for (let i = 1; i < lines.length; i++) {
+    if (/(?:\+?91[\s\-]?|0)?[6-9]\d{4}[\s\-]?\d{5}/.test(lines[i])) {
+      const prev = lines[i - 1];
+      if (prev && prev.indexOf(':') === -1 && /^[A-Za-z][A-Za-z\s.&'\-]{1,45}$/.test(prev) && isValidBuyerNameCandidate_(prev)) {
+        return prev.trim();
+      }
+    }
   }
 
   return 'IndiaMART Buyer';
@@ -1140,6 +1186,18 @@ function loadExistingLeadsState_(ss, cfg) {
     }
   };
 
+  const parseLeadTs = (tsVal, dateStr) => {
+    const n = Number(tsVal);
+    if (n && !isNaN(n) && n > 1000000000) return n;
+    if (dateStr) {
+      const s = String(dateStr).trim();
+      const dmy = s.match(/^(\d{2})-(\d{2})-(\d{4})$/);
+      const parsed = dmy ? new Date(dmy[3] + '-' + dmy[2] + '-' + dmy[1]).getTime() : new Date(s).getTime();
+      if (!isNaN(parsed)) return parsed;
+    }
+    return 0;
+  };
+
   // 1. Read from Leads sheet first
   const sheetLeads = getSheetData(ss, SHEET_NAMES.LEADS);
   sheetLeads.forEach(l => {
@@ -1147,10 +1205,11 @@ function loadExistingLeadsState_(ss, cfg) {
     trackId(l.id);
     byId[l.id] = {
       id: String(l.id),
+      date: String(l.date || ''),
       contact: normalizeIndianMobile_(l.contact) || String(l.contact || ''),
       product: String(l.product || ''),
       remarks: String(l.remarks || ''),
-      timestamp: Number(l.timestamp) || 0
+      timestamp: parseLeadTs(l.timestamp, l.date)
     };
   });
 
@@ -1172,13 +1231,15 @@ function loadExistingLeadsState_(ss, cfg) {
       docs.forEach(doc => {
         const fields = doc.fields || {};
         const docId = (fields.id && fields.id.stringValue) || doc.name.split('/').pop();
+        const docDate = (fields.date && fields.date.stringValue) || '';
         trackId(docId);
         byId[docId] = {
           id: docId,
+          date: docDate,
           contact: normalizeIndianMobile_(fields.contact && fields.contact.stringValue) || (fields.contact && fields.contact.stringValue) || '',
           product: (fields.product && fields.product.stringValue) || '',
           remarks: (fields.remarks && fields.remarks.stringValue) || '',
-          timestamp: Number((fields.timestamp && (fields.timestamp.doubleValue || fields.timestamp.integerValue)) || 0)
+          timestamp: parseLeadTs(fields.timestamp && (fields.timestamp.doubleValue || fields.timestamp.integerValue), docDate)
         };
       });
       pageToken = json.nextPageToken || '';
@@ -1206,9 +1267,15 @@ function findDuplicateLead_(existingLeads, newLead) {
       return ex;
     }
     if (newContact && ex.contact === newContact) {
+      const sameDate = ex.date && newLead.date && ex.date === newLead.date;
       const timeDiff = Math.abs((newLead.timestamp || 0) - (ex.timestamp || 0));
+      // Within 48 hours (or same calendar date), never create a duplicate lead for the same buyer mobile
+      // (prevents manual IM001 + Gmail alert, or reminder + enquiry, or catalog-named vs [NEW] duplicates)
+      if (sameDate || timeDiff <= DUPLICATE_WINDOW_MS) {
+        return ex;
+      }
       const exProductNorm = String(ex.product || '').replace(/^\[NEW\]\s*/i, '').trim().toLowerCase();
-      if (timeDiff <= DUPLICATE_WINDOW_MS && exProductNorm === newProductNorm) {
+      if (exProductNorm === newProductNorm || newProductNorm === 'indiamart enquiry') {
         return ex;
       }
     }

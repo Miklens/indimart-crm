@@ -135,6 +135,11 @@ function repairMergedLeads() {
         return;
       }
       if (seenPhones[phone]) {
+        // Idempotency guard: skip leads that were already split in a previous run
+        if (String(l.remarks || '').includes('[REPAIR]')) {
+          Logger.log('SKIP (already repaired): ' + l.id + ' (' + l.customerName + ')');
+          return;
+        }
         // This lead's phone was already claimed by an earlier (older) lead → needs new ID
         needsNewId.push(l);
       } else {

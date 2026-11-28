@@ -135,18 +135,43 @@ export default function Leads() {
     setPickerLead(null);
   };
 
+  /**
+   * Quoted-field-aware CSV line parser.
+   * Handles fields like "Smith, John" and mixed quoting.
+   */
+  const parseCSVLine = (line) => {
+    const result = [];
+    let cur = '';
+    let inQ = false;
+    for (let i = 0; i < line.length; i++) {
+      if (line[i] === '"') {
+        // Handle escaped double-quotes ("") inside quoted fields
+        if (inQ && line[i + 1] === '"') { cur += '"'; i++; }
+        else { inQ = !inQ; }
+      } else if (line[i] === ',' && !inQ) {
+        result.push(cur.trim());
+        cur = '';
+      } else {
+        cur += line[i];
+      }
+    }
+    result.push(cur.trim());
+    return result;
+  };
+
   const handleImportCSV = (e) => {
     const file = e.target.files[0];
     if (!file) return;
     const reader = new FileReader();
     reader.onload = (ev) => {
-      const lines = ev.target.result.split('\n').filter(Boolean);
-      const headers = lines[0].split(',').map(h => h.replace(/"/g, '').trim().toLowerCase());
+      // Handle both \r\n (Windows) and \n (Unix) line endings
+      const lines = ev.target.result.split(/\r?\n/).filter(Boolean);
+      const headers = parseCSVLine(lines[0]).map(h => h.replace(/"/g, '').trim().toLowerCase());
       let imported = 0;
       lines.slice(1).forEach(line => {
-        const vals = line.split(',').map(v => v.replace(/"/g, '').trim());
+        const vals = parseCSVLine(line);
         const row = {};
-        headers.forEach((h, i) => row[h] = vals[i] || '');
+        headers.forEach((h, i) => row[h] = (vals[i] || '').replace(/^"|"$/g, '').trim());
         if (!row.customername && !row['customer name']) return;
         addLead({
           customerName: row.customername || row['customer name'] || '',
@@ -170,12 +195,8 @@ export default function Leads() {
     reader.readAsText(file);
   };
 
-  const normC = (raw) => {
-    if (!raw) return '';
-    const d = String(raw).replace(/\D/g, '');
-    if (d.length === 12 && d.startsWith('91')) return d.slice(2);
-    return d.slice(-10);
-  };
+  // normC is imported as normalizeContact from dataConfig — no local duplicate needed
+  const normC = (raw) => normalizeContact(raw);
 
   const leadCountsByContact = {};
   leads.forEach(l => {

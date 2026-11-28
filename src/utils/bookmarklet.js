@@ -467,6 +467,22 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
       return '0000000000';
     }
 
+    /* ── Phone / name helpers — defined ONCE here, used inside the card loop below ── */
+    var normalizePhone = function(c) {
+      return String(c || '').replace(/\\D/g, '').slice(-10);
+    };
+    var hasValidPhone = function(c) {
+      if (!c) return false;
+      var str = String(c).trim();
+      if (str === '0000000000') return false;
+      var digits = str.replace(/\\D/g, '');
+      return digits.length >= 7 && digits !== '0000000000';
+    };
+    var isGenericName = function(n) {
+      var norm = String(n || '').trim().toLowerCase();
+      return !norm || norm === 'unknown buyer' || norm === 'indiamart buyer';
+    };
+
     document.getElementById('start-sync-btn').onclick = async function() {
       var btn = document.getElementById('start-sync-btn');
       btn.disabled = true;
@@ -668,21 +684,7 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
             syncStatus = 'New Enquiry';
           }
 
-          /* Strict lead matching: never merge buyers with different valid phone numbers or generic fallback names */
-          var normalizePhone = function(c) {
-            return String(c || '').replace(/\\D/g, '').slice(-10);
-          };
-          var hasValidPhone = function(c) {
-            if (!c) return false;
-            var str = String(c).trim();
-            if (str === '0000000000') return false;
-            var digits = str.replace(/\\D/g, '');
-            return digits.length >= 7 && digits !== '0000000000';
-          };
-          var isGenericName = function(n) {
-            var norm = String(n || '').trim().toLowerCase();
-            return !norm || norm === 'unknown buyer' || norm === 'indiamart buyer';
-          };
+          /* Strict lead matching: helpers hoisted above the card loop — using them here */
           var incomingHasPhone = hasValidPhone(contact);
           var incomingPhoneNorm = normalizePhone(contact);
           var incomingNameNorm = String(customerName || '').trim().toLowerCase();

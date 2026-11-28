@@ -223,6 +223,9 @@ export function AppProvider({ children }) {
   const [currentSection, setCurrentSection] = useState('dashboard');
   const unsubLeadsRef = useRef(null);
   const unsubInvoicesRef = useRef(null);
+  // Ref-based ID counter: always tracks the highest IM-number seen across Firestore pushes,
+  // preventing collisions when leads arrive via listener while addLead() is also called.
+  const nextLeadNumRef = useRef(1);
 
   // ── Helpers ───────────────────────────────────────────────────────────────
   const persist = useCallback((key, value) => {
@@ -259,6 +262,12 @@ export function AppProvider({ children }) {
       persist('indimart_leads', fsLeads);
       setLeadsLoaded(true);
       updateSyncStatus('connected', 'Live ✓');
+      // Keep the ref-based counter in sync with real-time Firestore leads
+      const maxNum = fsLeads.reduce((m, l) => {
+        const n = parseInt((l.id || '').replace('IM', ''));
+        return (!isNaN(n) && n > m) ? n : m;
+      }, 0);
+      if (maxNum + 1 > nextLeadNumRef.current) nextLeadNumRef.current = maxNum + 1;
     });
 
     // Invoices listener
@@ -314,7 +323,14 @@ export function AppProvider({ children }) {
         const isQuoted = DATA_CONFIG.getStatusGroupStatuses('quoted').includes(l.status);
         const hasPayment = l.paymentStatus !== 'Pending' || l.paymentReceivedAmount > 0;
         
-        if (isWon || isQuoted || hasPayment) {
+        // Guard: never auto-demote leads whose status was manually set by the user
+        // (e.g. cash deals without an invoice) or newly auto-synced Gmail leads.
+        const isAutoSyncedNewLead = (
+          l.source === 'IndiaMART Gmail' &&
+          ['New Enquiry', 'Contacted'].includes(l.status)
+        );
+
+        if ((isWon || isQuoted || hasPayment) && !isAutoSyncedNewLead && !l.manualStatus) {
           needsUpdate = true;
           let newStatus = l.status;
           
@@ -426,8 +442,12 @@ export function AppProvider({ children }) {
   // ── Lead operations ───────────────────────────────────────────────────────
   const addLead = useCallback((leadData) => {
     setLeads(prev => {
-      const lastNum = prev.filter(l => l.id?.startsWith('IM'))
+      // Use ref-based counter to avoid ID collisions with concurrent Firestore listener updates.
+      // Falls back to scanning prev state as a safety net for the first call before ref is seeded.
+      const maxFromPrev = prev.filter(l => l.id?.startsWith('IM'))
         .map(l => parseInt(l.id.replace('IM', ''))).filter(n => !isNaN(n)).sort((a, b) => b - a)[0] || 0;
+      if (maxFromPrev + 1 > nextLeadNumRef.current) nextLeadNumRef.current = maxFromPrev + 1;
+      const idNum = nextLeadNumRef.current++;
       const resolvedStatus = leadData.status || 'New Enquiry';
       const newLead = {
         paymentStatus: 'Pending', paymentReceivedAmount: 0, transactionId: '',
@@ -435,7 +455,7 @@ export function AppProvider({ children }) {
         customerFeedback: '', customerRating: '',
         ...leadData,
         contact: normalizeContact(leadData.contact || ''),
-        id: 'IM' + (lastNum + 1).toString().padStart(3, '0'),
+        id: 'IM' + idNum.toString().padStart(3, '0'),
         status: resolvedStatus,
         orderValue: parseFloat(leadData.orderValue) || 0,
         timestamp: Date.now(),
@@ -449,10 +469,12 @@ export function AppProvider({ children }) {
   }, [persist, fbEnabled]);
 
   const updateLead = useCallback((id, updates) => {
-    // Normalize contact if being updated
-    const normalizedUpdates = updates.contact
-      ? { ...updates, contact: normalizeContact(updates.contact) }
-      : updates;
+    // Normalize contact if being updated; mark manualStatus when status is explicitly edited
+    const normalizedUpdates = {
+      ...updates,
+      ...(updates.contact !== undefined ? { contact: normalizeContact(updates.contact) } : {}),
+      ...(updates.status !== undefined ? { manualStatus: true } : {}),
+    };
 
     setLeads(prev => {
       const updated = prev.map(l => l.id === id ? { ...l, ...normalizedUpdates } : l);
@@ -489,7 +511,7 @@ export function AppProvider({ children }) {
         const extra = {};
         if (newStatus === 'Material Dispatched' && !l.dispatchDate) extra.dispatchDate = new Date().toISOString().split('T')[0];
         if (newStatus === 'Material Reached' && !l.materialReachedDate) extra.materialReachedDate = new Date().toISOString().split('T')[0];
-        return { ...l, status: newStatus, history, ...extra };
+        return { ...l, status: newStatus, manualStatus: true, history, ...extra };
       });
       persist('indimart_leads', updated);
       const lead = updated.find(l => l.id === id);

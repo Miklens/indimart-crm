@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { Plus, Search, Eye, FileText, Edit3, Trash2, MessageCircle, Filter, Upload, FolderPlus, Link, X, LayoutGrid, List, Phone, MapPin, Calendar, CheckCircle } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
-import { DATA_CONFIG, normalizeDisplayDate, getWhatsAppLink, detectCountry } from '../utils/dataConfig';
+import { DATA_CONFIG, normalizeDisplayDate, getWhatsAppLink, detectCountry, normalizeContact } from '../utils/dataConfig';
 import LeadModal from '../components/LeadModal';
 import LeadDetails from '../components/LeadDetails';
 import ProductPicker from '../components/ProductPicker';
@@ -200,7 +200,7 @@ export default function Leads() {
 
   const leadCountsByContact = {};
   leads.forEach(l => {
-    const key = normC(l.contact) || l.customerName?.trim();
+    const key = normC(l.contact) || String(l.customerName || '').trim();
     if (key) {
       leadCountsByContact[key] = (leadCountsByContact[key] || 0) + 1;
     }
@@ -209,7 +209,7 @@ export default function Leads() {
     invoiceHistory
       .filter(inv => {
         const l = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
-        return l.paymentStatus !== 'Paid';
+        return l && l.paymentStatus !== 'Paid';
       })
       .map(inv => {
         const lead = DATA_CONFIG.getLeadForInvoice(inv, leads);
@@ -220,7 +220,7 @@ export default function Leads() {
 
   const filtered = leads.filter(l => {
     const s = search.toLowerCase();
-    const matchSearch = !search || l.customerName?.toLowerCase().includes(s) || l.product?.toLowerCase().includes(s) || (l.contact || '').includes(s) || l.id?.toLowerCase().includes(s) || l.trackingId?.toLowerCase().includes(s);
+    const matchSearch = !search || String(l.customerName || '').toLowerCase().includes(s) || String(l.product || '').toLowerCase().includes(s) || String(l.contact || '').includes(s) || String(l.id || '').toLowerCase().includes(s) || String(l.trackingId || '').toLowerCase().includes(s);
     const matchStatus = statusFilter === 'all' || DATA_CONFIG.getStatusGroupStatuses(statusFilter).includes(l.status);
     const matchSource = sourceFilter === 'all' || l.source === sourceFilter;
     let matchTab = true;
@@ -376,7 +376,7 @@ export default function Leads() {
                     color: '#fff', fontWeight: 800, fontSize: '0.85rem', flexShrink: 0,
                     boxShadow: '0 2px 8px rgba(0,0,0,0.2)'
                   }}>
-                    {(lead.customerName || 'U')[0].toUpperCase()}
+                    {(String(lead.customerName || 'U').trim()[0] || 'U').toUpperCase()}
                   </div>
                   <div style={{ minWidth: 0 }}>
                     <div 
@@ -529,7 +529,7 @@ export default function Leads() {
                           color: '#fff', fontWeight: 800, fontSize: '0.78rem', flexShrink: 0,
                           boxShadow: '0 2px 8px rgba(0,0,0,0.2)'
                         }}>
-                          {(lead.customerName || 'U')[0].toUpperCase()}
+                          {(String(lead.customerName || 'U').trim()[0] || 'U').toUpperCase()}
                         </div>
                         <div>
                           <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.35rem' }}>
@@ -541,7 +541,7 @@ export default function Leads() {
                               {lead.customerName}
                             </span>
                             {(() => {
-                              const key = normC(lead.contact) || lead.customerName?.trim();
+                              const key = normC(lead.contact) || String(lead.customerName || '').trim();
                               const count = leadCountsByContact[key] || 1;
                               if (count > 1) {
                                 return (
@@ -565,7 +565,7 @@ export default function Leads() {
                           <span style={{ fontWeight: 600, fontSize: '0.84rem' }}>{lead.product}</span>
                           {!lead.linkedProduct && !lead.productList?.length && lead.product && (
                             <div style={{ display: 'flex', gap: '0.2rem' }}>
-                              {!products.some(p => p.name === lead.product.trim()) && (
+                              {!products.some(p => p.name === String(lead.product || '').trim()) && (
                                 <button 
                                   type="button"
                                   className="btn-icon" 

@@ -22,6 +22,238 @@ const SHEET_NAMES = {
   SYNC_LOG: 'SyncLog'
 };
 
+// ─── MERGED-LEAD REPAIR TOOL ─────────────────────────────────────────────────
+
+/**
+ * STEP 1 — AUDIT: Scan Firestore + Leads sheet for leads that were incorrectly
+ * merged due to the same-name bug (different buyers with the same name collapsed
+ * into one IMxxx lead). Logs a report to the SyncLog sheet and returns a JSON
+ * summary you can inspect in the Execution Log.
+ *
+ * Run this FIRST (dry-run). No data is changed.
+ */
+function auditMergedLeads() {
+  const cfg = getGmailSyncConfig_();
+  if (!cfg.projectId) {
+    throw new Error('FIREBASE_PROJECT_ID not configured. Run configureGmailSync() first.');
+  }
+
+  const firestoreLeads = loadFirestoreLeadsRaw_(cfg);
+  Logger.log('Total Firestore leads loaded: ' + firestoreLeads.length);
+
+  // Group by customerName (case-insensitive, trimmed), ignore generic names
+  const byName = {};
+  firestoreLeads.forEach(l => {
+    const name = String(l.customerName || '').trim().toLowerCase();
+    if (!name || name === 'unknown buyer' || name === 'indiamart buyer') return;
+    if (!byName[name]) byName[name] = [];
+    byName[name].push(l);
+  });
+
+  const suspicious = [];
+  Object.keys(byName).forEach(name => {
+    const group = byName[name];
+    // A "merge problem" = multiple distinct valid phones mapped to the same name,
+    // yet they all share the SAME IMxxx ID (over-merge), OR different IMxxx IDs
+    // but we want to flag same-name groups with different phones for manual review.
+    const phones = [...new Set(group.map(l => normalizeIndianMobile_(l.contact)).filter(p => p && p !== '0000000000'))];
+    if (phones.length > 1) {
+      // Different phones for same name → at least some were incorrectly skipped/merged
+      suspicious.push({ name, ids: group.map(l => l.id), phones, count: group.length });
+    } else if (group.length > 1 && phones.length <= 1) {
+      // Same name, same (or no) phone, multiple IDs → might be duplicate entries
+      suspicious.push({ name, ids: group.map(l => l.id), phones, count: group.length, note: 'same-phone or no-phone duplicates' });
+    }
+  });
+
+  Logger.log('Suspicious groups: ' + suspicious.length);
+  Logger.log(JSON.stringify(suspicious, null, 2));
+
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAMES.SYNC_LOG);
+  if (sheet) {
+    sheet.appendRow([new Date().toISOString(), 'AUDIT_MERGED_LEADS', '', suspicious.length + ' suspicious groups', JSON.stringify(suspicious)]);
+  }
+
+  return { success: true, totalLeads: firestoreLeads.length, suspiciousGroups: suspicious.length, groups: suspicious };
+}
+
+/**
+ * STEP 2 — REPAIR: For each group of leads sharing the same customerName but
+ * different valid phone numbers, keeps the OLDEST lead (lowest IMxxx number) as-is
+ * and creates NEW sequential IMxxx documents for the remaining leads so each buyer
+ * gets their own distinct entry. The original merged document is NOT deleted so no
+ * invoice links are broken — a note is appended to its remarks field instead.
+ *
+ * Run ONLY after reviewing auditMergedLeads() output.
+ */
+function repairMergedLeads() {
+  const cfg = getGmailSyncConfig_();
+  if (!cfg.projectId) {
+    throw new Error('FIREBASE_PROJECT_ID not configured. Run configureGmailSync() first.');
+  }
+
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const firestoreLeads = loadFirestoreLeadsRaw_(cfg);
+  const allLeads = firestoreLeads.slice();
+
+  // Calculate nextIdNum from all existing IDs
+  let nextIdNum = 1;
+  allLeads.forEach(l => {
+    const m = String(l.id || '').match(/^IM(\d+)$/);
+    if (m) {
+      const n = parseInt(m[1], 10);
+      if (!isNaN(n) && n >= nextIdNum) nextIdNum = n + 1;
+    }
+  });
+
+  const byName = {};
+  allLeads.forEach(l => {
+    const name = String(l.customerName || '').trim().toLowerCase();
+    if (!name || name === 'unknown buyer' || name === 'indiamart buyer') return;
+    if (!byName[name]) byName[name] = [];
+    byName[name].push(l);
+  });
+
+  let repairedCount = 0;
+  const repairs = [];
+
+  Object.keys(byName).forEach(name => {
+    const group = byName[name];
+    // Find leads with distinct valid phones
+    const seenPhones = {};
+    const needsNewId = [];
+    // Sort by IMxxx number ascending — oldest ID keeps its slot
+    group.sort((a, b) => {
+      const na = parseInt((String(a.id || '').match(/^IM(\d+)$/)||['','0'])[1], 10);
+      const nb = parseInt((String(b.id || '').match(/^IM(\d+)$/)||['','0'])[1], 10);
+      return na - nb;
+    });
+    group.forEach(l => {
+      const phone = normalizeIndianMobile_(l.contact);
+      if (!phone || phone === '0000000000') {
+        seenPhones['__no_phone__' + l.id] = l.id; // unique key so it's kept
+        return;
+      }
+      if (seenPhones[phone]) {
+        // This lead's phone was already claimed by an earlier (older) lead → needs new ID
+        needsNewId.push(l);
+      } else {
+        seenPhones[phone] = l.id;
+      }
+    });
+
+    needsNewId.forEach(original => {
+      const newId = 'IM' + String(nextIdNum++).padStart(3, '0');
+      // Build the new corrected lead document
+      const newLead = Object.assign({}, original, {
+        id: newId,
+        remarks: (original.remarks ? original.remarks + ' | ' : '') + '[REPAIR] Split from ' + original.id + ' due to same-name merge bug',
+        updatedAt: new Date().toISOString()
+      });
+
+      // Write new document to Firestore
+      const fsRes = pushLeadToFirestore_(cfg, newLead);
+      if (!fsRes.ok) {
+        Logger.log('ERROR creating new lead ' + newId + ': HTTP ' + fsRes.code + ' ' + fsRes.body);
+        return;
+      }
+
+      // Annotate the original merged document so it's not reprocessed
+      const annotated = Object.assign({}, original, {
+        remarks: (original.remarks ? original.remarks + ' | ' : '') + '[REPAIR] Phone ' + normalizeIndianMobile_(original.contact) + ' split to ' + newId,
+        updatedAt: new Date().toISOString()
+      });
+      pushLeadToFirestore_(cfg, annotated);
+
+      // Append new lead row to Leads sheet
+      appendLeadToSheet_(ss, newLead);
+
+      logAction('REPAIR_SPLIT', original.id, newId, 'Split "' + original.customerName + '" phone ' + normalizeIndianMobile_(original.contact) + ' → new ID ' + newId);
+      repairs.push({ original: original.id, newId, customerName: original.customerName, contact: normalizeIndianMobile_(original.contact) });
+      repairedCount++;
+    });
+  });
+
+  Logger.log('Repaired: ' + repairedCount + ' leads split');
+  Logger.log(JSON.stringify(repairs, null, 2));
+
+  return { success: true, repairedCount, repairs };
+}
+
+/**
+ * Load all Firestore leads as raw objects (no sheet fallback) for the repair tools.
+ */
+function loadFirestoreLeadsRaw_(cfg) {
+  const leads = [];
+  try {
+    let pageToken = '';
+    let pages = 0;
+    do {
+      let url = 'https://firestore.googleapis.com/v1/projects/' + encodeURIComponent(cfg.projectId) +
+        '/databases/(default)/documents/leads?pageSize=500';
+      if (cfg.apiKey) url += '&key=' + encodeURIComponent(cfg.apiKey);
+      if (pageToken) url += '&pageToken=' + encodeURIComponent(pageToken);
+
+      const res = UrlFetchApp.fetch(url, { method: 'get', muteHttpExceptions: true });
+      if (res.getResponseCode() < 200 || res.getResponseCode() >= 300) break;
+
+      const json = JSON.parse(res.getContentText() || '{}');
+      (json.documents || []).forEach(doc => {
+        const f = doc.fields || {};
+        const getStr = (k) => (f[k] && (f[k].stringValue !== undefined ? f[k].stringValue : '')) || '';
+        const getNum = (k) => Number((f[k] && (f[k].doubleValue !== undefined ? f[k].doubleValue : f[k].integerValue !== undefined ? f[k].integerValue : 0)) || 0);
+        const getArr = (k) => {
+          if (!f[k] || !f[k].arrayValue || !f[k].arrayValue.values) return [];
+          return f[k].arrayValue.values.map(v => {
+            if (!v.mapValue || !v.mapValue.fields) return {};
+            const mv = v.mapValue.fields;
+            const obj = {};
+            Object.keys(mv).forEach(mk => {
+              obj[mk] = mv[mk].stringValue !== undefined ? mv[mk].stringValue :
+                        mv[mk].doubleValue !== undefined ? mv[mk].doubleValue : '';
+            });
+            return obj;
+          });
+        };
+        leads.push({
+          id: getStr('id') || doc.name.split('/').pop(),
+          date: getStr('date'),
+          customerName: getStr('customerName'),
+          contact: getStr('contact'),
+          gst: getStr('gst'),
+          product: getStr('product'),
+          city: getStr('city'),
+          state: getStr('state'),
+          status: getStr('status'),
+          paymentStatus: getStr('paymentStatus'),
+          paymentReceivedAmount: getNum('paymentReceivedAmount'),
+          transactionId: getStr('transactionId'),
+          orderValue: getNum('orderValue'),
+          dispatchDate: getStr('dispatchDate'),
+          dispatchMethod: getStr('dispatchMethod'),
+          trackingId: getStr('trackingId'),
+          materialReachedDate: getStr('materialReachedDate'),
+          followUpDate: getStr('followUpDate'),
+          lostReason: getStr('lostReason'),
+          remarks: getStr('remarks'),
+          customerFeedback: getStr('customerFeedback'),
+          customerRating: getStr('customerRating'),
+          source: getStr('source'),
+          timestamp: getNum('timestamp'),
+          history: getArr('history'),
+          productList: getArr('productList'),
+          updatedAt: getStr('updatedAt')
+        });
+      });
+      pageToken = json.nextPageToken || '';
+      pages++;
+    } while (pageToken && pages < 20);
+  } catch (e) {
+    Logger.log('Error loading Firestore leads: ' + e.message);
+  }
+  return leads;
+}
+
 // ─── SETUP ──────────────────────────────────────────────────────────────────── 
 
 function setupSheets() {

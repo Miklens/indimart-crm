@@ -618,7 +618,7 @@ export default function Settings() {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: '0.75rem' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <span style={{ width: 8, height: 8, borderRadius: '50%', background: fbConfigured ? '#10b981' : '#64748b', display: 'inline-block' }} />
-            <span style={{ color: fbConfigured ? '#10b981' : '#64748b' }}>Firebase {fbConfigured ? `● ON — reads & writes go to Firestore (${getStoredFirebaseConfig()?.projectId})` : '○ OFF — not connected'}</span>
+            <span style={{ color: fbConfigured ? '#10b981' : '#64748b' }}>Firebase {fbConfigured ? `● ON — reads & writes go to Firestore (${activeConfig?.projectId || 'configured'})` : '○ OFF — not connected'}</span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <span style={{ width: 8, height: 8, borderRadius: '50%', background: gsUrl ? '#3b82f6' : '#64748b', display: 'inline-block' }} />

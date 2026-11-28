@@ -78,3 +78,16 @@ export async function gsTestConnection(gsUrl) {
   if (!data.success) throw new Error(data.error || 'Test failed');
   return true;
 }
+
+/**
+ * Trigger an immediate Gmail → Firestore + Google Sheets lead sync in Apps Script.
+ */
+export async function gsTriggerGmailSync(gsUrl) {
+  const u = new URL(gsUrl);
+  u.searchParams.set('action', 'syncGmailLeads');
+  const res = await fetch(u.toString());
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const data = await res.json();
+  if (!data.success) throw new Error(data.error || 'Gmail sync failed');
+  return data;
+}

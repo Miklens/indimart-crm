@@ -1,10 +1,11 @@
 import { useState, useRef, useEffect } from 'react';
-import { Save, Upload, X, Wifi, Download, Upload as UploadIcon, RefreshCw, Trash2, Flame, CheckCircle, AlertCircle, Settings2, Eye, EyeOff, Bookmark } from 'lucide-react';
+import { Save, Upload, X, Wifi, Download, Upload as UploadIcon, RefreshCw, Trash2, Flame, CheckCircle, AlertCircle, Settings2, Eye, EyeOff, Bookmark, Mail, ChevronDown, ChevronUp } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { getStoredFirebaseConfig, clearFirebaseConfig, reinitFirebase, isFirebaseConfigured, getFirebaseConfig } from '../firebase';
 import { DATA_CONFIG, normalizeDisplayDate } from '../utils/dataConfig';
 import MigrationWizard from '../components/MigrationWizard';
 import { generateBookmarkletCode } from '../utils/bookmarklet';
+import { gsTriggerGmailSync } from '../services/gsBackupService';
 
 export default function Settings() {
   const { companySettings, saveSettings, gsUrl, saveGsUrl, autoSyncEnabled, toggleAutoSync, testConnection, pullFromSheets, pushToSheets, fullSync, clearLocalCache, isSyncing, showBanner, leads, invoiceHistory, products, importCompleteData, messageTemplates } = useApp();
@@ -21,6 +22,9 @@ export default function Settings() {
   const [fbForm, setFbForm] = useState(() => getStoredFirebaseConfig() || { apiKey: '', authDomain: '', projectId: '', storageBucket: '', messagingSenderId: '', appId: '' });
   const [fbSecrets, setFbSecrets] = useState({});
   const [fbSaving, setFbSaving] = useState(false);
+  const [gmailSyncing, setGmailSyncing] = useState(false);
+  const [gmailSyncStatus, setGmailSyncStatus] = useState(null);
+  const [showGmailSetup, setShowGmailSetup] = useState(false);
 
   const activeConfig = fbConfigured ? getFirebaseConfig() : null;
 
@@ -75,6 +79,26 @@ export default function Settings() {
     saveGsUrl(localGsUrl);
     await testConnection(localGsUrl);
     setTestingConn(false);
+  };
+
+  const handleGmailSyncNow = async () => {
+    const targetUrl = (localGsUrl || gsUrl || '').trim();
+    if (!targetUrl) {
+      showBanner('❌ Paste and save your Google Apps Script Web App URL above first.', 'error');
+      return;
+    }
+    setGmailSyncing(true);
+    setGmailSyncStatus(null);
+    try {
+      const res = await gsTriggerGmailSync(targetUrl);
+      setGmailSyncStatus({ type: 'success', ...res });
+      showBanner(`✅ Gmail sync complete: ${res.synced || 0} new lead(s) synced (${res.scanned || 0} scanned, ${res.skipped || 0} skipped).`, 'success');
+    } catch (err) {
+      setGmailSyncStatus({ type: 'error', message: err.message });
+      showBanner('❌ Gmail sync failed: ' + err.message, 'error');
+    } finally {
+      setGmailSyncing(false);
+    }
   };
 
   const exportData = async () => {
@@ -899,6 +923,75 @@ export default function Settings() {
           ) : (
             <div style={{ padding: '1rem', background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.25)', borderRadius: '0.5rem', fontSize: '0.8rem', color: '#fca5a5' }}>
               ⚠️ Please configure and connect your **Firebase Database** above first to enable the IndiaMART Bookmarklet generator.
+            </div>
+          )}
+        </div>
+
+        {/* Mobile Auto-Sync (Gmail) */}
+        <div className="glass-card" style={{ gridColumn: '1 / -1', border: gsUrl ? '1px solid rgba(16,185,129,0.3)' : '1px solid var(--glass-border)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.5rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+            <h3 style={{ margin: 0, fontSize: '1rem', color: 'var(--primary)', display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Mail size={16} /> Mobile Auto-Sync (Gmail)
+              <span style={{ fontSize: '0.68rem', fontWeight: 400, color: '#10b981', background: 'rgba(16,185,129,0.1)', border: '1px solid rgba(16,185,129,0.3)', borderRadius: 4, padding: '1px 6px' }}>HANDS-FREE · 5 MIN TRIGGER</span>
+            </h3>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => setShowGmailSetup(v => !v)}
+              style={{ fontSize: '0.75rem', padding: '0.35rem 0.7rem' }}
+            >
+              {showGmailSetup ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+              {showGmailSetup ? ' Hide Setup Guide' : ' Setup Instructions'}
+            </button>
+          </div>
+          <p style={{ margin: '0 0 1rem', fontSize: '0.78rem', color: 'var(--text-dim)', lineHeight: 1.45 }}>
+            Automatically captures IndiaMART enquiry, BuyLead, and PNS call alert emails from Gmail every 5 minutes via Google Apps Script and pushes them live to Firebase Firestore + Google Sheets.
+          </p>
+
+          <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={handleGmailSyncNow}
+              disabled={gmailSyncing || !(localGsUrl || gsUrl)}
+              style={{ background: 'linear-gradient(135deg,#10b981,#059669)', border: 'none' }}
+            >
+              <RefreshCw size={14} className={gmailSyncing ? 'spin' : ''} />
+              {gmailSyncing ? ' Syncing Gmail...' : ' Sync Gmail Leads Now'}
+            </button>
+            {!(localGsUrl || gsUrl) && (
+              <span style={{ fontSize: '0.75rem', color: '#f59e0b' }}>
+                ⚠️ Save your Google Apps Script Web App URL in the Google Sheets card above to enable manual sync.
+              </span>
+            )}
+          </div>
+
+          {gmailSyncStatus && (
+            <div style={{
+              marginTop: '0.85rem',
+              padding: '0.65rem 0.9rem',
+              borderRadius: '0.5rem',
+              fontSize: '0.78rem',
+              background: gmailSyncStatus.type === 'success' ? 'rgba(16,185,129,0.1)' : 'rgba(239,68,68,0.1)',
+              border: `1px solid ${gmailSyncStatus.type === 'success' ? 'rgba(16,185,129,0.3)' : 'rgba(239,68,68,0.3)'}`,
+              color: gmailSyncStatus.type === 'success' ? '#34d399' : '#fca5a5'
+            }}>
+              {gmailSyncStatus.type === 'success'
+                ? `✅ Scanned: ${gmailSyncStatus.scanned || 0} · Synced: ${gmailSyncStatus.synced || 0} · Skipped: ${gmailSyncStatus.skipped || 0} · Errors: ${gmailSyncStatus.errors || 0}`
+                : `❌ ${gmailSyncStatus.message}`}
+            </div>
+          )}
+
+          {showGmailSetup && (
+            <div style={{ marginTop: '1rem', background: 'rgba(0,0,0,0.18)', padding: '1rem', borderRadius: '0.5rem', border: '1px solid var(--glass-border)' }}>
+              <h4 style={{ margin: '0 0 0.5rem 0', fontSize: '0.82rem', color: '#10b981' }}>One-time Apps Script Setup:</h4>
+              <ol style={{ fontSize: '0.76rem', color: 'var(--text-dim)', paddingLeft: '1.25rem', margin: 0, lineHeight: 1.65 }}>
+                <li>Open your Google Sheet → <strong>Extensions → Apps Script</strong> and paste the updated <code>google-apps-script.js</code>.</li>
+                <li>In Apps Script, run <code>configureGmailSync('{activeConfig?.projectId || 'YOUR_FIREBASE_PROJECT_ID'}', '{companySettings.mobile || 'YOUR_10_DIGIT_MOBILE'}')</code> once to save your Firebase Project ID in Script Properties.</li>
+                <li>Run <code>testGmailParser()</code> once and authorize <strong>Gmail</strong> + <strong>External Requests</strong> permissions when prompted. Check <em>Execution Log</em> to verify parsed leads.</li>
+                <li>Run <code>installGmailSyncTrigger()</code> once to start the automatic 5-minute background sync.</li>
+                <li>Click <strong>Deploy → Manage deployments → Edit → New version → Deploy</strong> so the <em>Sync Gmail Leads Now</em> button works from this app.</li>
+              </ol>
             </div>
           )}
         </div>

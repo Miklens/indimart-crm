@@ -126,6 +126,9 @@ function doGet(e) {
       case 'getSettings': 
         result = { success: true, settings: getSettingsData(SpreadsheetApp.getActiveSpreadsheet(), SHEET_NAMES.SETTINGS) }; 
         break;
+      case 'syncGmailLeads':
+        result = syncIndiaMartGmailLeads();
+        break;
       default:
         result = { success: false, error: 'Unknown GET action: ' + action };
     }
@@ -324,4 +327,703 @@ function logAction(action, recordId, id, details) {
     const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAMES.SYNC_LOG);
     if (sheet) sheet.appendRow([new Date().toISOString(), action, recordId, 'OK', details]);
   } catch (e) { }
+}
+
+// ─── GMAIL → FIRESTORE + SHEETS AUTO-SYNC ───────────────────────────────────
+
+const GMAIL_SYNC_LABEL = 'CRM-Synced';
+const GMAIL_SYNC_QUERY = '(from:indiamart.com OR from:buyers@indiamart.com OR from:enquiries@indiamart.com) (subject:"Enquiry" OR subject:"BuyLead" OR subject:"Lead" OR subject:"Call" OR subject:"Query") -label:CRM-Synced newer_than:7d';
+const GMAIL_MAX_THREADS_PER_RUN = 30;
+const DUPLICATE_WINDOW_MS = 48 * 60 * 60 * 1000;
+
+/**
+ * Store Firebase & Seller config in Script Properties (not hardcoded).
+ * Run once from the Apps Script editor, e.g.:
+ *   configureGmailSync('your-firebase-project-id', '7813805264');
+ */
+function configureGmailSync(projectId, sellerMobile, apiKey) {
+  const props = PropertiesService.getScriptProperties();
+  if (projectId) props.setProperty('FIREBASE_PROJECT_ID', String(projectId).trim());
+  if (sellerMobile !== undefined && sellerMobile !== null) {
+    props.setProperty('SELLER_MOBILE', normalizeIndianMobile_(String(sellerMobile)) || String(sellerMobile).trim());
+  }
+  if (apiKey !== undefined && apiKey !== null) {
+    props.setProperty('FIREBASE_API_KEY', String(apiKey).trim());
+  }
+  Logger.log('Gmail Sync configured: ' + JSON.stringify(getGmailSyncConfig_()));
+  return { success: true, config: getGmailSyncConfig_() };
+}
+
+function getGmailSyncConfig_() {
+  const props = PropertiesService.getScriptProperties();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const settings = getSettingsData(ss, SHEET_NAMES.SETTINGS);
+
+  const projectId = (props.getProperty('FIREBASE_PROJECT_ID') || settings.firebaseProjectId || '').trim();
+  const apiKey = (props.getProperty('FIREBASE_API_KEY') || settings.firebaseApiKey || '').trim();
+  const rawSellerMobile = props.getProperty('SELLER_MOBILE') || settings.mobile || '';
+  const sellerMobile = normalizeIndianMobile_(String(rawSellerMobile));
+  const sellerEmail = String(settings.email || '').trim().toLowerCase();
+
+  return { projectId, apiKey, sellerMobile, sellerEmail };
+}
+
+/**
+ * Install a 5-minute time-driven trigger for syncIndiaMartGmailLeads().
+ * Removes any existing triggers for the same handler first to prevent duplicates.
+ */
+function installGmailSyncTrigger() {
+  removeGmailSyncTrigger();
+  ScriptApp.newTrigger('syncIndiaMartGmailLeads')
+    .timeBased()
+    .everyMinutes(5)
+    .create();
+  logAction('TRIGGER_INSTALL', 'syncIndiaMartGmailLeads', '', 'Installed 5-minute Gmail sync trigger');
+  return { success: true, intervalMinutes: 5 };
+}
+
+/**
+ * Remove all time-driven triggers for syncIndiaMartGmailLeads().
+ */
+function removeGmailSyncTrigger() {
+  const triggers = ScriptApp.getProjectTriggers();
+  let removed = 0;
+  triggers.forEach(t => {
+    if (t.getHandlerFunction() === 'syncIndiaMartGmailLeads') {
+      ScriptApp.deleteTrigger(t);
+      removed++;
+    }
+  });
+  if (removed > 0) {
+    logAction('TRIGGER_REMOVE', 'syncIndiaMartGmailLeads', '', 'Removed ' + removed + ' trigger(s)');
+  }
+  return { success: true, removed };
+}
+
+/**
+ * Dry-run helper: parses the 5 most recent IndiaMART emails and logs output
+ * without writing to Firestore/Sheets or applying Gmail labels.
+ */
+function testGmailParser() {
+  const cfg = getGmailSyncConfig_();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const catalogProducts = getSheetData(ss, SHEET_NAMES.PRODUCTS);
+  const threads = GmailApp.search('from:indiamart.com', 0, 5);
+  const results = [];
+
+  threads.forEach(thread => {
+    const messages = thread.getMessages();
+    const lastMsg = messages[messages.length - 1];
+    const parsed = parseIndiaMartEmail(lastMsg, {
+      sellerMobile: cfg.sellerMobile,
+      sellerEmail: cfg.sellerEmail,
+      catalogProducts: catalogProducts
+    });
+    results.push({
+      subject: lastMsg.getSubject(),
+      from: lastMsg.getFrom(),
+      date: lastMsg.getDate().toISOString(),
+      parsed: parsed
+    });
+  });
+
+  Logger.log(JSON.stringify(results, null, 2));
+  return results;
+}
+
+/**
+ * Main Gmail → Firestore + Google Sheets auto-sync entry point.
+ * Called by time-driven trigger every 5 minutes or manually via doGet (?action=syncGmailLeads).
+ */
+function syncIndiaMartGmailLeads() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) {
+    return { success: false, error: 'Another Gmail sync is already in progress.' };
+  }
+
+  try {
+    const cfg = getGmailSyncConfig_();
+    if (!cfg.projectId) {
+      const msg = 'FIREBASE_PROJECT_ID is not configured. Run configureGmailSync(projectId, sellerMobile) in Apps Script.';
+      logAction('GMAIL_SYNC_ERROR', 'config', '', msg);
+      return { success: false, error: msg };
+    }
+
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const label = getOrCreateGmailLabel_(GMAIL_SYNC_LABEL);
+    const threads = GmailApp.search(GMAIL_SYNC_QUERY, 0, GMAIL_MAX_THREADS_PER_RUN);
+
+    if (!threads || threads.length === 0) {
+      return { success: true, scanned: 0, synced: 0, skipped: 0, errors: 0 };
+    }
+
+    const catalogProducts = getSheetData(ss, SHEET_NAMES.PRODUCTS);
+    const existingState = loadExistingLeadsState_(ss, cfg);
+    const existingLeads = existingState.leads;
+    let nextIdNum = existingState.nextIdNum;
+
+    let scanned = 0;
+    let synced = 0;
+    let skipped = 0;
+    let errors = 0;
+    const details = [];
+
+    for (let t = 0; t < threads.length; t++) {
+      const thread = threads[t];
+      const messages = thread.getMessages();
+      let threadHasWriteError = false;
+
+      for (let m = 0; m < messages.length; m++) {
+        const message = messages[m];
+        scanned++;
+
+        const parsed = parseIndiaMartEmail(message, {
+          sellerMobile: cfg.sellerMobile,
+          sellerEmail: cfg.sellerEmail,
+          catalogProducts: catalogProducts
+        });
+
+        if (!parsed.isLead) {
+          skipped++;
+          logAction('SKIPPED', 'gmail', '', parsed.reason + ' | Subject: ' + (message.getSubject() || ''));
+          details.push({ status: 'SKIPPED', reason: parsed.reason, subject: message.getSubject() });
+          continue;
+        }
+
+        const dupLead = findDuplicateLead_(existingLeads, parsed.lead);
+        if (dupLead) {
+          skipped++;
+          logAction('SKIPPED', dupLead.id || 'duplicate', '', 'Duplicate lead (' + parsed.lead.contact + ' / ' + parsed.lead.product + ')');
+          details.push({ status: 'SKIPPED', reason: 'Duplicate of ' + (dupLead.id || 'existing lead'), contact: parsed.lead.contact });
+          continue;
+        }
+
+        const docId = 'IM' + String(nextIdNum++).padStart(3, '0');
+        const leadPayload = Object.assign({}, parsed.lead, { id: docId });
+
+        const fsRes = pushLeadToFirestore_(cfg, leadPayload);
+        if (!fsRes.ok) {
+          errors++;
+          threadHasWriteError = true;
+          logAction('ERROR', docId, '', 'Firestore PATCH failed (' + fsRes.code + '): ' + fsRes.body);
+          details.push({ status: 'ERROR', docId: docId, error: 'Firestore HTTP ' + fsRes.code });
+          continue;
+        }
+
+        appendLeadToSheet_(ss, leadPayload);
+        existingLeads.push({
+          id: leadPayload.id,
+          contact: leadPayload.contact,
+          product: leadPayload.product,
+          remarks: leadPayload.remarks,
+          timestamp: leadPayload.timestamp
+        });
+
+        synced++;
+        logAction('GMAIL_SYNC', docId, '', 'Synced ' + leadPayload.customerName + ' (' + leadPayload.contact + ') - ' + leadPayload.product);
+        details.push({ status: 'SYNCED', docId: docId, customerName: leadPayload.customerName, contact: leadPayload.contact, product: leadPayload.product });
+      }
+
+      // Only label the thread if all lead writes succeeded so failed writes retry automatically
+      if (!threadHasWriteError) {
+        thread.addLabel(label);
+      }
+    }
+
+    return { success: true, scanned: scanned, synced: synced, skipped: skipped, errors: errors, details: details };
+  } catch (err) {
+    logAction('GMAIL_SYNC_ERROR', 'syncIndiaMartGmailLeads', '', err.message);
+    return { success: false, error: err.message };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function getOrCreateGmailLabel_(name) {
+  return GmailApp.getUserLabelByName(name) || GmailApp.createLabel(name);
+}
+
+/**
+ * Parse an IndiaMART notification email (Direct Enquiry, Consumed BuyLead, or PNS Call alert).
+ * Returns { isLead: true, lead: {...}, queryId: '...' } or { isLead: false, reason: '...' }.
+ */
+function parseIndiaMartEmail(message, options) {
+  const opts = options || {};
+  const sellerMobile = opts.sellerMobile || '';
+  const sellerEmail = opts.sellerEmail || '';
+  const catalogProducts = opts.catalogProducts || [];
+
+  const subject = String(message.getSubject() || '').trim();
+  const plainBody = String(message.getPlainBody() || '');
+  const htmlText = stripHtmlToText_(String(message.getBody() || ''));
+  const combinedText = (plainBody.trim().length >= 40 ? plainBody : htmlText) || plainBody || htmlText;
+  const fullSearchText = subject + '\n' + combinedText + (htmlText && htmlText !== combinedText ? '\n' + htmlText : '');
+
+  if (isNonLeadIndiaMartEmail_(subject, combinedText)) {
+    return { isLead: false, reason: 'Non-lead IndiaMART notification/promotional/OTP email' };
+  }
+
+  const lines = combinedText
+    .split(/\r?\n/)
+    .map(l => l.replace(/\s+/g, ' ').trim())
+    .filter(l => l.length > 0);
+
+  const contact = extractBuyerMobile_(fullSearchText, sellerMobile);
+  const buyerEmail = extractBuyerEmail_(fullSearchText, sellerEmail);
+  const queryId = extractIndiaMartQueryId_(fullSearchText);
+
+  // If neither a phone number, buyer email, nor query ID is found and subject lacks clear lead markers, skip safely
+  const hasLeadKeywords = /\b(enquir|buylead|buy\s*lead|buyer|pns|missed\s*call|incoming\s*call|query|requirement)\b/i.test(subject + ' ' + combinedText);
+  if (!hasLeadKeywords && contact === '0000000000' && !buyerEmail && !queryId) {
+    return { isLead: false, reason: 'No buyer contact or lead indicators found' };
+  }
+  if (contact === '0000000000' && !buyerEmail && !queryId && lines.length < 3) {
+    return { isLead: false, reason: 'Insufficient lead data in email body' };
+  }
+
+  const customerName = extractBuyerName_(lines, combinedText, subject);
+  const location = extractBuyerLocation_(lines, combinedText);
+  const rawProduct = extractProductName_(lines, combinedText, subject);
+  const matchedCatalog = matchCatalogProduct_(rawProduct, catalogProducts);
+
+  let displayProduct = rawProduct || 'IndiaMART Enquiry';
+  let productPrice = 0;
+  let productGst = '5';
+  let productHsn = '';
+
+  if (matchedCatalog) {
+    displayProduct = matchedCatalog.name;
+    productPrice = parseFloat(matchedCatalog.price) || 0;
+    productGst = String(matchedCatalog.gst || '5');
+    productHsn = String(matchedCatalog.hsn || '');
+  } else if (displayProduct && displayProduct !== 'IndiaMART Enquiry' && displayProduct.indexOf('[NEW]') !== 0) {
+    displayProduct = '[NEW] ' + displayProduct;
+  }
+
+  const buyerMessage = extractBuyerMessage_(lines, combinedText);
+  const remarkParts = [];
+  if (buyerMessage) remarkParts.push(buyerMessage);
+  if (subject) remarkParts.push('Subject: ' + subject);
+  if (buyerEmail) remarkParts.push('Email: ' + buyerEmail);
+  if (queryId) remarkParts.push('Query ID: ' + queryId);
+  const remarks = remarkParts.join(' | ');
+
+  const msgDate = message.getDate() || new Date();
+  const tz = Session.getScriptTimeZone() || 'Asia/Kolkata';
+  const formattedDate = Utilities.formatDate(msgDate, tz, 'yyyy-MM-dd');
+  const timestamp = msgDate.getTime();
+  const nowTs = Date.now();
+
+  return {
+    isLead: true,
+    queryId: queryId,
+    lead: {
+      date: formattedDate,
+      customerName: customerName,
+      contact: contact,
+      gst: '',
+      product: displayProduct,
+      city: location.city,
+      state: location.state,
+      status: 'New Enquiry',
+      followUpDate: '',
+      orderValue: productPrice,
+      remarks: remarks,
+      source: 'IndiaMART Gmail',
+      timestamp: timestamp,
+      productList: [{
+        name: displayProduct,
+        qty: 1,
+        price: productPrice,
+        gst: productGst,
+        hsn: productHsn
+      }],
+      history: [{
+        status: 'New Enquiry',
+        timestamp: nowTs
+      }],
+      updatedAt: new Date(nowTs).toISOString()
+    }
+  };
+}
+
+function stripHtmlToText_(html) {
+  if (!html) return '';
+  return html
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<(br|\/p|\/div|\/tr|\/li|\/h[1-6])\b[^>]*>/gi, '\n')
+    .replace(/<td\b[^>]*>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n\s*\n+/g, '\n')
+    .trim();
+}
+
+function isNonLeadIndiaMartEmail_(subject, body) {
+  const s = (subject || '').toLowerCase();
+  const b = (body || '').toLowerCase();
+
+  // Explicit OTP / login / billing / newsletter / digest patterns
+  const nonLeadSubjectRe = /\b(otp|one time password|verification code|verify your|login alert|password reset|newsletter|webinar|renew|subscription|payment receipt|tax invoice|gst invoice|weekly summary|monthly report|account suspended|profile update|catalog score|tips to grow)\b/i;
+  if (nonLeadSubjectRe.test(s) && !/\b(buylead|buy lead|buyer enquiry|enquiry for|missed call|pns call)\b/i.test(s)) {
+    return true;
+  }
+  if (/\b(your otp is|use otp|verification code is)\b/i.test(b) && !/\b(buyer|enquir|buylead)\b/i.test(b)) {
+    return true;
+  }
+  return false;
+}
+
+function normalizeIndianMobile_(raw) {
+  if (!raw) return '';
+  const digits = String(raw).replace(/[^0-9]/g, '');
+  if (digits.length < 10) return '';
+  const last10 = digits.slice(-10);
+  return /^[6-9]\d{9}$/.test(last10) ? last10 : '';
+}
+
+function extractBuyerMobile_(text, sellerMobile) {
+  if (!text) return '0000000000';
+  const sellerLast10 = normalizeIndianMobile_(sellerMobile);
+  // Match +91 / 91 / 0 prefixed or bare 10-digit Indian mobile numbers, allowing spaces or hyphens
+  const regex = /(?:\+?91[\s\-]?|0)?([6-9]\d{4}[\s\-]?\d{5}|[6-9]\d{2}[\s\-]?\d{3}[\s\-]?\d{4})\b/g;
+  let match;
+  while ((match = regex.exec(text)) !== null) {
+    const candidate = normalizeIndianMobile_(match[1]);
+    if (candidate && candidate !== sellerLast10) {
+      return candidate;
+    }
+  }
+  return '0000000000';
+}
+
+function extractBuyerEmail_(text, sellerEmail) {
+  if (!text) return '';
+  const matches = text.match(/[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}/g) || [];
+  for (let i = 0; i < matches.length; i++) {
+    const email = matches[i].toLowerCase();
+    if (email === sellerEmail) continue;
+    if (email.indexOf('indiamart.com') !== -1) continue;
+    if (/^(noreply|no-reply|donotreply|mailer|support|info|notifications?)@/i.test(email)) continue;
+    return email;
+  }
+  return '';
+}
+
+function extractIndiaMartQueryId_(text) {
+  if (!text) return '';
+  const m = text.match(/(?:Query\s*ID|Lead\s*ID|Enquiry\s*ID|Ref(?:erence)?\s*(?:No|ID)|IM\s*ID)\s*[:#\-]?\s*([A-Z0-9\-]{5,30})/i);
+  return m ? m[1].trim() : '';
+}
+
+function extractLabeledField_(lines, labelPatterns) {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    for (let p = 0; p < labelPatterns.length; p++) {
+      const re = new RegExp('^(?:' + labelPatterns[p] + ')\\s*[:\\-]\\s*(.+)$', 'i');
+      const m = line.match(re);
+      if (m && m[1] && m[1].trim()) {
+        return m[1].trim();
+      }
+      // Handle label on one line, value on next line
+      const bareRe = new RegExp('^(?:' + labelPatterns[p] + ')\\s*[:\\-]?$', 'i');
+      if (bareRe.test(line) && i + 1 < lines.length) {
+        const nextVal = lines[i + 1].trim();
+        if (nextVal && nextVal.indexOf(':') === -1) {
+          return nextVal;
+        }
+      }
+    }
+  }
+  return '';
+}
+
+function extractBuyerName_(lines, body, subject) {
+  const labeled = extractLabeledField_(lines, [
+    'Buyer\\s*Name', 'Customer\\s*Name', 'Contact\\s*Person', 'Sender\\s*Name',
+    'Caller\\s*Name', 'Enquired\\s*By', 'Name', 'From', 'Company\\s*Name', 'Company', 'Buyer'
+  ]);
+  if (labeled) {
+    const cleaned = labeled.replace(/[\(\<].*?[\)\>]/g, '').trim();
+    if (cleaned && !/indiamart/i.test(cleaned) && !/^[0-9+\-\s]+$/.test(cleaned)) {
+      return cleaned;
+    }
+  }
+
+  const subjMatch = subject.match(/(?:from|by)\s+([A-Za-z][A-Za-z0-9\s.&'\-]{2,50})(?:\s+for|\s*\-|$)/i);
+  if (subjMatch && subjMatch[1] && !/indiamart/i.test(subjMatch[1])) {
+    return subjMatch[1].trim();
+  }
+
+  return 'IndiaMART Buyer';
+}
+
+function extractProductName_(lines, body, subject) {
+  const labeled = extractLabeledField_(lines, [
+    'Product\\s*Name', 'Enquired\\s*(?:Product|For)', 'Product\\s*Required',
+    'Requirement\\s*For', 'Looking\\s*For', 'Query\\s*For', 'Product', 'Item'
+  ]);
+  if (labeled && labeled.length > 1) {
+    return labeled;
+  }
+
+  const subjMatch = subject.match(/(?:Enquiry|BuyLead|Buy\s*Lead|Query|Requirement|Call)\s*(?:for|on|regarding|:)\s*(.+?)(?:\s+from\s+|\s*\|\s*|$)/i);
+  if (subjMatch && subjMatch[1] && subjMatch[1].trim().length > 2) {
+    return subjMatch[1].trim();
+  }
+
+  return 'IndiaMART Enquiry';
+}
+
+function extractBuyerLocation_(lines, body) {
+  const indianStates = [
+    'andhra pradesh', 'arunachal pradesh', 'assam', 'bihar', 'chhattisgarh', 'goa', 'gujarat',
+    'haryana', 'himachal pradesh', 'jharkhand', 'karnataka', 'kerala', 'madhya pradesh',
+    'maharashtra', 'manipur', 'meghalaya', 'mizoram', 'nagaland', 'odisha', 'punjab',
+    'rajasthan', 'sikkim', 'tamil nadu', 'telangana', 'tripura', 'uttar pradesh',
+    'uttarakhand', 'west bengal', 'delhi', 'chandigarh', 'puducherry', 'jammu and kashmir', 'ladakh'
+  ];
+
+  let city = extractLabeledField_(lines, ['City', 'Buyer\\s*City']);
+  let state = extractLabeledField_(lines, ['State', 'Buyer\\s*State']);
+  if (city || state) {
+    return { city: city, state: state };
+  }
+
+  const locLine = extractLabeledField_(lines, ['Location', 'Address', 'Place', 'Buyer\\s*Location']);
+  const candidates = locLine ? [locLine].concat(lines) : lines;
+
+  for (let i = 0; i < candidates.length; i++) {
+    const line = candidates[i];
+    if (line.indexOf(',') !== -1) {
+      const parts = line.split(',').map(p => p.trim()).filter(p => {
+        const low = p.toLowerCase();
+        return low && low !== 'india' && !/^\d{6}$/.test(low) && low.indexOf('india -') !== 0 && !/^\d+$/.test(low);
+      });
+      if (parts.length >= 2) {
+        const lastPart = parts[parts.length - 1];
+        const stateFound = indianStates.find(s => lastPart.toLowerCase().indexOf(s) !== -1);
+        if (stateFound) {
+          state = lastPart;
+          city = parts[parts.length - 2] || '';
+          break;
+        }
+      }
+    }
+  }
+
+  return { city: city, state: state };
+}
+
+function extractBuyerMessage_(lines, body) {
+  const labeled = extractLabeledField_(lines, [
+    'Buyer\\s*Message', 'Requirement\\s*Details', 'Requirement', 'Message', 'Description', 'Enquiry\\s*Details', 'Query'
+  ]);
+  if (labeled) return labeled.slice(0, 300);
+  return '';
+}
+
+function matchCatalogProduct_(productName, catalogProducts) {
+  if (!productName || !Array.isArray(catalogProducts) || catalogProducts.length === 0) return null;
+  const cleanFn = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9\s]/g, '').split(/\s+/).filter(w => w.length > 2);
+  const scrapedTokens = cleanFn(productName);
+  const cleanScraped = String(productName).toLowerCase().replace(/[^a-z0-9]/g, '');
+
+  let bestScore = 0;
+  let matched = null;
+
+  for (let i = 0; i < catalogProducts.length; i++) {
+    const item = catalogProducts[i];
+    if (!item || !item.name) continue;
+    const catalogTokens = cleanFn(item.name);
+    const intersection = scrapedTokens.filter(t => catalogTokens.indexOf(t) !== -1);
+    const unionMap = {};
+    scrapedTokens.forEach(t => { unionMap[t] = true; });
+    catalogTokens.forEach(t => { unionMap[t] = true; });
+    const unionSize = Object.keys(unionMap).length;
+    const jaccard = unionSize > 0 ? (intersection.length / unionSize) : 0;
+
+    const cleanCatalog = String(item.name).toLowerCase().replace(/[^a-z0-9]/g, '');
+    let contain = 0;
+    if (cleanScraped && cleanCatalog && (cleanScraped.indexOf(cleanCatalog) !== -1 || cleanCatalog.indexOf(cleanScraped) !== -1)) {
+      contain = 0.6;
+    }
+
+    const score = Math.max(jaccard, contain);
+    if (score >= 0.4 && score > bestScore) {
+      bestScore = score;
+      matched = item;
+    }
+  }
+  return matched;
+}
+
+/**
+ * Load existing leads from Firestore REST API (primary) and Leads sheet (fallback/merge)
+ * to support duplicate detection and collision-free IM<number> ID generation.
+ */
+function loadExistingLeadsState_(ss, cfg) {
+  const byId = {};
+  let nextIdNum = 1;
+
+  const trackId = (id) => {
+    const m = String(id || '').match(/^IM(\d+)$/);
+    if (m) {
+      const num = parseInt(m[1], 10);
+      if (!isNaN(num) && num >= nextIdNum) {
+        nextIdNum = num + 1;
+      }
+    }
+  };
+
+  // 1. Read from Leads sheet first
+  const sheetLeads = getSheetData(ss, SHEET_NAMES.LEADS);
+  sheetLeads.forEach(l => {
+    if (!l || !l.id) return;
+    trackId(l.id);
+    byId[l.id] = {
+      id: String(l.id),
+      contact: normalizeIndianMobile_(l.contact) || String(l.contact || ''),
+      product: String(l.product || ''),
+      remarks: String(l.remarks || ''),
+      timestamp: Number(l.timestamp) || 0
+    };
+  });
+
+  // 2. Read from Firestore REST API (source of truth)
+  try {
+    let pageToken = '';
+    let pages = 0;
+    do {
+      let url = 'https://firestore.googleapis.com/v1/projects/' + encodeURIComponent(cfg.projectId) +
+        '/databases/(default)/documents/leads?pageSize=500';
+      if (cfg.apiKey) url += '&key=' + encodeURIComponent(cfg.apiKey);
+      if (pageToken) url += '&pageToken=' + encodeURIComponent(pageToken);
+
+      const res = UrlFetchApp.fetch(url, { method: 'get', muteHttpExceptions: true });
+      if (res.getResponseCode() < 200 || res.getResponseCode() >= 300) break;
+
+      const json = JSON.parse(res.getContentText() || '{}');
+      const docs = json.documents || [];
+      docs.forEach(doc => {
+        const fields = doc.fields || {};
+        const docId = (fields.id && fields.id.stringValue) || doc.name.split('/').pop();
+        trackId(docId);
+        byId[docId] = {
+          id: docId,
+          contact: normalizeIndianMobile_(fields.contact && fields.contact.stringValue) || (fields.contact && fields.contact.stringValue) || '',
+          product: (fields.product && fields.product.stringValue) || '',
+          remarks: (fields.remarks && fields.remarks.stringValue) || '',
+          timestamp: Number((fields.timestamp && (fields.timestamp.doubleValue || fields.timestamp.integerValue)) || 0)
+        };
+      });
+      pageToken = json.nextPageToken || '';
+      pages++;
+    } while (pageToken && pages < 10);
+  } catch (e) {
+    Logger.log('Firestore lead list fallback to sheet only: ' + e.message);
+  }
+
+  return {
+    leads: Object.keys(byId).map(k => byId[k]),
+    nextIdNum: nextIdNum
+  };
+}
+
+function findDuplicateLead_(existingLeads, newLead) {
+  const newContact = normalizeIndianMobile_(newLead.contact);
+  const newProductNorm = String(newLead.product || '').replace(/^\[NEW\]\s*/i, '').trim().toLowerCase();
+  const queryIdMatch = String(newLead.remarks || '').match(/Query ID:\s*([A-Z0-9\-]+)/i);
+  const newQueryId = queryIdMatch ? queryIdMatch[1].toLowerCase() : '';
+
+  for (let i = 0; i < existingLeads.length; i++) {
+    const ex = existingLeads[i];
+    if (newQueryId && ex.remarks && ex.remarks.toLowerCase().indexOf(newQueryId) !== -1) {
+      return ex;
+    }
+    if (newContact && ex.contact === newContact) {
+      const timeDiff = Math.abs((newLead.timestamp || 0) - (ex.timestamp || 0));
+      const exProductNorm = String(ex.product || '').replace(/^\[NEW\]\s*/i, '').trim().toLowerCase();
+      if (timeDiff <= DUPLICATE_WINDOW_MS && exProductNorm === newProductNorm) {
+        return ex;
+      }
+    }
+  }
+  return null;
+}
+
+function toFirestoreValue_(val) {
+  if (typeof val === 'string') return { stringValue: val };
+  if (typeof val === 'number') return { doubleValue: val };
+  if (Array.isArray(val)) {
+    return {
+      arrayValue: {
+        values: val.map(item => {
+          const itemFields = {};
+          Object.keys(item).forEach(k => {
+            const v = item[k];
+            itemFields[k] = typeof v === 'number' ? { doubleValue: v } : { stringValue: String(v) };
+          });
+          return { mapValue: { fields: itemFields } };
+        })
+      }
+    };
+  }
+  return { stringValue: String(val === undefined || val === null ? '' : val) };
+}
+
+function pushLeadToFirestore_(cfg, leadPayload) {
+  const patchFieldsList = [
+    'id', 'date', 'customerName', 'contact', 'product', 'status',
+    'followUpDate', 'orderValue', 'remarks', 'state', 'city',
+    'source', 'timestamp', 'productList', 'history'
+  ];
+
+  const firestoreFields = {};
+  patchFieldsList.forEach(k => {
+    firestoreFields[k] = toFirestoreValue_(leadPayload[k]);
+  });
+
+  const maskParams = patchFieldsList.map(f => 'updateMask.fieldPaths=' + encodeURIComponent(f)).join('&');
+  let patchUrl = 'https://firestore.googleapis.com/v1/projects/' + encodeURIComponent(cfg.projectId) +
+    '/databases/(default)/documents/leads/' + encodeURIComponent(leadPayload.id) + '?' + maskParams;
+  if (cfg.apiKey) {
+    patchUrl += '&key=' + encodeURIComponent(cfg.apiKey);
+  }
+
+  const patchDocName = 'projects/' + cfg.projectId + '/databases/(default)/documents/leads/' + leadPayload.id;
+  const response = UrlFetchApp.fetch(patchUrl, {
+    method: 'patch',
+    contentType: 'application/json',
+    payload: JSON.stringify({ name: patchDocName, fields: firestoreFields }),
+    muteHttpExceptions: true
+  });
+
+  const code = response.getResponseCode();
+  return {
+    ok: code >= 200 && code < 300,
+    code: code,
+    body: response.getContentText()
+  };
+}
+
+function appendLeadToSheet_(ss, leadPayload) {
+  let sheet = ss.getSheetByName(SHEET_NAMES.LEADS);
+  if (!sheet) return;
+  const leadsHeaders = [
+    'id', 'date', 'customerName', 'contact', 'gst', 'product', 'city', 'state',
+    'status', 'paymentStatus', 'paymentReceivedAmount', 'transactionId', 'orderValue',
+    'dispatchDate', 'dispatchMethod', 'trackingId', 'materialReachedDate',
+    'followUpDate', 'lostReason', 'remarks', 'customerFeedback', 'customerRating',
+    'source', 'timestamp', 'history', 'productList', 'updatedAt'
+  ];
+  const row = leadsHeaders.map(h => safeCellValue(leadPayload[h]));
+  sheet.appendRow(row);
 }

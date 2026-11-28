@@ -580,7 +580,8 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
             continue;
           }
 
-          var uniqueKey = customerName.toLowerCase() + '_' + formattedDate;
+          var cardSnippet = (card.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 80).toLowerCase();
+          var uniqueKey = customerName.toLowerCase() + '_' + formattedDate + '_' + cardSnippet;
           if (processedUniqueKeys.has(uniqueKey)) {
             continue;
           }
@@ -667,10 +668,33 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
             syncStatus = 'New Enquiry';
           }
 
-          /* Match existing lead: by phone number first, or if phone is 0000000000 by buyer name */
-          var existing = existingLeads.find(function(l) { 
-            if (contact && contact !== '0000000000' && l.contact === contact) return true;
-            if (l.customerName && customerName && l.customerName.toLowerCase() === customerName.toLowerCase()) return true;
+          /* Strict lead matching: never merge buyers with different valid phone numbers or generic fallback names */
+          var normalizePhone = function(c) {
+            return String(c || '').replace(/\\D/g, '').slice(-10);
+          };
+          var hasValidPhone = function(c) {
+            if (!c) return false;
+            var str = String(c).trim();
+            if (str === '0000000000') return false;
+            var digits = str.replace(/\\D/g, '');
+            return digits.length >= 7 && digits !== '0000000000';
+          };
+          var isGenericName = function(n) {
+            var norm = String(n || '').trim().toLowerCase();
+            return !norm || norm === 'unknown buyer' || norm === 'indiamart buyer';
+          };
+          var incomingHasPhone = hasValidPhone(contact);
+          var incomingPhoneNorm = normalizePhone(contact);
+          var incomingNameNorm = String(customerName || '').trim().toLowerCase();
+
+          var existing = existingLeads.find(function(l) {
+            var existingHasPhone = hasValidPhone(l.contact);
+            if (incomingHasPhone && existingHasPhone) {
+              return normalizePhone(l.contact) === incomingPhoneNorm;
+            }
+            if (!isGenericName(customerName) && l.customerName) {
+              return String(l.customerName).trim().toLowerCase() === incomingNameNorm;
+            }
             return false;
           });
           var docId = existing ? existing.id : 'IM' + String(nextIdNum++).padStart(3, '0');

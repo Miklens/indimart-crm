@@ -8,8 +8,9 @@ import {
   fsSetProduct, fsDeleteProduct, fsGetProducts,
   fsSetTemplate, fsDeleteTemplate, fsGetTemplates,
   fsGetSettings, fsSetSettings, fsGetMaxInvoiceNumber,
+  fsSetMeta, fsListenMeta,
 } from '../services/firestoreService';
-import { scheduleGsBackup, gsTestConnection, gsPullAll, gsSyncFirebaseConfig } from '../services/gsBackupService';
+import { scheduleGsBackup, gsTestConnection, gsPullAll, gsSyncFirebaseConfig, gsTriggerGmailSync } from '../services/gsBackupService';
 
 const AppContext = createContext(null);
 
@@ -230,9 +231,20 @@ export function AppProvider({ children }) {
   const [syncStatus, setSyncStatus] = useState({ status: fbEnabled ? 'syncing' : 'idle', text: fbEnabled ? 'Connecting...' : 'No Firebase' });
   const [syncBanner, setSyncBanner] = useState(null);
   const [isSyncing, setIsSyncing] = useState(false);
+  const [gmailSyncing, setGmailSyncing] = useState(false);
+  const [lastGmailSync, setLastGmailSync] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('indimart_lastGmailSync') || 'null'); } catch { return null; }
+  });
   const [currentSection, setCurrentSection] = useState('dashboard');
   const unsubLeadsRef = useRef(null);
   const unsubInvoicesRef = useRef(null);
+  const unsubMetaRef = useRef(null);
+  const gmailSyncInFlightRef = useRef(false);
+  const lastGmailAttemptRef = useRef(0);
+  const gsUrlRef = useRef(gsUrl);
+  const autoSyncRef = useRef(autoSyncEnabled);
+  gsUrlRef.current = gsUrl;
+  autoSyncRef.current = autoSyncEnabled;
   // Ref-based ID counter: always tracks the highest IM-number seen across Firestore pushes,
   // preventing collisions when leads arrive via listener while addLead() is also called.
   const nextLeadNumRef = useRef(1);
@@ -290,6 +302,23 @@ export function AppProvider({ children }) {
       setInvoicesLoaded(true);
     });
 
+    // Meta listener (keeps Google Apps Script URL & auto-sync preferences synced via Firebase across all devices)
+    unsubMetaRef.current = fsListenMeta((meta) => {
+      if (meta && typeof meta.gsUrl === 'string') {
+        if (meta.gsUrl !== gsUrlRef.current) {
+          setGsUrl(meta.gsUrl);
+          localStorage.setItem('indimart_gsUrl', meta.gsUrl);
+        }
+      } else if (gsUrlRef.current) {
+        // Migrate existing localStorage gsUrl up to Firebase /meta/app automatically
+        fsSetMeta({ gsUrl: gsUrlRef.current, autoSyncEnabled: autoSyncRef.current }).catch(console.error);
+      }
+      if (meta && typeof meta.autoSyncEnabled === 'boolean') {
+        setAutoSyncEnabled(meta.autoSyncEnabled);
+        localStorage.setItem('indimart_autoSync', meta.autoSyncEnabled ? 'true' : 'false');
+      }
+    });
+
     // One-time fetch for products, templates, settings
     Promise.all([fsGetProducts(), fsGetTemplates(), fsGetSettings()]).then(([prods, tmpls, sett]) => {
       if (prods?.length) { setProducts(prods); persist('indimart_products', prods); }
@@ -300,6 +329,7 @@ export function AppProvider({ children }) {
     return () => {
       unsubLeadsRef.current?.();
       unsubInvoicesRef.current?.();
+      unsubMetaRef.current?.();
     };
   }, [fbEnabled]); // eslint-disable-line
 
@@ -947,16 +977,77 @@ export function AppProvider({ children }) {
     if (fbEnabled) fsSetSettings(newSettings).catch(console.error);
   }, [persist, fbEnabled]);
 
-  // ── GS helpers (kept for migration + backup) ──────────────────────────────
+  // ── GS helpers (kept for migration + backup + synced via Firebase /meta/app) ─
   const saveGsUrl = useCallback((url) => {
-    setGsUrl(url);
-    localStorage.setItem('indimart_gsUrl', url);
-  }, []);
+    const cleanUrl = String(url || '').trim();
+    setGsUrl(cleanUrl);
+    localStorage.setItem('indimart_gsUrl', cleanUrl);
+    if (fbEnabled) {
+      fsSetMeta({ gsUrl: cleanUrl }).catch(console.error);
+    }
+  }, [fbEnabled]);
 
   const toggleAutoSync = useCallback((enabled) => {
     setAutoSyncEnabled(enabled);
     localStorage.setItem('indimart_autoSync', enabled ? 'true' : 'false');
-  }, []);
+    if (fbEnabled) {
+      fsSetMeta({ autoSyncEnabled: enabled }).catch(console.error);
+    }
+  }, [fbEnabled]);
+
+  // ── Gmail → Firestore + Sheets Sync (auto on open/focus + 1-click manual) ─
+  const syncGmailLeadsNow = useCallback(async ({ silent = false, force = false, customUrl = '' } = {}) => {
+    const targetUrl = String(customUrl || gsUrl || '').trim();
+    if (!targetUrl) {
+      if (!silent) {
+        showBanner('⚠️ Set your Google Apps Script URL in Settings once — it will save in Firebase automatically.', 'info');
+      }
+      return null;
+    }
+
+    const now = Date.now();
+    if (gmailSyncInFlightRef.current) return null;
+    if (!force && now - lastGmailAttemptRef.current < 60000) return null;
+
+    gmailSyncInFlightRef.current = true;
+    lastGmailAttemptRef.current = now;
+    setGmailSyncing(true);
+
+    try {
+      const fbCfg = getFirebaseConfig();
+      const res = await gsTriggerGmailSync(targetUrl, {
+        projectId: fbCfg?.projectId || '',
+        apiKey: fbCfg?.apiKey || '',
+        sellerMobile: companySettings?.mobile || '',
+      });
+      const summary = {
+        timestamp: Date.now(),
+        scanned: res.scanned || 0,
+        synced: res.synced || 0,
+        skipped: res.skipped || 0,
+        errors: res.errors || 0,
+      };
+      setLastGmailSync(summary);
+      localStorage.setItem('indimart_lastGmailSync', JSON.stringify(summary));
+
+      if (summary.synced > 0) {
+        showBanner(`✅ Synced ${summary.synced} new lead(s) from Gmail (${summary.skipped} duplicates skipped).`, 'success');
+      } else if (!silent) {
+        showBanner(`📧 Gmail checked — all caught up (${summary.scanned} scanned, ${summary.skipped} skipped, 0 new).`, 'success');
+      }
+      return summary;
+    } catch (err) {
+      const failSummary = { timestamp: Date.now(), error: err.message };
+      setLastGmailSync(failSummary);
+      if (!silent) {
+        showBanner('❌ Gmail sync failed: ' + err.message, 'error');
+      }
+      return failSummary;
+    } finally {
+      gmailSyncInFlightRef.current = false;
+      setGmailSyncing(false);
+    }
+  }, [gsUrl, companySettings?.mobile, showBanner]);
 
   const getNextInvoiceNumber = useCallback(async () => {
     const invoiceFormat = companySettings.invoiceFormat || 'standard';
@@ -1153,17 +1244,52 @@ export function AppProvider({ children }) {
       .catch(() => {});
   }, [gsUrl, fbEnabled, companySettings.mobile]);
 
+  // ── Auto-sync Gmail leads on app open, tab focus/resume & 3-min interval ──
+  useEffect(() => {
+    if (!gsUrl || !fbEnabled) return;
+
+    // Immediate check on app open / once gsUrl arrives from Firebase
+    const bootTimer = setTimeout(() => {
+      syncGmailLeadsNow({ silent: true });
+    }, 1200);
+
+    // Check when returning to tab or resuming mobile PWA (cooldown: 90s)
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        if (Date.now() - lastGmailAttemptRef.current >= 90000) {
+          syncGmailLeadsNow({ silent: true });
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+
+    // Keep fresh every 3 minutes while app stays open & visible
+    const pollInterval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        syncGmailLeadsNow({ silent: true });
+      }
+    }, 3 * 60 * 1000);
+
+    return () => {
+      clearTimeout(bootTimer);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      clearInterval(pollInterval);
+    };
+  }, [gsUrl, fbEnabled, syncGmailLeadsNow]);
+
   const value = {
     leads, products, invoiceHistory, companySettings, messageTemplates,
     gsUrl, autoSyncEnabled, syncStatus, syncBanner, isSyncing, currentSection,
-    fbEnabled,
+    fbEnabled, gmailSyncing, lastGmailSync,
     setCurrentSection, addLead, updateLead, updateLeadStatus, deleteLead,
     addProduct, updateProduct, deleteProduct,
     saveTemplate, deleteTemplate,
     saveInvoiceToHistory, updateInvoiceField, updateInvoicePayment, deleteInvoice, deleteInvoiceVersion,
     saveSettings, saveGsUrl, toggleAutoSync, getNextInvoiceNumber,
     testConnection, pullFromSheets, pushToSheets, fullSync, clearLocalCache,
-    importCompleteData,
+    importCompleteData, syncGmailLeadsNow,
     showBanner,
   };
 

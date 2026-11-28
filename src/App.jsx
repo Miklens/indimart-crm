@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { LayoutDashboard, Users, Bell, FileText, Menu, Sun, Moon, Search, ArrowLeft } from 'lucide-react';
+import { LayoutDashboard, Users, Bell, FileText, Menu, Sun, Moon, Search, ArrowLeft, Mail, RefreshCw } from 'lucide-react';
 import { AppProvider, useApp } from './context/AppContext';
 import Sidebar from './components/Sidebar';
 import SyncBanner from './components/SyncBanner';
@@ -61,7 +61,7 @@ const MOBILE_NAV = [
 ];
 
 function AppInner() {
-  const { currentSection, setCurrentSection, leads } = useApp();
+  const { currentSection, setCurrentSection, leads, gsUrl, gmailSyncing, lastGmailSync, syncGmailLeadsNow, showBanner } = useApp();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [theme, setTheme] = useState(() => localStorage.getItem('indimart_theme') || 'dark');
   const [searchOpen, setSearchOpen] = useState(false);
@@ -287,6 +287,37 @@ function AppInner() {
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
+            <button
+              className="btn-icon"
+              onClick={() => {
+                if (!gsUrl) {
+                  navigateToSection('settings');
+                  showBanner('⚠️ Paste your Google Apps Script URL in Settings once — it saves to Firebase automatically.', 'info');
+                  return;
+                }
+                syncGmailLeadsNow({ silent: false, force: true });
+              }}
+              disabled={gmailSyncing}
+              title={gsUrl
+                ? `Sync Gmail Leads Now${lastGmailSync?.timestamp ? ' (Last: ' + new Date(lastGmailSync.timestamp).toLocaleTimeString() + ')' : ''}`
+                : 'Setup Gmail Auto-Sync in Settings'}
+              style={{
+                position: 'relative',
+                color: gsUrl ? '#10b981' : 'var(--text-dim)',
+                background: gsUrl ? 'rgba(16,185,129,0.1)' : 'transparent',
+                borderRadius: '0.5rem',
+              }}
+            >
+              {gmailSyncing ? <RefreshCw size={17} className="spin" /> : <Mail size={18} />}
+              {gsUrl && !gmailSyncing && (
+                <span style={{
+                  position: 'absolute', top: 4, right: 4,
+                  width: 6, height: 6, borderRadius: '50%',
+                  background: lastGmailSync?.error ? '#ef4444' : '#10b981',
+                  boxShadow: '0 0 6px rgba(16,185,129,0.7)',
+                }} />
+              )}
+            </button>
             <button className="btn-icon" onClick={() => openSearchWithHistory(true)} title="Search (⌘K)">
               <Search size={18} />
             </button>

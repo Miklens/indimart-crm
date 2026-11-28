@@ -778,5 +778,6 @@ tr:hover td { background: var(--row-hover); }
 @keyframes pulseGlow { 0%,100% { box-shadow: 0 0 8px rgba(16,185,129,0.5); } 50% { box-shadow: 0 0 16px rgba(16,185,129,0.8); } }
 @keyframes shimmer  { 0%,100% { opacity: 1; } 50% { opacity: 0.6; } }
 
+.spin { animation: spin 0.9s linear infinite; }
 .pulse-glow { animation: pulseGlow 2s infinite ease-in-out; }
 .fade-in { animation: fadeIn 0.25s var(--ease-spring); }

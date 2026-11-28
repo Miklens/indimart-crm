@@ -688,6 +688,23 @@ function testGmailParser() {
   return results;
 }
 
+function ensureGmailSyncTrigger_() {
+  try {
+    const triggers = ScriptApp.getProjectTriggers();
+    const hasTrigger = triggers.some(t => t.getHandlerFunction() === 'syncIndiaMartGmailLeads');
+    if (!hasTrigger) {
+      ScriptApp.newTrigger('syncIndiaMartGmailLeads')
+        .timeBased()
+        .everyMinutes(5)
+        .create();
+      logAction('TRIGGER_INSTALL', 'syncIndiaMartGmailLeads', '', 'Auto-installed 5-minute Gmail sync trigger');
+    }
+  } catch (e) {
+    // Web App may need one-time editor authorization if ScriptApp trigger scope wasn't granted yet
+    Logger.log('ensureGmailSyncTrigger_ skipped: ' + e.message);
+  }
+}
+
 /**
  * Main Gmail → Firestore + Google Sheets auto-sync entry point.
  * Called by time-driven trigger every 5 minutes or manually via doGet (?action=syncGmailLeads).
@@ -699,6 +716,7 @@ function syncIndiaMartGmailLeads() {
   }
 
   try {
+    ensureGmailSyncTrigger_();
     const cfg = getGmailSyncConfig_();
     if (!cfg.projectId) {
       const msg = 'FIREBASE_PROJECT_ID is not configured. Run configureGmailSync(projectId, sellerMobile) in Apps Script.';

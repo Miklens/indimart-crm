@@ -5,10 +5,10 @@ import { clearFirebaseConfig, reinitFirebase, isFirebaseConfigured, getFirebaseC
 import { DATA_CONFIG, normalizeDisplayDate } from '../utils/dataConfig';
 import MigrationWizard from '../components/MigrationWizard';
 import { generateBookmarkletCode } from '../utils/bookmarklet';
-import { gsTriggerGmailSync, gsSyncFirebaseConfig } from '../services/gsBackupService';
+import { gsSyncFirebaseConfig } from '../services/gsBackupService';
 
 export default function Settings() {
-  const { companySettings, saveSettings, gsUrl, saveGsUrl, autoSyncEnabled, toggleAutoSync, testConnection, pullFromSheets, pushToSheets, fullSync, clearLocalCache, isSyncing, showBanner, leads, invoiceHistory, products, importCompleteData, messageTemplates } = useApp();
+  const { companySettings, saveSettings, gsUrl, saveGsUrl, autoSyncEnabled, toggleAutoSync, testConnection, pullFromSheets, pushToSheets, fullSync, clearLocalCache, isSyncing, showBanner, leads, invoiceHistory, products, importCompleteData, messageTemplates, gmailSyncing, lastGmailSync, syncGmailLeadsNow } = useApp();
   const [form, setForm] = useState({ ...companySettings });
   const [testingConn, setTestingConn] = useState(false);
   const [localGsUrl, setLocalGsUrl] = useState(gsUrl);
@@ -22,9 +22,12 @@ export default function Settings() {
   const [fbForm, setFbForm] = useState(() => getFirebaseConfig() || { apiKey: '', authDomain: '', projectId: '', storageBucket: '', messagingSenderId: '', appId: '' });
   const [fbSecrets, setFbSecrets] = useState({});
   const [fbSaving, setFbSaving] = useState(false);
-  const [gmailSyncing, setGmailSyncing] = useState(false);
   const [gmailSyncStatus, setGmailSyncStatus] = useState(null);
   const [showGmailSetup, setShowGmailSetup] = useState(false);
+
+  useEffect(() => {
+    setLocalGsUrl(gsUrl || '');
+  }, [gsUrl]);
 
   const activeConfig = fbConfigured ? getFirebaseConfig() : null;
 
@@ -79,9 +82,11 @@ export default function Settings() {
   };
 
   const handleTestConn = async () => {
+    const cleaned = (localGsUrl || '').trim();
+    setLocalGsUrl(cleaned);
     setTestingConn(true);
-    saveGsUrl(localGsUrl);
-    await testConnection(localGsUrl);
+    saveGsUrl(cleaned);
+    await testConnection(cleaned);
     setTestingConn(false);
   };
 
@@ -91,21 +96,13 @@ export default function Settings() {
       showBanner('❌ Paste and save your Google Apps Script Web App URL above first.', 'error');
       return;
     }
-    setGmailSyncing(true);
+    if (targetUrl !== gsUrl) saveGsUrl(targetUrl);
     setGmailSyncStatus(null);
-    try {
-      const res = await gsTriggerGmailSync(targetUrl, {
-        projectId: activeConfig?.projectId || '',
-        apiKey: activeConfig?.apiKey || '',
-        sellerMobile: companySettings.mobile || '',
-      });
+    const res = await syncGmailLeadsNow({ silent: false, force: true, customUrl: targetUrl });
+    if (res?.error) {
+      setGmailSyncStatus({ type: 'error', message: res.error });
+    } else if (res) {
       setGmailSyncStatus({ type: 'success', ...res });
-      showBanner(`✅ Gmail sync complete: ${res.synced || 0} new lead(s) synced (${res.scanned || 0} scanned, ${res.skipped || 0} skipped).`, 'success');
-    } catch (err) {
-      setGmailSyncStatus({ type: 'error', message: err.message });
-      showBanner('❌ Gmail sync failed: ' + err.message, 'error');
-    } finally {
-      setGmailSyncing(false);
     }
   };
 
@@ -854,7 +851,7 @@ export default function Settings() {
             </h3>
             {gsUrl ? (
               <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.75rem', color: '#3b82f6', background: 'rgba(59,130,246,0.1)', border: '1px solid rgba(59,130,246,0.3)', borderRadius: 999, padding: '3px 10px', fontWeight: 700 }}>
-                <CheckCircle size={12} /> URL saved · {autoSyncEnabled ? 'Auto-backup ON' : 'Manual only'}
+                <CheckCircle size={12} /> Saved in Firebase · {autoSyncEnabled ? 'Auto-backup ON' : 'Manual only'}
               </span>
             ) : (
               <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.75rem', color: '#64748b', background: 'rgba(100,116,139,0.1)', border: '1px solid rgba(100,116,139,0.3)', borderRadius: 999, padding: '3px 10px', fontWeight: 700 }}>
@@ -977,7 +974,7 @@ export default function Settings() {
             </button>
           </div>
           <p style={{ margin: '0 0 1rem', fontSize: '0.78rem', color: 'var(--text-dim)', lineHeight: 1.45 }}>
-            Automatically captures IndiaMART enquiry, BuyLead, and PNS call alert emails from Gmail every 5 minutes via Google Apps Script and pushes them live to Firebase Firestore + Google Sheets.
+            Automatically syncs IndiaMART Gmail alerts whenever you open/return to the app, every 3 minutes in foreground, via the quick <strong>Gmail Sync</strong> button near Theme Mode, and every 5 minutes in Google Apps Script background.
           </p>
 
           <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
@@ -998,21 +995,25 @@ export default function Settings() {
             )}
           </div>
 
-          {gmailSyncStatus && (
-            <div style={{
-              marginTop: '0.85rem',
-              padding: '0.65rem 0.9rem',
-              borderRadius: '0.5rem',
-              fontSize: '0.78rem',
-              background: gmailSyncStatus.type === 'success' ? 'rgba(16,185,129,0.1)' : 'rgba(239,68,68,0.1)',
-              border: `1px solid ${gmailSyncStatus.type === 'success' ? 'rgba(16,185,129,0.3)' : 'rgba(239,68,68,0.3)'}`,
-              color: gmailSyncStatus.type === 'success' ? '#34d399' : '#fca5a5'
-            }}>
-              {gmailSyncStatus.type === 'success'
-                ? `✅ Scanned: ${gmailSyncStatus.scanned || 0} · Synced: ${gmailSyncStatus.synced || 0} · Skipped: ${gmailSyncStatus.skipped || 0} · Errors: ${gmailSyncStatus.errors || 0}`
-                : `❌ ${gmailSyncStatus.message}`}
-            </div>
-          )}
+          {(() => {
+            const status = gmailSyncStatus || (lastGmailSync ? { type: lastGmailSync.error ? 'error' : 'success', message: lastGmailSync.error, ...lastGmailSync } : null);
+            if (!status) return null;
+            return (
+              <div style={{
+                marginTop: '0.85rem',
+                padding: '0.65rem 0.9rem',
+                borderRadius: '0.5rem',
+                fontSize: '0.78rem',
+                background: status.type === 'success' ? 'rgba(16,185,129,0.1)' : 'rgba(239,68,68,0.1)',
+                border: `1px solid ${status.type === 'success' ? 'rgba(16,185,129,0.3)' : 'rgba(239,68,68,0.3)'}`,
+                color: status.type === 'success' ? '#34d399' : '#fca5a5'
+              }}>
+                {status.type === 'success'
+                  ? `✅ Scanned: ${status.scanned || 0} · Synced: ${status.synced || 0} · Skipped: ${status.skipped || 0} · Errors: ${status.errors || 0}${status.timestamp ? ' · ' + new Date(status.timestamp).toLocaleTimeString() : ''}`
+                  : `❌ ${status.message}`}
+              </div>
+            );
+          })()}
 
           {showGmailSetup && (
             <div style={{ marginTop: '1rem', background: 'rgba(0,0,0,0.18)', padding: '1rem', borderRadius: '0.5rem', border: '1px solid var(--glass-border)' }}>

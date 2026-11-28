@@ -1,5 +1,5 @@
 import { useState, useRef } from 'react';
-import { LayoutDashboard, Users, ShoppingBag, Package, FileText, Repeat, ListChecks, MessageSquare, BarChart2, Settings, ChevronLeft, ChevronRight, Bell, Wifi, WifiOff, Loader, Upload, Download, Sun, Moon, Search, LogOut, X, FileSpreadsheet } from 'lucide-react';
+import { LayoutDashboard, Users, ShoppingBag, Package, FileText, Repeat, ListChecks, MessageSquare, BarChart2, Settings, ChevronLeft, ChevronRight, Bell, Wifi, WifiOff, Loader, Upload, Download, Sun, Moon, Search, LogOut, X, FileSpreadsheet, Mail, RefreshCw } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { signOutUser, isFirebaseConfigured, getCurrentUser } from '../firebase';
 import { DATA_CONFIG, normalizeDisplayDate } from '../utils/dataConfig';
@@ -19,9 +19,29 @@ const NAV_ITEMS = [
 ];
 
 export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onThemeToggle }) {
-  const { currentSection, setCurrentSection, leads, syncStatus, isSyncing, addLead, showBanner, invoiceHistory } = useApp();
+  const { currentSection, setCurrentSection, leads, syncStatus, isSyncing, addLead, showBanner, invoiceHistory, gsUrl, gmailSyncing, lastGmailSync, syncGmailLeadsNow } = useApp();
   const [collapsed, setCollapsed] = useState(false);
   const csvRef = useRef(null);
+
+  const handleQuickGmailSync = () => {
+    if (!gsUrl) {
+      setCurrentSection('settings');
+      if (onMobileClose) onMobileClose();
+      showBanner('⚠️ Paste your Google Apps Script URL in Settings once — it saves to Firebase automatically.', 'info');
+      return;
+    }
+    syncGmailLeadsNow({ silent: false, force: true });
+  };
+
+  const formatSyncAge = () => {
+    if (gmailSyncing) return 'Syncing...';
+    if (!gsUrl) return 'Setup URL';
+    if (!lastGmailSync?.timestamp) return 'Auto';
+    if (lastGmailSync.error) return 'Retry';
+    if (lastGmailSync.synced > 0) return `+${lastGmailSync.synced} new`;
+    const mins = Math.floor((Date.now() - lastGmailSync.timestamp) / 60000);
+    return mins < 1 ? 'Live' : `${mins}m ago`;
+  };
 
   const handleImportCSV = (e) => {
     const file = e.target.files[0];
@@ -507,6 +527,47 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onTh
             <Upload size={12} /> Import Leads CSV
           </button>
 
+          {/* Quick Gmail Auto-Sync Button (right above Theme Mode) */}
+          <button
+            type="button"
+            onClick={handleQuickGmailSync}
+            disabled={gmailSyncing}
+            title={gsUrl
+              ? `Sync IndiaMART Gmail leads now${lastGmailSync?.timestamp ? ' • Last checked: ' + new Date(lastGmailSync.timestamp).toLocaleTimeString() : ''}`
+              : 'Configure Google Apps Script URL in Settings'}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '0.5rem',
+              width: '100%',
+              padding: '0.48rem 0.65rem',
+              borderRadius: '0.55rem',
+              border: `1px solid ${gsUrl ? 'rgba(16,185,129,0.32)' : 'var(--glass-border)'}`,
+              background: gsUrl ? 'rgba(16,185,129,0.1)' : 'var(--bg-input)',
+              color: gsUrl ? '#10b981' : 'var(--text-dim)',
+              cursor: gmailSyncing ? 'wait' : 'pointer',
+              fontSize: '0.76rem',
+              fontWeight: 700,
+              marginTop: '2px',
+              transition: 'all 0.2s',
+            }}
+          >
+            <span style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', minWidth: 0 }}>
+              <span style={{
+                width: 7, height: 7, borderRadius: '50%', flexShrink: 0,
+                background: gmailSyncing ? '#f59e0b' : (gsUrl ? '#10b981' : '#64748b'),
+                boxShadow: gsUrl && !gmailSyncing ? '0 0 6px #10b981' : 'none',
+              }} />
+              <Mail size={13} style={{ flexShrink: 0 }} />
+              <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>Gmail Sync</span>
+            </span>
+            <span style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.68rem', fontWeight: 700, opacity: 0.92 }}>
+              <span>{formatSyncAge()}</span>
+              <RefreshCw size={12} className={gmailSyncing ? 'spin' : ''} />
+            </span>
+          </button>
+
           {/* Theme Switcher Pill */}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.2rem 0.1rem', marginTop: '2px' }}>
             <span style={{ fontSize: '0.75rem', color: 'var(--text-dim)', fontWeight: 600 }}>Theme Mode</span>
@@ -515,6 +576,33 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onTh
               <button className={`theme-toggle-btn${theme === 'dark' ? ' active' : ''}`}><Moon size={13} /></button>
             </div>
           </div>
+        </div>
+      )}
+
+      {collapsed && (
+        <div style={{ padding: '0.6rem 0.5rem', borderTop: '1px solid var(--glass-border)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.45rem' }}>
+          <button
+            type="button"
+            className="btn-icon"
+            onClick={handleQuickGmailSync}
+            disabled={gmailSyncing}
+            title={`Gmail Sync (${formatSyncAge()})`}
+            style={{ color: gsUrl ? '#10b981' : 'var(--text-dim)', position: 'relative' }}
+          >
+            {gmailSyncing ? <RefreshCw size={16} className="spin" /> : <Mail size={16} />}
+            {gsUrl && !gmailSyncing && (
+              <span style={{ position: 'absolute', top: 4, right: 4, width: 6, height: 6, borderRadius: '50%', background: '#10b981' }} />
+            )}
+          </button>
+          <button
+            type="button"
+            className="btn-icon"
+            onClick={onThemeToggle}
+            title={theme === 'dark' ? 'Switch to Light' : 'Switch to Dark'}
+            style={{ color: 'var(--text-dim)' }}
+          >
+            {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+          </button>
         </div>
       )}
 

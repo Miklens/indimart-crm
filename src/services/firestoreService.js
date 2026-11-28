@@ -170,6 +170,14 @@ export async function fsSetMeta(data) {
   await setDoc(ref('meta', 'app'), clean({ ...data, _updatedAt: serverTimestamp() }), { merge: true });
 }
 
+export function fsListenMeta(callback) {
+  return onSnapshot(
+    ref('meta', 'app'),
+    snap => callback(snap.exists() ? snap.data() : null),
+    err => console.error('meta listener:', err)
+  );
+}
+
 // ─── Batch migration ─────────────────────────────────────────────────────────
 
 /**

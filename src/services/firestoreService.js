@@ -73,10 +73,13 @@ export async function fsGetInvoices() {
 export async function fsSetInvoice(invoice) {
   const id = safeInvoiceId(invoice.invoiceNumber);
   if (!id) throw new Error('invoiceNumber required');
+  // IMPORTANT: Ensure createdAt is ALWAYS present so Firestore queries with orderBy('createdAt', 'desc')
+  // never omit this document. Firestore silently drops documents from query results if the ordered field is missing.
+  const createdAt = invoice.createdAt || (invoice.versions?.length ? invoice.versions[0].createdAt : null) || new Date().toISOString();
   // IMPORTANT: Do NOT use merge:true for invoices.
   // merge:true does deep-merge on arrays, so removed items/versions persist in Firestore
   // and overwrite local state when the listener fires. Full overwrite ensures deletions stick.
-  await setDoc(ref('invoices', id), clean({ ...invoice, _updatedAt: serverTimestamp() }));
+  await setDoc(ref('invoices', id), clean({ ...invoice, createdAt, _updatedAt: serverTimestamp() }));
 }
 
 export async function fsUpdateInvoice(invoiceNumber, updates) {

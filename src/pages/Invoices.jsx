@@ -121,6 +121,8 @@ export default function Invoices() {
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
           {filtered.slice(0, visibleCount).map(inv => {
             const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
+            const hasVersions = (inv.versions?.length || 0) > 1;
+            const isExpanded = expandedVersions.has(inv.invoiceNumber);
             const total = parseFloat(latest.totalAmount) || 0;
             const received = parseFloat(latest.receivedAmount) || 0;
             const pending = Math.max(0, total - received);
@@ -156,6 +158,23 @@ export default function Invoices() {
                       }}>
                         {ps}
                       </span>
+                      {hasVersions && (
+                        <button
+                          onClick={() => toggleVersions(inv.invoiceNumber)}
+                          style={{
+                            fontSize: '0.65rem',
+                            fontWeight: 800,
+                            padding: '2px 7px',
+                            borderRadius: 999,
+                            background: isExpanded ? 'var(--primary)' : 'rgba(56, 189, 248, 0.15)',
+                            color: isExpanded ? '#fff' : '#38bdf8',
+                            border: '1px solid rgba(56, 189, 248, 0.35)',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          v{inv.versions.length} versions {isExpanded ? '▲' : '▼'}
+                        </button>
+                      )}
                     </div>
                     <div 
                       style={{ fontWeight: 700, fontSize: '0.92rem', color: 'var(--text-main)', marginTop: 4, cursor: 'pointer' }}
@@ -261,6 +280,47 @@ export default function Invoices() {
                     <Trash2 size={13} />
                   </button>
                 </div>
+
+                {/* Mobile Version History Drawer */}
+                {isExpanded && (inv.versions || []).length > 1 && (
+                  <div style={{ background: 'var(--bg-input)', borderRadius: '0.55rem', padding: '0.65rem 0.8rem', border: '1px solid var(--glass-border)', display: 'flex', flexDirection: 'column', gap: '0.45rem', marginTop: '0.2rem' }}>
+                    <div style={{ fontSize: '0.68rem', fontWeight: 800, color: 'var(--text-dim)', borderBottom: '1px solid var(--glass-border)', paddingBottom: '0.3rem', display: 'flex', justifyContent: 'space-between' }}>
+                      <span>VERSION HISTORY ({inv.versions.length})</span>
+                      <span>TAP TO VIEW / PRINT</span>
+                    </div>
+                    {inv.versions.map((ver, vIdx) => (
+                      <div key={ver.id || `${inv.invoiceNumber}_v_${vIdx}`} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.75rem', padding: '0.35rem 0', borderBottom: vIdx < inv.versions.length - 1 ? '1px dashed var(--glass-border)' : 'none' }}>
+                        <div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                            <span style={{ fontWeight: 800, color: '#38bdf8' }}>v{ver.version || vIdx + 1}</span>
+                            {vIdx === inv.versions.length - 1 && <span style={{ fontSize: '0.6rem', background: 'var(--primary-light)', color: 'var(--primary)', padding: '0 4px', borderRadius: 3, fontWeight: 700 }}>Latest</span>}
+                            <span style={{ color: 'var(--text-dim)', fontSize: '0.72rem' }}>• {ver.invoiceDate || '—'}</span>
+                          </div>
+                          <div style={{ fontSize: '0.7rem', color: 'var(--text-dim)', marginTop: 2 }}>
+                            ₹{(parseFloat(ver.totalAmount) || 0).toLocaleString()} • {ver.paymentStatus || 'Pending'}
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', gap: 4 }}>
+                          <button className="btn btn-secondary" style={{ padding: '2px 8px', fontSize: '0.72rem', minHeight: 26 }}
+                            onClick={() => setViewInvoice({ ...inv, _editMode: false, initialVersion: vIdx })}>
+                            <Eye size={12} /> View
+                          </button>
+                          {inv.versions.length > 1 && (
+                            <button className="btn btn-danger" style={{ padding: '2px 6px', fontSize: '0.72rem', minHeight: 26 }}
+                              onClick={() => {
+                                if (window.confirm(`Delete version v${ver.version || vIdx + 1}?`)) {
+                                  deleteInvoiceVersion(inv.invoiceNumber, vIdx);
+                                  showBanner(`Version v${ver.version || vIdx + 1} deleted`, 'info');
+                                }
+                              }}>
+                              <Trash2 size={12} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             );
           })}
@@ -348,6 +408,63 @@ export default function Invoices() {
                       </div>
                     </td>
                   </tr>
+                  {isExpanded && (inv.versions || []).map((ver, vIdx) => (
+                    <tr key={ver.id || `${inv.invoiceNumber}_v_${vIdx}`} style={{ background: 'rgba(56, 189, 248, 0.04)', fontSize: '0.8rem' }}>
+                      <td style={{ paddingLeft: '1.75rem' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                          <span style={{ fontWeight: 800, color: '#38bdf8' }}>v{ver.version || vIdx + 1}</span>
+                          {vIdx === (inv.versions.length - 1) && (
+                            <span style={{ fontSize: '0.62rem', background: 'var(--primary-light)', color: 'var(--primary)', padding: '1px 5px', borderRadius: 4, fontWeight: 700 }}>Latest</span>
+                          )}
+                        </div>
+                      </td>
+                      <td style={{ color: 'var(--text-dim)', fontSize: '0.78rem' }}>{ver.invoiceDate || '—'}</td>
+                      <td colSpan={3} style={{ color: 'var(--text-dim)', fontSize: '0.78rem' }}>
+                        <span style={{ fontWeight: 600, color: 'var(--text-main)' }}>{ver.items?.length || 0} item{(ver.items?.length || 0) !== 1 ? 's' : ''}:</span>{' '}
+                        {(ver.items || []).map(i => i.name).filter(Boolean).join(', ').slice(0, 42) || '—'}
+                      </td>
+                      <td style={{ fontWeight: 700 }}>₹{(parseFloat(ver.totalAmount) || 0).toLocaleString()}</td>
+                      <td style={{ fontWeight: 700, color: '#10b981' }}>₹{(parseFloat(ver.receivedAmount) || 0).toLocaleString()}</td>
+                      <td>
+                        <span style={{ color: payColor(ver.paymentStatus), fontWeight: 700, fontSize: '0.78rem' }}>
+                          {ver.paymentStatus || 'Pending'}
+                        </span>
+                      </td>
+                      <td style={{ fontSize: '0.78rem', color: 'var(--text-dim)' }}>{ver.deliveryStatus || '—'}</td>
+                      <td>
+                        <span style={{ fontSize: '0.7rem', color: 'var(--text-dim)' }}>
+                          {ver.createdAt ? new Date(ver.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—'}
+                        </span>
+                      </td>
+                      <td>
+                        <div style={{ display: 'flex', gap: 4 }}>
+                          <button 
+                            className="btn btn-secondary" 
+                            style={{ padding: '2px 8px', fontSize: '0.7rem', minHeight: 24, gap: 3 }}
+                            title={`View version v${ver.version || vIdx + 1}`}
+                            onClick={() => setViewInvoice({ ...inv, _editMode: false, initialVersion: vIdx })}
+                          >
+                            <Eye size={12} /> View
+                          </button>
+                          {inv.versions.length > 1 && (
+                            <button 
+                              className="btn btn-danger" 
+                              style={{ padding: '2px 6px', fontSize: '0.7rem', minHeight: 24 }}
+                              title={`Delete version v${ver.version || vIdx + 1}`}
+                              onClick={() => {
+                                if (window.confirm(`Delete version v${ver.version || vIdx + 1} of invoice ${inv.invoiceNumber}?`)) {
+                                  deleteInvoiceVersion(inv.invoiceNumber, vIdx);
+                                  showBanner(`Version v${ver.version || vIdx + 1} deleted`, 'info');
+                                }
+                              }}
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
                 </React.Fragment>
               );
             })}

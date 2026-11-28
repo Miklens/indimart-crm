@@ -26,15 +26,33 @@ export default function InvoiceModal(props) {
 
   // ── Unified prop resolution (handles all calling patterns across Leads, Invoices, LeadDetails, Customer360) ──
   const isDuplicate = isDupProp || !!duplicateFrom;
-  const inv = invoiceProp || editInvoice || duplicateFrom || (leadObjProp?.invoiceNumber ? leadObjProp : null);
-  const targetLeadId = leadIdProp || (leadObjProp && !leadObjProp.invoiceNumber ? leadObjProp.id : null) || inv?.leadId;
+  const targetLeadId = leadIdProp || (leadObjProp && !leadObjProp.invoiceNumber ? leadObjProp.id : null) || props.invoice?.leadId || editInvoice?.leadId;
   const lead = (leadObjProp && !leadObjProp.invoiceNumber) 
     ? leadObjProp 
     : (targetLeadId ? leads.find(l => l.id === targetLeadId) : null);
 
+  // Live lookup from invoiceHistory to reactively get latest versions when saved
+  const targetInvNo = props.invoice?.invoiceNumber || editInvoice?.invoiceNumber || duplicateFrom?.invoiceNumber || (leadObjProp?.invoiceNumber ? leadObjProp.invoiceNumber : null);
+  const liveInv = targetInvNo ? invoiceHistory.find(i => i.invoiceNumber === targetInvNo) : null;
+  const inv = isDuplicate ? (duplicateFrom || props.invoice || editInvoice) : (liveInv || props.invoice || editInvoice || (leadObjProp?.invoiceNumber ? leadObjProp : null));
+
+  const allVersions = useMemo(() => {
+    if (!inv) return [];
+    if (inv.versions && Array.isArray(inv.versions) && inv.versions.length > 0) return inv.versions;
+    return [inv];
+  }, [inv]);
+
+  const initialVIdx = props.initialVersion !== undefined 
+    ? props.initialVersion 
+    : (props.editInvoice?.initialVersion !== undefined 
+        ? props.editInvoice.initialVersion 
+        : (allVersions.length > 0 ? allVersions.length - 1 : 0));
+  const [selectedVersionIdx, setSelectedVersionIdx] = useState(initialVIdx);
+  const activeVersion = allVersions[selectedVersionIdx] || allVersions[allVersions.length - 1] || inv;
+  const latest = allVersions[allVersions.length - 1] || inv;
+
   const itemsFromProps = itemsProp1 || itemsProp2 || (leadObjProp?.productList?.length ? leadObjProp.productList : null);
-  const latest = inv?.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
-  const hasSavedVersion = !!(latest && (inv?.versions?.length || latest.items?.length));
+  const hasSavedVersion = !!(activeVersion && (allVersions.length > 0 || activeVersion.items?.length));
 
   // Customer / Lead details fallback
   const cust = useMemo(() => {
@@ -50,16 +68,16 @@ export default function InvoiceModal(props) {
     }
     if (inv) {
       return {
-        customerName: latest?.customerName || inv.customerName || '',
-        contact: latest?.customerContact || inv.customerContact || inv.contact || '',
-        gst: latest?.customerGst || inv.customerGst || inv.gst || '',
-        city: latest?.customerCity || inv.customerCity || inv.city || '',
-        state: latest?.customerState || inv.customerState || inv.state || '',
+        customerName: activeVersion?.customerName || latest?.customerName || inv.customerName || '',
+        contact: activeVersion?.customerContact || latest?.customerContact || inv.customerContact || inv.contact || '',
+        gst: activeVersion?.customerGst || latest?.customerGst || inv.customerGst || inv.gst || '',
+        city: activeVersion?.customerCity || latest?.customerCity || inv.customerCity || inv.city || '',
+        state: activeVersion?.customerState || latest?.customerState || inv.customerState || inv.state || '',
         id: inv.leadId || '',
       };
     }
     return {};
-  }, [lead, inv, latest]);
+  }, [lead, inv, activeVersion, latest]);
 
   // Resolve items for invoice
   const resolvedItems = useMemo(() => {
@@ -79,8 +97,9 @@ export default function InvoiceModal(props) {
     }
 
     // 2. Existing saved invoice items
-    if (latest?.items?.length) {
-      const real = latest.items.filter(it => it && (it.name?.trim() || (parseFloat(it.price) || 0) > 0));
+    const versionItems = activeVersion?.items || latest?.items;
+    if (versionItems?.length) {
+      const real = versionItems.filter(it => it && (it.name?.trim() || (parseFloat(it.price) || 0) > 0));
       if (real.length) {
         return real.map(it => ({
           name: it.name || '',
@@ -125,8 +144,8 @@ export default function InvoiceModal(props) {
 
   // Editable items state
   const [rawItems, setRawItems] = useState(resolvedItems);
-  const [invNo, setInvNo] = useState(() => (isDuplicate ? '' : (latest?.invoiceNumber || inv?.invoiceNumber || '')));
-  const [invDate, setInvDate] = useState(() => latest?.invoiceDate || formatDate(new Date()));
+  const [invNo, setInvNo] = useState(() => (isDuplicate ? '' : (activeVersion?.invoiceNumber || latest?.invoiceNumber || inv?.invoiceNumber || '')));
+  const [invDate, setInvDate] = useState(() => activeVersion?.invoiceDate || latest?.invoiceDate || formatDate(new Date()));
 
   // Fetch new invoice number if empty
   useEffect(() => {
@@ -154,7 +173,7 @@ export default function InvoiceModal(props) {
     setRawItems(prev => (prev.length > 1 ? prev.filter((_, i) => i !== idx) : prev));
   };
 
-  const [freight, setFreight] = useState(latest?.otherCharges || 0);
+  const [freight, setFreight] = useState(() => activeVersion?.otherCharges ?? latest?.otherCharges ?? 0);
   const [roundOffOverride, setRoundOffOverride] = useState(null);
   const hasRealItems = rawItems.some(it => it.name?.trim());
   const [editMode, setEditMode] = useState(!hasRealItems);
@@ -162,47 +181,86 @@ export default function InvoiceModal(props) {
   const [savedToast, setSavedToast] = useState(false);
 
   // Buyer state
-  const [buyerName, setBuyerName] = useState(() => latest?.customerName || inv?.customerName || cust.customerName || '');
-  const [buyerContact, setBuyerContact] = useState(() => latest?.customerContact || inv?.customerContact || cust.contact || '');
-  const [buyerGst, setBuyerGst] = useState(() => latest?.customerGst || inv?.customerGst || cust.gst || '-');
-  const [buyerCity, setBuyerCity] = useState(() => latest?.customerCity || inv?.customerCity || cust.city || '');
-  const [buyerState, setBuyerState] = useState(() => latest?.customerState || inv?.customerState || cust.state || '');
+  const [buyerName, setBuyerName] = useState(() => activeVersion?.customerName || latest?.customerName || inv?.customerName || cust.customerName || '');
+  const [buyerContact, setBuyerContact] = useState(() => activeVersion?.customerContact || latest?.customerContact || inv?.customerContact || cust.contact || '');
+  const [buyerGst, setBuyerGst] = useState(() => activeVersion?.customerGst || latest?.customerGst || inv?.customerGst || cust.gst || '-');
+  const [buyerCity, setBuyerCity] = useState(() => activeVersion?.customerCity || latest?.customerCity || inv?.customerCity || cust.city || '');
+  const [buyerState, setBuyerState] = useState(() => activeVersion?.customerState || latest?.customerState || inv?.customerState || cust.state || '');
 
   // Consignee state
-  const [consigneeName, setConsigneeName] = useState(() => latest?.consigneeName || inv?.consigneeName || buyerName || cust.customerName || '');
-  const [consigneeAddr, setConsigneeAddr] = useState(() => latest?.consigneeAddr || inv?.consigneeAddr || (buyerCity ? `${buyerCity}${buyerState ? ', ' + buyerState : ''}` : '') || '');
-  const [consigneeState, setConsigneeState] = useState(() => latest?.consigneeState || inv?.consigneeState || buyerState || cust.state || '');
-  const [consigneeMob, setConsigneeMob] = useState(() => latest?.consigneeMob || inv?.consigneeMob || buyerContact || cust.contact || '');
-  const [consigneeGst, setConsigneeGst] = useState(() => latest?.consigneeGst || inv?.consigneeGst || buyerGst || cust.gst || '-');
+  const [consigneeName, setConsigneeName] = useState(() => activeVersion?.consigneeName || latest?.consigneeName || inv?.consigneeName || buyerName || cust.customerName || '');
+  const [consigneeAddr, setConsigneeAddr] = useState(() => activeVersion?.consigneeAddr || latest?.consigneeAddr || inv?.consigneeAddr || (buyerCity ? `${buyerCity}${buyerState ? ', ' + buyerState : ''}` : '') || '');
+  const [consigneeState, setConsigneeState] = useState(() => activeVersion?.consigneeState || latest?.consigneeState || inv?.consigneeState || buyerState || cust.state || '');
+  const [consigneeMob, setConsigneeMob] = useState(() => activeVersion?.consigneeMob || latest?.consigneeMob || inv?.consigneeMob || buyerContact || cust.contact || '');
+  const [consigneeGst, setConsigneeGst] = useState(() => activeVersion?.consigneeGst || latest?.consigneeGst || inv?.consigneeGst || buyerGst || cust.gst || '-');
 
   const [selectedBillingLoc, setSelectedBillingLoc] = useState('');
   const [selectedDeliveryLoc, setSelectedDeliveryLoc] = useState('');
   const [showManageModal, setShowManageModal] = useState(false);
 
   // Company details
-  const [compName, setCompName] = useState(() => latest?.companyName || c.name || '');
-  const [compAddress, setCompAddress] = useState(() => latest?.companyAddress || c.address || '');
-  const [compGst, setCompGst] = useState(() => latest?.companyGst || c.companyGst || c.gst || '');
-  const [compMobile, setCompMobile] = useState(() => latest?.companyMobile || c.mobile || '');
-  const [compEmail, setCompEmail] = useState(() => latest?.companyEmail || c.email || '');
-  const [compBankName, setCompBankName] = useState(() => latest?.companyBankName || c.bankName || '');
-  const [compAccNo, setCompAccNo] = useState(() => latest?.companyAccNo || c.accNo || '');
-  const [compBranch, setCompBranch] = useState(() => latest?.companyBranch || c.branch || '');
-  const [compIfsc, setCompIfsc] = useState(() => latest?.companyIfsc || c.ifsc || '');
-  const [compVat, setCompVat] = useState(() => latest?.companyVat || c.vat || '');
-  const [compCst, setCompCst] = useState(() => latest?.companyCst || c.cst || '');
-  const [compPan, setCompPan] = useState(() => latest?.companyPan || c.pan || '');
+  const [compName, setCompName] = useState(() => activeVersion?.companyName || latest?.companyName || c.name || '');
+  const [compAddress, setCompAddress] = useState(() => activeVersion?.companyAddress || latest?.companyAddress || c.address || '');
+  const [compGst, setCompGst] = useState(() => activeVersion?.companyGst || latest?.companyGst || c.companyGst || c.gst || '');
+  const [compMobile, setCompMobile] = useState(() => activeVersion?.companyMobile || latest?.companyMobile || c.mobile || '');
+  const [compEmail, setCompEmail] = useState(() => activeVersion?.companyEmail || latest?.companyEmail || c.email || '');
+  const [compBankName, setCompBankName] = useState(() => activeVersion?.companyBankName || latest?.companyBankName || c.bankName || '');
+  const [compAccNo, setCompAccNo] = useState(() => activeVersion?.companyAccNo || latest?.companyAccNo || c.accNo || '');
+  const [compBranch, setCompBranch] = useState(() => activeVersion?.companyBranch || latest?.companyBranch || c.branch || '');
+  const [compIfsc, setCompIfsc] = useState(() => activeVersion?.companyIfsc || latest?.companyIfsc || c.ifsc || '');
+  const [compVat, setCompVat] = useState(() => activeVersion?.companyVat || latest?.companyVat || c.vat || '');
+  const [compCst, setCompCst] = useState(() => activeVersion?.companyCst || latest?.companyCst || c.cst || '');
+  const [compPan, setCompPan] = useState(() => activeVersion?.companyPan || latest?.companyPan || c.pan || '');
 
   // Metadata fields
-  const [deliveryNote, setDeliveryNote] = useState(() => latest?.deliveryNote ?? '');
-  const [paymentTerms, setPaymentTerms] = useState(() => latest?.paymentTerms ?? (hasSavedVersion ? '' : 'Advance'));
-  const [supplierRef, setSupplierRef] = useState(() => latest?.supplierRef ?? '');
-  const [otherRef, setOtherRef] = useState(() => latest?.otherRef ?? (hasSavedVersion ? '' : 'Freight Terms- To Pay Basis'));
-  const [buyerOrderNo, setBuyerOrderNo] = useState(() => latest?.buyerOrderNo ?? '');
-  const [buyerOrderDate, setBuyerOrderDate] = useState(() => latest?.buyerOrderDate ?? '');
-  const [despatchedThrough, setDespatchedThrough] = useState(() => latest?.despatchedThrough || lead?.dispatchMethod || '');
-  const [destination, setDestination] = useState(() => latest?.destination || buyerCity || cust.city || '');
-  const [termsOfDelivery, setTermsOfDelivery] = useState(() => latest?.termsOfDelivery ?? '');
+  const [deliveryNote, setDeliveryNote] = useState(() => activeVersion?.deliveryNote ?? latest?.deliveryNote ?? '');
+  const [paymentTerms, setPaymentTerms] = useState(() => activeVersion?.paymentTerms ?? latest?.paymentTerms ?? (hasSavedVersion ? '' : 'Advance'));
+  const [supplierRef, setSupplierRef] = useState(() => activeVersion?.supplierRef ?? latest?.supplierRef ?? '');
+  const [otherRef, setOtherRef] = useState(() => activeVersion?.otherRef ?? latest?.otherRef ?? (hasSavedVersion ? '' : 'Freight Terms- To Pay Basis'));
+  const [buyerOrderNo, setBuyerOrderNo] = useState(() => activeVersion?.buyerOrderNo ?? latest?.buyerOrderNo ?? '');
+  const [buyerOrderDate, setBuyerOrderDate] = useState(() => activeVersion?.buyerOrderDate ?? latest?.buyerOrderDate ?? '');
+  const [despatchedThrough, setDespatchedThrough] = useState(() => activeVersion?.despatchedThrough ?? latest?.despatchedThrough ?? lead?.dispatchMethod ?? '');
+  const [destination, setDestination] = useState(() => activeVersion?.destination ?? latest?.destination ?? buyerCity ?? cust.city ?? '');
+  const [termsOfDelivery, setTermsOfDelivery] = useState(() => activeVersion?.termsOfDelivery ?? latest?.termsOfDelivery ?? '');
+
+  // Version loader
+  const loadVersion = (idx) => {
+    const v = allVersions[idx];
+    if (!v) return;
+    setSelectedVersionIdx(idx);
+    if (v.items && v.items.length) {
+      setRawItems(v.items.map(it => ({
+        name: it.name || '',
+        qty: parseFloat(it.qty) || 1,
+        price: parseFloat(it.price) || 0,
+        gst: String(it.gst || '5').replace('%', ''),
+        hsn: it.hsn || '',
+        unit: it.unit || 'Ltr',
+      })));
+    }
+    if (v.invoiceDate) setInvDate(v.invoiceDate);
+    if (v.otherCharges !== undefined) setFreight(parseFloat(v.otherCharges) || 0);
+    if (v.customerName) setBuyerName(v.customerName);
+    if (v.customerContact) setBuyerContact(v.customerContact);
+    if (v.customerGst) setBuyerGst(v.customerGst);
+    if (v.customerCity) setBuyerCity(v.customerCity);
+    if (v.customerState) setBuyerState(v.customerState);
+    if (v.consigneeName) setConsigneeName(v.consigneeName);
+    if (v.consigneeAddr) setConsigneeAddr(v.consigneeAddr);
+    if (v.consigneeState) setConsigneeState(v.consigneeState);
+    if (v.consigneeMob) setConsigneeMob(v.consigneeMob);
+    if (v.consigneeGst) setConsigneeGst(v.consigneeGst);
+    if (v.deliveryNote !== undefined) setDeliveryNote(v.deliveryNote || '');
+    if (v.paymentTerms !== undefined) setPaymentTerms(v.paymentTerms || '');
+    if (v.supplierRef !== undefined) setSupplierRef(v.supplierRef || '');
+    if (v.otherRef !== undefined) setOtherRef(v.otherRef || '');
+    if (v.buyerOrderNo !== undefined) setBuyerOrderNo(v.buyerOrderNo || '');
+    if (v.buyerOrderDate !== undefined) setBuyerOrderDate(v.buyerOrderDate || '');
+    if (v.despatchedThrough !== undefined) setDespatchedThrough(v.despatchedThrough || '');
+    if (v.destination !== undefined) setDestination(v.destination || '');
+    if (v.termsOfDelivery !== undefined) setTermsOfDelivery(v.termsOfDelivery || '');
+    setIsDirty(false);
+  };
 
   // ── Calculation of subtotals, tax groups, and grand total ──
   let subtotal = 0;
@@ -255,9 +313,9 @@ export default function InvoiceModal(props) {
           totalAmount: grandTotal,
           otherCharges: parseFloat(freight) || 0,
           roundOff,
-          receivedAmount: isDuplicate ? 0 : (latest?.receivedAmount || 0),
-          paymentStatus: isDuplicate ? 'Pending' : (latest?.paymentStatus || 'Pending'),
-          deliveryStatus: latest?.deliveryStatus || 'Pending',
+          receivedAmount: isDuplicate ? 0 : (activeVersion?.receivedAmount || 0),
+          paymentStatus: isDuplicate ? 'Pending' : (activeVersion?.paymentStatus || 'Pending'),
+          deliveryStatus: activeVersion?.deliveryStatus || 'Pending',
           status: 'Sent',
           consigneeName,
           consigneeAddr,
@@ -288,7 +346,9 @@ export default function InvoiceModal(props) {
         });
         resolve();
       });
-      showBanner(`✅ Invoice ${finalNo} saved successfully!`, 'success');
+      const nextVerNum = allVersions.length > 0 ? allVersions.length + 1 : 1;
+      setSelectedVersionIdx(allVersions.length);
+      showBanner(`✅ Invoice ${finalNo} saved as version v${nextVerNum}!`, 'success');
       setSavedToast(true);
       setIsDirty(false);
       setTimeout(() => setSavedToast(false), 3000);
@@ -297,7 +357,7 @@ export default function InvoiceModal(props) {
     } finally {
       setSaving(false);
     }
-  }, [saving, invNo, invDate, buyerName, buyerContact, buyerGst, buyerCity, buyerState, cust, targetLeadId, rawItems, grandTotal, freight, roundOff, isDuplicate, latest, consigneeName, consigneeAddr, consigneeState, consigneeMob, consigneeGst, compName, compAddress, compGst, compMobile, compEmail, compBankName, compAccNo, compBranch, compIfsc, compVat, compCst, compPan, deliveryNote, paymentTerms, supplierRef, otherRef, buyerOrderNo, buyerOrderDate, despatchedThrough, destination, termsOfDelivery, saveInvoiceToHistory, showBanner]);
+  }, [saving, invNo, invDate, buyerName, buyerContact, buyerGst, buyerCity, buyerState, cust, targetLeadId, rawItems, grandTotal, freight, roundOff, isDuplicate, activeVersion, consigneeName, consigneeAddr, consigneeState, consigneeMob, consigneeGst, compName, compAddress, compGst, compMobile, compEmail, compBankName, compAccNo, compBranch, compIfsc, compVat, compCst, compPan, deliveryNote, paymentTerms, supplierRef, otherRef, buyerOrderNo, buyerOrderDate, despatchedThrough, destination, termsOfDelivery, saveInvoiceToHistory, showBanner, allVersions.length]);
 
   const handlePrint = () => {
     const alreadySaved = invoiceHistory.some(i => i.invoiceNumber === invNo);
@@ -715,8 +775,26 @@ export default function InvoiceModal(props) {
     <div className="modal-overlay" onClick={e => e.target === e.currentTarget && onClose()}>
       <div className="modal-content fullscreen" style={{ background: '#1a2436', padding: 0 }}>
         {/* Toolbar */}
-        <div className="no-print" style={{ display: 'flex', gap: '0.75rem', padding: '0.75rem 1rem', borderBottom: '1px solid rgba(255,255,255,0.08)', alignItems: 'center', background: '#1a2436', position: 'sticky', top: 0, zIndex: 10 }}>
-          <span style={{ fontWeight: 700, flex: 1, fontSize: '0.95rem' }}>Invoice {invNo}</span>
+        <div className="no-print" style={{ display: 'flex', gap: '0.65rem', padding: '0.65rem 1rem', borderBottom: '1px solid rgba(255,255,255,0.08)', alignItems: 'center', background: '#1a2436', position: 'sticky', top: 0, zIndex: 10, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flex: 1, minWidth: 200 }}>
+            <span style={{ fontWeight: 800, fontSize: '0.98rem', color: 'var(--primary)' }}>Invoice {invNo}</span>
+            {allVersions.length > 1 && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', background: 'rgba(0,0,0,0.3)', padding: '2px 8px', borderRadius: '0.45rem', border: '1px solid var(--glass-border)' }}>
+                <span style={{ fontSize: '0.7rem', color: 'var(--text-dim)', fontWeight: 700 }}>Version:</span>
+                <select
+                  value={selectedVersionIdx}
+                  onChange={e => loadVersion(parseInt(e.target.value, 10))}
+                  style={{ padding: '0.15rem 0.35rem', fontSize: '0.78rem', fontWeight: 800, borderRadius: '0.3rem', background: 'var(--bg-input)', color: '#38bdf8', border: '1px solid rgba(56, 189, 248, 0.4)', cursor: 'pointer' }}
+                >
+                  {allVersions.map((v, idx) => (
+                    <option key={v.id || idx} value={idx}>
+                      v{v.version || idx + 1} ({v.invoiceDate || '—'}{idx === allVersions.length - 1 ? ' • Latest' : ''})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
           <button className="btn btn-secondary" onClick={() => setEditMode(e => !e)}
             title={editMode ? 'Click anywhere on the invoice to edit any text. Click Lock Edits when done.' : 'Makes every field on the invoice directly editable — click any text to change it'}
             style={{ background: editMode ? 'rgba(245,158,11,0.25)' : undefined, borderColor: editMode ? '#f59e0b' : undefined, color: editMode ? '#f59e0b' : undefined, fontWeight: editMode ? 700 : undefined }}>
@@ -732,6 +810,14 @@ export default function InvoiceModal(props) {
         </div>
 
         <div id="printRoot" style={{ padding: '1rem', overflowY: 'auto', maxHeight: 'calc(95vh - 56px)', WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }}>
+          {selectedVersionIdx < allVersions.length - 1 && (
+            <div className="no-print" style={{ background: 'rgba(245, 158, 11, 0.15)', border: '1px solid rgba(245, 158, 11, 0.4)', color: '#f59e0b', padding: '0.5rem 0.85rem', borderRadius: '0.5rem', fontSize: '0.78rem', marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+              <span>⚠️ You are viewing historical version <strong>v{allVersions[selectedVersionIdx]?.version || selectedVersionIdx + 1}</strong>. Editing and saving will create a new version (v{allVersions.length + 1}).</span>
+              <button className="btn btn-secondary" style={{ padding: '2px 8px', fontSize: '0.72rem', minHeight: 26 }} onClick={() => loadVersion(allVersions.length - 1)}>
+                Switch to Latest (v{allVersions.length})
+              </button>
+            </div>
+          )}
           {InvoicePage({ items: page1Items, pageNum: 1, totalPages: showPage2 ? 2 : 1 })}
           {showPage2 && InvoicePage({ items: page2Items, pageNum: 2, totalPages: 2 })}
         </div>

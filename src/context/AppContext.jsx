@@ -101,6 +101,7 @@ function sanitizeInvoiceNumbers(history) {
         consigneeGst: inv.consigneeGst || inv.customerGst || '-',
       };
       normalized = {
+        ...inv,
         invoiceNumber: fixedNum,
         customerName: inv.customerName || '',
         customerContact: normalizeContact(inv.customerContact || inv.contact || ''),
@@ -114,14 +115,23 @@ function sanitizeInvoiceNumbers(history) {
         consigneeState: inv.consigneeState || inv.customerState || '',
         consigneeMob: inv.consigneeMob || inv.customerContact || '',
         consigneeGst: inv.consigneeGst || inv.customerGst || '-',
-        createdAt: inv.createdAt || new Date().toISOString(),
+        items: versionEntry.items,
+        totalAmount: versionEntry.totalAmount,
+        otherCharges: versionEntry.otherCharges,
+        roundOff: versionEntry.roundOff,
+        receivedAmount: versionEntry.receivedAmount,
+        paymentStatus: versionEntry.paymentStatus,
+        status: versionEntry.status,
+        deliveryStatus: inv.deliveryStatus || 'Converted',
+        createdAt: inv.createdAt || versionEntry.createdAt || new Date().toISOString(),
         updatedAt: inv.updatedAt || new Date().toISOString(),
         versions: [versionEntry],
       };
     } else {
-      const fixedVersions = rawVersions.map(v => ({
+      const fixedVersions = rawVersions.map((v, idx) => ({
         ...v,
         invoiceNumber: fixedNum,
+        version: v.version || idx + 1,
         items: parseItems(v.items)
       }));
       const latest = fixedVersions[fixedVersions.length - 1];
@@ -272,8 +282,9 @@ export function AppProvider({ children }) {
 
     // Invoices listener
     unsubInvoicesRef.current = fsListenInvoices((fsInvoices) => {
-      setInvoiceHistory(sanitizeInvoiceNumbers(fsInvoices));
-      persist('indimart_invoice_history', fsInvoices);
+      const sanitized = sanitizeInvoiceNumbers(fsInvoices);
+      setInvoiceHistory(sanitized);
+      persist('indimart_invoice_history', sanitized);
       setInvoicesLoaded(true);
     });
 
@@ -606,11 +617,36 @@ export function AppProvider({ children }) {
         if (!Array.isArray(existingVersions)) {
           existingVersions = [];
         }
-        const nextVersion = existingVersions.length > 0 ? existingVersions.length + 1 : 2;
-        const versionEntry = { ...invoiceData, customerContact: normContact, leadId: resolvedLeadId, version: nextVersion, createdAt: new Date().toISOString(), id: `INV${Date.now()}`, deliveryStatus: invoiceData.deliveryStatus || existing.deliveryStatus || 'Converted' };
-        const versions = existingVersions.length > 0
-          ? [...existingVersions, versionEntry]
-          : [{ ...existing, version: 1, createdAt: existing.createdAt || new Date().toISOString() }, versionEntry];
+        const maxV = existingVersions.reduce((m, v) => Math.max(m, parseInt(v.version, 10) || 0), 0);
+        const nextVersion = Math.max(maxV + 1, existingVersions.length + 1);
+        const versionEntry = {
+          ...invoiceData,
+          customerContact: normContact,
+          leadId: resolvedLeadId,
+          version: nextVersion,
+          createdAt: new Date().toISOString(),
+          id: `INV${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          deliveryStatus: invoiceData.deliveryStatus || existing.deliveryStatus || 'Converted'
+        };
+        let versions;
+        if (existingVersions.length > 0) {
+          versions = [...existingVersions, versionEntry];
+        } else {
+          const existingHadData = (existing.items && existing.items.length > 0) || (parseFloat(existing.totalAmount) || 0) > 0;
+          if (existingHadData) {
+            const v1 = {
+              ...existing,
+              version: 1,
+              createdAt: existing.createdAt || new Date().toISOString(),
+              id: existing.id || `INV${Date.now()}_v1`
+            };
+            versions = [v1, versionEntry];
+          } else {
+            versionEntry.version = 1;
+            versions = [versionEntry];
+          }
+        }
+        const rootCreatedAt = existing.createdAt || invoiceData.createdAt || (versions[0] && versions[0].createdAt) || new Date().toISOString();
         upserted = { ...existing,
           customerName: invoiceData.customerName,
           customerContact: normContact,
@@ -653,7 +689,11 @@ export function AppProvider({ children }) {
           despatchedThrough: invoiceData.despatchedThrough || '',
           destination: invoiceData.destination || '',
           termsOfDelivery: invoiceData.termsOfDelivery || '',
-          updatedAt: new Date().toISOString(), versions, latestVersion: nextVersion };
+          createdAt: rootCreatedAt,
+          updatedAt: new Date().toISOString(),
+          versions,
+          latestVersion: versions.length
+        };
         updated = prev.map(inv => inv.invoiceNumber === invoiceData.invoiceNumber ? upserted : inv);
       } else {
         const initialDeliveryStatus = invoiceData.deliveryStatus || 'Converted';

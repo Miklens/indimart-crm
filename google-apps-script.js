@@ -364,6 +364,9 @@ function doGet(e) {
         result = { success: true, settings: getSettingsData(SpreadsheetApp.getActiveSpreadsheet(), SHEET_NAMES.SETTINGS) }; 
         break;
       case 'syncGmailLeads':
+        if (params.projectId || params.apiKey || params.sellerMobile) {
+          configureGmailSync(params.projectId, params.sellerMobile, params.apiKey);
+        }
         result = syncIndiaMartGmailLeads();
         break;
       default:
@@ -388,6 +391,9 @@ function doPost(e) {
   try {
     switch (action) {
       case 'syncAll': result = syncAll(body); break;
+      case 'saveFirebaseConfig':
+        result = configureGmailSync(body.projectId, body.sellerMobile, body.apiKey);
+        break;
       default:
         result = { success: false, error: 'Unknown POST action: ' + action };
     }
@@ -485,14 +491,26 @@ function syncAll(data) {
     updateSheet(ss, SHEET_NAMES.PRODUCTS, sortedProducts, ['id', 'name', 'price', 'hsn', 'gst', 'unit', 'category', 'updatedAt'], '#34a853');
   }
 
-  // Sync Settings
+  // Sync Settings (preserve/update Firebase sync properties automatically if provided)
+  const fbCfg = data.firebaseConfig || {};
+  const fbProj = String(fbCfg.projectId || (data.settings && data.settings.firebaseProjectId) || '').trim();
+  const fbKey = String(fbCfg.apiKey || (data.settings && data.settings.firebaseApiKey) || '').trim();
+  const fbMob = String((data.settings && data.settings.mobile) || '').trim();
+  if (fbProj || fbKey || fbMob) {
+    configureGmailSync(fbProj, fbMob, fbKey);
+  }
+
   if (data.settings) {
     const settingsSheet = ss.getSheetByName(SHEET_NAMES.SETTINGS);
+    const mergedSettings = Object.assign({}, data.settings);
+    const savedCfg = getGmailSyncConfig_();
+    if (!mergedSettings.firebaseProjectId && savedCfg.projectId) mergedSettings.firebaseProjectId = savedCfg.projectId;
+    if (!mergedSettings.firebaseApiKey && savedCfg.apiKey) mergedSettings.firebaseApiKey = savedCfg.apiKey;
     settingsSheet.clearContents();
     settingsSheet.getRange(1, 1, 1, 2).setValues([['key', 'value']]);
     settingsSheet.getRange(1, 1, 1, 2)
       .setBackground('#fbbc04').setFontColor('#000000').setFontWeight('bold');
-    const rows = Object.entries(data.settings).map(([k, v]) => {
+    const rows = Object.entries(mergedSettings).map(([k, v]) => {
       return [k, safeCellValue(v)];
     });
     // Sort settings keys alphabetically ascending
@@ -580,11 +598,13 @@ const DUPLICATE_WINDOW_MS = 48 * 60 * 60 * 1000;
  */
 function configureGmailSync(projectId, sellerMobile, apiKey) {
   const props = PropertiesService.getScriptProperties();
-  if (projectId) props.setProperty('FIREBASE_PROJECT_ID', String(projectId).trim());
-  if (sellerMobile !== undefined && sellerMobile !== null) {
+  if (projectId && String(projectId).trim()) {
+    props.setProperty('FIREBASE_PROJECT_ID', String(projectId).trim());
+  }
+  if (sellerMobile !== undefined && sellerMobile !== null && String(sellerMobile).trim()) {
     props.setProperty('SELLER_MOBILE', normalizeIndianMobile_(String(sellerMobile)) || String(sellerMobile).trim());
   }
-  if (apiKey !== undefined && apiKey !== null) {
+  if (apiKey !== undefined && apiKey !== null && String(apiKey).trim()) {
     props.setProperty('FIREBASE_API_KEY', String(apiKey).trim());
   }
   Logger.log('Gmail Sync configured: ' + JSON.stringify(getGmailSyncConfig_()));

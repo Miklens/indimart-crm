@@ -1,11 +1,11 @@
 import { useState, useRef, useEffect } from 'react';
 import { Save, Upload, X, Wifi, Download, Upload as UploadIcon, RefreshCw, Trash2, Flame, CheckCircle, AlertCircle, Settings2, Eye, EyeOff, Bookmark, Mail, ChevronDown, ChevronUp } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { getStoredFirebaseConfig, clearFirebaseConfig, reinitFirebase, isFirebaseConfigured, getFirebaseConfig } from '../firebase';
+import { clearFirebaseConfig, reinitFirebase, isFirebaseConfigured, getFirebaseConfig } from '../firebase';
 import { DATA_CONFIG, normalizeDisplayDate } from '../utils/dataConfig';
 import MigrationWizard from '../components/MigrationWizard';
 import { generateBookmarkletCode } from '../utils/bookmarklet';
-import { gsTriggerGmailSync } from '../services/gsBackupService';
+import { gsTriggerGmailSync, gsSyncFirebaseConfig } from '../services/gsBackupService';
 
 export default function Settings() {
   const { companySettings, saveSettings, gsUrl, saveGsUrl, autoSyncEnabled, toggleAutoSync, testConnection, pullFromSheets, pushToSheets, fullSync, clearLocalCache, isSyncing, showBanner, leads, invoiceHistory, products, importCompleteData, messageTemplates } = useApp();
@@ -19,7 +19,7 @@ export default function Settings() {
   // Firebase config state
   const [fbConfigured, setFbConfigured] = useState(isFirebaseConfigured);
   const [showFbForm, setShowFbForm] = useState(false);
-  const [fbForm, setFbForm] = useState(() => getStoredFirebaseConfig() || { apiKey: '', authDomain: '', projectId: '', storageBucket: '', messagingSenderId: '', appId: '' });
+  const [fbForm, setFbForm] = useState(() => getFirebaseConfig() || { apiKey: '', authDomain: '', projectId: '', storageBucket: '', messagingSenderId: '', appId: '' });
   const [fbSecrets, setFbSecrets] = useState({});
   const [fbSaving, setFbSaving] = useState(false);
   const [gmailSyncing, setGmailSyncing] = useState(false);
@@ -46,6 +46,10 @@ export default function Settings() {
       await reinitFirebase(fbForm);
       setFbConfigured(true);
       setShowFbForm(false);
+      const targetGs = (localGsUrl || gsUrl || '').trim();
+      if (targetGs) {
+        gsSyncFirebaseConfig(targetGs, fbForm, companySettings.mobile || '').catch(() => {});
+      }
       showBanner('🔥 Firebase connected successfully!', 'success');
     } catch (e) {
       showBanner('❌ Firebase error: ' + e.message, 'error');
@@ -90,7 +94,11 @@ export default function Settings() {
     setGmailSyncing(true);
     setGmailSyncStatus(null);
     try {
-      const res = await gsTriggerGmailSync(targetUrl);
+      const res = await gsTriggerGmailSync(targetUrl, {
+        projectId: activeConfig?.projectId || '',
+        apiKey: activeConfig?.apiKey || '',
+        sellerMobile: companySettings.mobile || '',
+      });
       setGmailSyncStatus({ type: 'success', ...res });
       showBanner(`✅ Gmail sync complete: ${res.synced || 0} new lead(s) synced (${res.scanned || 0} scanned, ${res.skipped || 0} skipped).`, 'success');
     } catch (err) {
@@ -755,7 +763,7 @@ export default function Settings() {
             </h3>
             {fbConfigured ? (
               <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.75rem', color: '#10b981', background: 'rgba(16,185,129,0.1)', border: '1px solid rgba(16,185,129,0.3)', borderRadius: 999, padding: '3px 10px', fontWeight: 700 }}>
-                <CheckCircle size={12} /> Active · {getStoredFirebaseConfig()?.projectId}
+                <CheckCircle size={12} /> Active · {activeConfig?.projectId}
               </span>
             ) : (
               <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.75rem', color: '#64748b', background: 'rgba(100,116,139,0.1)', border: '1px solid rgba(100,116,139,0.3)', borderRadius: 999, padding: '3px 10px', fontWeight: 700 }}>
@@ -768,10 +776,34 @@ export default function Settings() {
               ? '✅ Data is fetched from and saved to Firestore in real-time. Works across all devices and browsers.'
               : '⚠️ Firebase is off. Data only exists on this device in local storage.'}
           </p>
+          {fbConfigured && activeConfig?.projectId && !showFbForm && (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap', padding: '0.6rem 0.85rem', marginBottom: '1rem', borderRadius: '0.5rem', background: 'rgba(0,0,0,0.18)', border: '1px solid var(--glass-border)', fontSize: '0.78rem' }}>
+              <div>
+                <span style={{ color: 'var(--text-dim)' }}>Project ID: </span>
+                <code style={{ color: '#10b981', fontWeight: 700 }}>{activeConfig.projectId}</code>
+                {gsUrl && (
+                  <span style={{ marginLeft: '0.75rem', color: 'var(--text-dim)', fontSize: '0.72rem' }}>
+                    (Auto-synced to Google Sheets Script)
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ fontSize: '0.72rem', padding: '0.25rem 0.6rem', minHeight: 28 }}
+                onClick={() => {
+                  navigator.clipboard.writeText(activeConfig.projectId);
+                  showBanner('📋 Firebase Project ID copied!', 'success');
+                }}
+              >
+                Copy Project ID
+              </button>
+            </div>
+          )}
 
           {!showFbForm && (
             <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
-              <button className="btn btn-secondary" onClick={() => setShowFbForm(true)}>
+              <button className="btn btn-secondary" onClick={() => { setFbForm(getFirebaseConfig() || { apiKey: '', authDomain: '', projectId: '', storageBucket: '', messagingSenderId: '', appId: '' }); setShowFbForm(true); }}>
                 <Settings2 size={14} /> {fbConfigured ? 'Edit Config' : 'Connect Firebase'}
               </button>
               {fbConfigured && (
@@ -986,11 +1018,10 @@ export default function Settings() {
             <div style={{ marginTop: '1rem', background: 'rgba(0,0,0,0.18)', padding: '1rem', borderRadius: '0.5rem', border: '1px solid var(--glass-border)' }}>
               <h4 style={{ margin: '0 0 0.5rem 0', fontSize: '0.82rem', color: '#10b981' }}>One-time Apps Script Setup:</h4>
               <ol style={{ fontSize: '0.76rem', color: 'var(--text-dim)', paddingLeft: '1.25rem', margin: 0, lineHeight: 1.65 }}>
-                <li>Open your Google Sheet → <strong>Extensions → Apps Script</strong> and paste the updated <code>google-apps-script.js</code>.</li>
-                <li>In Apps Script, run <code>configureGmailSync('{activeConfig?.projectId || 'YOUR_FIREBASE_PROJECT_ID'}', '{companySettings.mobile || 'YOUR_10_DIGIT_MOBILE'}')</code> once to save your Firebase Project ID in Script Properties.</li>
-                <li>Run <code>testGmailParser()</code> once and authorize <strong>Gmail</strong> + <strong>External Requests</strong> permissions when prompted. Check <em>Execution Log</em> to verify parsed leads.</li>
-                <li>Run <code>installGmailSyncTrigger()</code> once to start the automatic 5-minute background sync.</li>
-                <li>Click <strong>Deploy → Manage deployments → Edit → New version → Deploy</strong> so the <em>Sync Gmail Leads Now</em> button works from this app.</li>
+                <li>Open your Google Sheet → <strong>Extensions → Apps Script</strong>, paste the latest <code>google-apps-script.js</code>, and click <strong>Deploy → Manage deployments → Edit → New version → Deploy</strong>.</li>
+                <li>Your Firebase Project ID (<code>{activeConfig?.projectId || 'auto-detected'}</code>) and Seller Mobile sync <strong>automatically</strong> from this app into Apps Script whenever you open Settings, test the Google Sheets URL, push data, or click <em>Sync Gmail Leads Now</em>.</li>
+                <li>In Apps Script, select <code>testGmailParser</code> from the dropdown and click <strong>Run</strong> once to authorize <strong>Gmail</strong> + <strong>External Requests</strong> permissions.</li>
+                <li>Select <code>installGmailSyncTrigger</code> and click <strong>Run</strong> once to start the automatic 5-minute background sync.</li>
               </ol>
             </div>
           )}

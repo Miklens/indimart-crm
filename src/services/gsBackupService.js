@@ -16,9 +16,9 @@ let _pending = null; // latest snapshot to push
  * Schedule a background push to Google Sheets.
  * Debounced — multiple rapid writes collapse into one push.
  */
-export function scheduleGsBackup(gsUrl, { leads, invoices, products, settings, templates }) {
+export function scheduleGsBackup(gsUrl, { leads, invoices, products, settings, templates, firebaseConfig }) {
   if (!gsUrl) return;
-  _pending = { leads, invoices, products, settings, templates };
+  _pending = { leads, invoices, products, settings, templates, firebaseConfig };
   clearTimeout(_timer);
   _timer = setTimeout(() => _flushGsBackup(gsUrl), GS_DEBOUNCE_MS);
 }
@@ -37,6 +37,7 @@ async function _flushGsBackup(gsUrl) {
         settings: snapshot.settings,
         templates: snapshot.templates,
         invoices: flattenInvoices(snapshot.invoices || []),
+        firebaseConfig: snapshot.firebaseConfig || undefined,
       }),
     });
     localStorage.setItem('indimart_gsLastBackup', Date.now().toString());
@@ -80,11 +81,34 @@ export async function gsTestConnection(gsUrl) {
 }
 
 /**
+ * Automatically push Firebase projectId / apiKey / sellerMobile into Apps Script Properties.
+ */
+export async function gsSyncFirebaseConfig(gsUrl, firebaseConfig, sellerMobile = '') {
+  if (!gsUrl || !firebaseConfig?.projectId) return null;
+  const res = await fetch(gsUrl, {
+    method: 'POST',
+    body: JSON.stringify({
+      action: 'saveFirebaseConfig',
+      projectId: firebaseConfig.projectId,
+      apiKey: firebaseConfig.apiKey || '',
+      sellerMobile: sellerMobile || '',
+    }),
+  });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const data = await res.json();
+  if (!data.success) throw new Error(data.error || 'Failed to sync Firebase config');
+  return data;
+}
+
+/**
  * Trigger an immediate Gmail → Firestore + Google Sheets lead sync in Apps Script.
  */
-export async function gsTriggerGmailSync(gsUrl) {
+export async function gsTriggerGmailSync(gsUrl, { projectId = '', apiKey = '', sellerMobile = '' } = {}) {
   const u = new URL(gsUrl);
   u.searchParams.set('action', 'syncGmailLeads');
+  if (projectId) u.searchParams.set('projectId', projectId);
+  if (apiKey) u.searchParams.set('apiKey', apiKey);
+  if (sellerMobile) u.searchParams.set('sellerMobile', sellerMobile);
   const res = await fetch(u.toString());
   if (!res.ok) throw new Error('HTTP ' + res.status);
   const data = await res.json();

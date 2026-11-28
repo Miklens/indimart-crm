@@ -1,7 +1,7 @@
 /* eslint-disable react-hooks/set-state-in-effect, react-refresh/only-export-components */
 import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { generateInvoiceNumber, flattenInvoices, DATA_CONFIG, normalizeContact, getLeadForInvoice } from '../utils/dataConfig';
-import { isFirebaseConfigured, initFirebaseIfConfigured } from '../firebase';
+import { isFirebaseConfigured, initFirebaseIfConfigured, getFirebaseConfig } from '../firebase';
 import {
   fsSetLead, fsUpdateLead, fsDeleteLead, fsListenLeads,
   fsSetInvoice, fsDeleteInvoice, fsListenInvoices,
@@ -9,7 +9,7 @@ import {
   fsSetTemplate, fsDeleteTemplate, fsGetTemplates,
   fsGetSettings, fsSetSettings, fsGetMaxInvoiceNumber,
 } from '../services/firestoreService';
-import { scheduleGsBackup, gsTestConnection, gsPullAll } from '../services/gsBackupService';
+import { scheduleGsBackup, gsTestConnection, gsPullAll, gsSyncFirebaseConfig } from '../services/gsBackupService';
 
 const AppContext = createContext(null);
 
@@ -254,9 +254,11 @@ export function AppProvider({ children }) {
   // ── GS background backup scheduler ───────────────────────────────────────
   const gsBackup = useCallback((overrides = {}) => {
     if (!gsUrl) return;
+    const fbCfg = getFirebaseConfig();
     scheduleGsBackup(gsUrl, {
       leads, invoices: invoiceHistory, products,
       settings: companySettings, templates: messageTemplates,
+      firebaseConfig: fbCfg?.projectId ? { projectId: fbCfg.projectId, apiKey: fbCfg.apiKey || '' } : undefined,
       ...overrides,
     });
   }, [gsUrl, leads, invoiceHistory, products, companySettings, messageTemplates]);
@@ -993,6 +995,10 @@ export function AppProvider({ children }) {
     try {
       updateSyncStatus('syncing', 'Testing...');
       await gsTestConnection(url);
+      const fbCfg = getFirebaseConfig();
+      if (fbCfg?.projectId) {
+        gsSyncFirebaseConfig(url, fbCfg, companySettings.mobile || '').catch(() => {});
+      }
       updateSyncStatus('connected', 'GS Connected ✓');
       showBanner('✅ Google Sheets connection successful!', 'success');
       return true;
@@ -1001,7 +1007,7 @@ export function AppProvider({ children }) {
       showBanner('❌ GS Connection failed: ' + err.message, 'error');
       return false;
     }
-  }, [updateSyncStatus, showBanner]);
+  }, [updateSyncStatus, showBanner, companySettings.mobile]);
 
   // pullFromSheets: used for migration — pulls GS data into local state + Firebase
   const pullFromSheets = useCallback(async () => {
@@ -1033,8 +1039,17 @@ export function AppProvider({ children }) {
     setIsSyncing(true);
     updateSyncStatus('syncing', 'Pushing to Google Sheets...');
     try {
+      const fbCfg = getFirebaseConfig();
       await new Promise((res, rej) => {
-        const body = JSON.stringify({ action: 'syncAll', leads, products, settings: companySettings, invoices: flattenInvoices(invoiceHistory), templates: messageTemplates });
+        const body = JSON.stringify({
+          action: 'syncAll',
+          leads,
+          products,
+          settings: companySettings,
+          invoices: flattenInvoices(invoiceHistory),
+          templates: messageTemplates,
+          firebaseConfig: fbCfg?.projectId ? { projectId: fbCfg.projectId, apiKey: fbCfg.apiKey || '' } : undefined,
+        });
         fetch(gsUrl, { method: 'POST', body }).then(r => r.json()).then(d => d.success ? res(d) : rej(new Error(d.error))).catch(rej);
       });
       localStorage.setItem('indimart_lastSync', Date.now().toString());
@@ -1125,6 +1140,18 @@ export function AppProvider({ children }) {
     if (!autoSyncEnabled || !gsUrl) return;
     gsBackup();
   }, [leads, invoiceHistory, products, companySettings, messageTemplates]); // eslint-disable-line
+
+  // ── Automatically push Firebase Project ID & seller mobile to Apps Script ──
+  useEffect(() => {
+    if (!gsUrl || !fbEnabled) return;
+    const fbCfg = getFirebaseConfig();
+    if (!fbCfg?.projectId) return;
+    const sig = `${gsUrl}|${fbCfg.projectId}|${fbCfg.apiKey || ''}|${companySettings.mobile || ''}`;
+    if (localStorage.getItem('indimart_gsFbSyncedSig') === sig) return;
+    gsSyncFirebaseConfig(gsUrl, fbCfg, companySettings.mobile || '')
+      .then(() => localStorage.setItem('indimart_gsFbSyncedSig', sig))
+      .catch(() => {});
+  }, [gsUrl, fbEnabled, companySettings.mobile]);
 
   const value = {
     leads, products, invoiceHistory, companySettings, messageTemplates,

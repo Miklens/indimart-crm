@@ -6,12 +6,15 @@ import { DATA_CONFIG, normalizeDisplayDate } from '../utils/dataConfig';
 import MigrationWizard from '../components/MigrationWizard';
 import { generateBookmarkletCode } from '../utils/bookmarklet';
 import { gsSyncFirebaseConfig } from '../services/gsBackupService';
+import { sanitizeSpreadsheetCell, isValidAppsScriptUrl } from '../utils/security';
 
 export default function Settings() {
-  const { companySettings, saveSettings, gsUrl, saveGsUrl, autoSyncEnabled, toggleAutoSync, testConnection, pullFromSheets, pushToSheets, fullSync, clearLocalCache, isSyncing, showBanner, leads, invoiceHistory, products, importCompleteData, messageTemplates, gmailSyncing, lastGmailSync, syncGmailLeadsNow } = useApp();
+  const { companySettings, saveSettings, gsUrl, saveGsUrl, gsApiSecret, saveGsApiSecret, autoSyncEnabled, toggleAutoSync, testConnection, pullFromSheets, pushToSheets, fullSync, clearLocalCache, isSyncing, showBanner, leads, invoiceHistory, products, importCompleteData, messageTemplates, gmailSyncing, lastGmailSync, syncGmailLeadsNow } = useApp();
   const [form, setForm] = useState({ ...companySettings });
   const [testingConn, setTestingConn] = useState(false);
   const [localGsUrl, setLocalGsUrl] = useState(gsUrl);
+  const [localGsSecret, setLocalGsSecret] = useState(gsApiSecret || '');
+  const [showGsSecret, setShowGsSecret] = useState(false);
   const sealRef = useRef(null);
   const importBackupRef = useRef(null);
   const [showMigration, setShowMigration] = useState(false);
@@ -28,6 +31,10 @@ export default function Settings() {
   useEffect(() => {
     setLocalGsUrl(gsUrl || '');
   }, [gsUrl]);
+
+  useEffect(() => {
+    setLocalGsSecret(gsApiSecret || '');
+  }, [gsApiSecret]);
 
   const activeConfig = fbConfigured ? getFirebaseConfig() : null;
 
@@ -76,29 +83,56 @@ export default function Settings() {
   const handleSealUpload = (e) => {
     const file = e.target.files[0];
     if (!file) return;
+    const allowedTypes = ['image/png', 'image/jpeg', 'image/webp'];
+    if (!allowedTypes.includes(file.type)) {
+      showBanner('❌ Invalid file type. Only PNG, JPG, or WEBP images are allowed for company seal.', 'error');
+      e.target.value = '';
+      return;
+    }
+    if (file.size > 512 * 1024) {
+      showBanner('❌ Seal image is too large (max 512 KB).', 'error');
+      e.target.value = '';
+      return;
+    }
     const reader = new FileReader();
-    reader.onload = (ev) => setForm(f => ({ ...f, seal: ev.target.result }));
+    reader.onload = (ev) => {
+      const result = String(ev.target?.result || '');
+      if (!/^data:image\/(png|jpeg|webp);base64,/i.test(result)) {
+        showBanner('❌ Unsupported image data.', 'error');
+        return;
+      }
+      setForm(f => ({ ...f, seal: result }));
+    };
     reader.readAsDataURL(file);
   };
 
   const handleTestConn = async () => {
     const cleaned = (localGsUrl || '').trim();
+    const cleanedSecret = (localGsSecret || '').trim();
+    if (!isValidAppsScriptUrl(cleaned)) {
+      showBanner('❌ Apps Script URL must start with https://script.google.com/', 'error');
+      return;
+    }
     setLocalGsUrl(cleaned);
+    setLocalGsSecret(cleanedSecret);
     setTestingConn(true);
     saveGsUrl(cleaned);
-    await testConnection(cleaned);
+    saveGsApiSecret(cleanedSecret);
+    await testConnection(cleaned, cleanedSecret);
     setTestingConn(false);
   };
 
   const handleGmailSyncNow = async () => {
     const targetUrl = (localGsUrl || gsUrl || '').trim();
-    if (!targetUrl) {
-      showBanner('❌ Paste and save your Google Apps Script Web App URL above first.', 'error');
+    const targetSecret = (localGsSecret || gsApiSecret || '').trim();
+    if (!targetUrl || !isValidAppsScriptUrl(targetUrl)) {
+      showBanner('❌ Paste and save a valid https://script.google.com/ URL above first.', 'error');
       return;
     }
     if (targetUrl !== gsUrl) saveGsUrl(targetUrl);
+    if (targetSecret !== gsApiSecret) saveGsApiSecret(targetSecret);
     setGmailSyncStatus(null);
-    const res = await syncGmailLeadsNow({ silent: false, force: true, customUrl: targetUrl });
+    const res = await syncGmailLeadsNow({ silent: false, force: true, customUrl: targetUrl, customSecret: targetSecret });
     if (res?.error) {
       setGmailSyncStatus({ type: 'error', message: res.error });
     } else if (res) {
@@ -393,22 +427,22 @@ export default function Settings() {
         productList.forEach((p, idx) => {
           const rowData = [
             idx === 0 ? normalizeDisplayDate(l.date) : '',
-            idx === 0 ? l.id : '',
-            idx === 0 ? l.customerName : '',
-            idx === 0 ? l.contact : '',
-            idx === 0 ? cleanCityName(l.city, l.state) : '',
-            idx === 0 ? l.state : '',
-            idx === 0 ? (l.source || '') : '',
-            idx === 0 ? (l.gst || '') : '',
-            p.name || '',
-            p.qty || 0,
-            p.price || 0,
-            (p.price || 0) * (p.qty || 0),
-            idx === 0 ? (l.orderValue || 0) : '',
-            idx === 0 ? DATA_CONFIG.getSimpleStatusLabel(l.status) : '',
+            idx === 0 ? sanitizeSpreadsheetCell(l.id) : '',
+            idx === 0 ? sanitizeSpreadsheetCell(l.customerName) : '',
+            idx === 0 ? sanitizeSpreadsheetCell(l.contact) : '',
+            idx === 0 ? sanitizeSpreadsheetCell(cleanCityName(l.city, l.state)) : '',
+            idx === 0 ? sanitizeSpreadsheetCell(l.state) : '',
+            idx === 0 ? sanitizeSpreadsheetCell(l.source || '') : '',
+            idx === 0 ? sanitizeSpreadsheetCell(l.gst || '') : '',
+            sanitizeSpreadsheetCell(p.name || ''),
+            parseFloat(p.qty) || 0,
+            parseFloat(p.price) || 0,
+            (parseFloat(p.price) || 0) * (parseFloat(p.qty) || 0),
+            idx === 0 ? (parseFloat(l.orderValue) || 0) : '',
+            idx === 0 ? sanitizeSpreadsheetCell(DATA_CONFIG.getSimpleStatusLabel(l.status)) : '',
             idx === 0 ? normalizeDisplayDate(l.followUpDate) : '',
-            idx === 0 ? (l.lostReason || '') : '',
-            idx === 0 ? (l.remarks || '') : '',
+            idx === 0 ? sanitizeSpreadsheetCell(l.lostReason || '') : '',
+            idx === 0 ? sanitizeSpreadsheetCell(l.remarks || '') : '',
           ];
 
           const row = ws.addRow(rowData);
@@ -520,16 +554,16 @@ export default function Settings() {
         invoiceHistory.forEach(inv => {
           const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
           const row = is.addRow([
-            inv.invoiceNumber,
-            latest.invoiceDate,
-            inv.customerName,
-            inv.customerContact,
-            cleanCityName(inv.customerCity || inv.city, inv.customerState || inv.state),
-            inv.customerState,
-            latest.totalAmount || 0,
-            latest.receivedAmount || 0,
-            latest.paymentStatus || 'Pending',
-            latest.status || '-',
+            sanitizeSpreadsheetCell(inv.invoiceNumber),
+            sanitizeSpreadsheetCell(latest.invoiceDate),
+            sanitizeSpreadsheetCell(inv.customerName),
+            sanitizeSpreadsheetCell(inv.customerContact),
+            sanitizeSpreadsheetCell(cleanCityName(inv.customerCity || inv.city, inv.customerState || inv.state)),
+            sanitizeSpreadsheetCell(inv.customerState),
+            parseFloat(latest.totalAmount) || 0,
+            parseFloat(latest.receivedAmount) || 0,
+            sanitizeSpreadsheetCell(latest.paymentStatus || 'Pending'),
+            sanitizeSpreadsheetCell(latest.status || '-'),
           ]);
           row.getCell(7).numFmt = '"₹"#,##0';
           row.getCell(8).numFmt = '"₹"#,##0';
@@ -579,6 +613,11 @@ export default function Settings() {
   const handleImportBackup = (e) => {
     const file = e.target.files[0];
     if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      showBanner('❌ Backup file too large (max 10 MB).', 'error');
+      e.target.value = '';
+      return;
+    }
     if (!window.confirm('WARNING: Restoring a complete backup will overwrite all current leads, catalog products, invoices, and settings. Are you sure you want to proceed?')) {
       e.target.value = '';
       return;
@@ -622,8 +661,8 @@ export default function Settings() {
             <span style={{ color: gsUrl ? '#3b82f6' : '#64748b' }}>Google Sheets {gsUrl ? `● ${autoSyncEnabled ? 'ON — auto-backup active' : 'ON — manual sync only (auto off)'}` : '○ OFF — no URL saved'}</span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#8b5cf6', display: 'inline-block' }} />
-            <span style={{ color: '#8b5cf6' }}>Local Cache ● always active (offline fallback)</span>
+            <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#10b981', display: 'inline-block' }} />
+            <span style={{ color: '#10b981' }}>Zero-Cache Mode ● RAM only (auto-wiped on sign-out/idle)</span>
           </div>
         </div>
       </div>
@@ -740,7 +779,7 @@ export default function Settings() {
             <h4 style={{ margin: '1rem 0 0.75rem', fontSize: '0.85rem', color: 'var(--text-dim)' }}>Company Seal</h4>
             <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap' }}>
               {form.seal && <img src={form.seal} alt="seal" style={{ width: 80, height: 80, objectFit: 'contain', borderRadius: '0.5rem', border: '1px solid var(--glass-border)' }} />}
-              <input ref={sealRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={handleSealUpload} />
+              <input ref={sealRef} type="file" accept="image/png,image/jpeg,image/webp" style={{ display: 'none' }} onChange={handleSealUpload} />
               <button type="button" className="btn btn-secondary" onClick={() => sealRef.current?.click()}><Upload size={14} /> Upload Seal</button>
               {form.seal && <button type="button" className="btn btn-danger" onClick={() => setForm(f => ({ ...f, seal: '' }))}><X size={14} /> Remove</button>}
             </div>
@@ -864,10 +903,27 @@ export default function Settings() {
               ? (autoSyncEnabled ? '🔄 Every save automatically mirrors data to Google Sheets in background. Firebase remains the source of truth.' : '📋 Google Sheets URL saved. Use manual buttons below to push/pull. Auto-backup is currently OFF.')
               : '📋 Paste your Google Apps Script URL below to enable Sheets backup. This never replaces Firebase — it only mirrors data.'}
           </p>
-          <div style={{ display: 'flex', gap: '0.75rem', marginBottom: '1rem', flexWrap: 'wrap' }}>
-            <input value={localGsUrl} onChange={e => setLocalGsUrl(e.target.value)} placeholder="Paste Google Apps Script Web App URL here" style={{ flex: 1, minWidth: 200 }} />
-            <button className="btn btn-secondary" onClick={handleTestConn} disabled={testingConn || !localGsUrl}><Wifi size={14} />{testingConn ? ' Testing...' : ' Test'}</button>
-            {gsUrl && <button className="btn btn-danger" onClick={() => { saveGsUrl(''); setLocalGsUrl(''); showBanner('Google Sheets disconnected.', 'info'); }} title="Clear URL to stop all GS syncing"><X size={14} /> Disable GS</button>}
+          <div style={{ display: 'flex', gap: '0.75rem', marginBottom: '0.75rem', flexWrap: 'wrap' }}>
+            <input value={localGsUrl} onChange={e => setLocalGsUrl(e.target.value)} placeholder="Paste Google Apps Script Web App URL (https://script.google.com/...)" style={{ flex: 2, minWidth: 220 }} />
+            <div style={{ display: 'flex', flex: 1, minWidth: 180 }}>
+              <input
+                type={showGsSecret ? 'text' : 'password'}
+                value={localGsSecret}
+                onChange={e => setLocalGsSecret(e.target.value)}
+                placeholder="Apps Script API Secret"
+                style={{ flex: 1, fontFamily: 'monospace', fontSize: '0.8rem', borderRadius: '0.4rem 0 0 0.4rem', borderRight: 'none' }}
+              />
+              <button
+                type="button"
+                onClick={() => setShowGsSecret(s => !s)}
+                style={{ padding: '0 0.6rem', background: 'var(--bg-input)', border: '1px solid var(--glass-border)', borderLeft: 'none', borderRadius: '0 0.4rem 0.4rem 0', cursor: 'pointer', color: 'var(--text-dim)' }}
+                title="Show/Hide API Secret"
+              >
+                {showGsSecret ? <EyeOff size={13} /> : <Eye size={13} />}
+              </button>
+            </div>
+            <button className="btn btn-secondary" onClick={handleTestConn} disabled={testingConn || !localGsUrl}><Wifi size={14} />{testingConn ? ' Testing...' : ' Test & Save'}</button>
+            {gsUrl && <button className="btn btn-danger" onClick={() => { saveGsUrl(''); saveGsApiSecret(''); setLocalGsUrl(''); setLocalGsSecret(''); showBanner('Google Sheets disconnected.', 'info'); }} title="Clear URL to stop all GS syncing"><X size={14} /> Disable GS</button>}
           </div>
           {gsUrl && (
             <>

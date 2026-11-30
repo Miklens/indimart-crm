@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ArrowLeft, Edit, RefreshCw, Truck, PackageCheck, FileText, MessageCircle, Eye, Globe } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { DATA_CONFIG, detectCountry, getWhatsAppLink } from '../utils/dataConfig';
+import { safeOpenExternalUrl } from '../utils/security';
 import InvoiceModal from './InvoiceModal';
 import ProductPicker from './ProductPicker';
 
@@ -82,7 +83,7 @@ export default function LeadDetails({ leadId, onBack, onEdit }) {
         <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '1rem' }}>
           <button className="btn btn-secondary" onClick={() => { updateLeadStatus(leadId, 'Material Dispatched'); showBanner('✅ Marked In Transit', 'success'); }}><Truck size={14} /> Mark In Transit</button>
           <button className="btn btn-secondary" onClick={() => { updateLeadStatus(leadId, 'Material Reached'); showBanner('✅ Marked Delivered', 'success'); }}><PackageCheck size={14} /> Mark Delivered</button>
-          <button className="btn btn-secondary" onClick={() => window.open(getWhatsAppLink(lead.contact))}><MessageCircle size={14} style={{ color: '#25d366' }} /> WhatsApp</button>
+          <button className="btn btn-secondary" onClick={() => safeOpenExternalUrl(getWhatsAppLink(lead.contact))}><MessageCircle size={14} style={{ color: '#25d366' }} /> WhatsApp</button>
           <button className="btn btn-secondary" onClick={handleGenerateInvoice}><FileText size={14} /> Generate Invoice</button>
           <button className="btn btn-secondary" onClick={reorder}><RefreshCw size={14} /> Reorder</button>
           <button className="btn btn-primary" onClick={() => onEdit(leadId)}><Edit size={14} /> Edit Lead</button>

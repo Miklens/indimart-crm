@@ -199,7 +199,7 @@ function loadFirestoreLeadsRaw_(cfg) {
       if (cfg.apiKey) url += '&key=' + encodeURIComponent(cfg.apiKey);
       if (pageToken) url += '&pageToken=' + encodeURIComponent(pageToken);
 
-      const res = UrlFetchApp.fetch(url, { method: 'get', muteHttpExceptions: true });
+      const res = UrlFetchApp.fetch(url, { method: 'get', headers: getFirestoreAuthHeaders_(cfg), muteHttpExceptions: true });
       if (res.getResponseCode() < 200 || res.getResponseCode() >= 300) break;
 
       const json = JSON.parse(res.getContentText() || '{}');
@@ -306,13 +306,17 @@ function setupSheets() {
   settingsSheet.getRange(1, 1, 1, 2)
     .setBackground('#fbbc04').setFontColor('#000000').setFontWeight('bold');
   const defaultSettings = [
-    ['name', 'Miklens Bio Pvt.Ltd.'],
-    ['gst', '29AAKCM6046P1ZN'],
-    ['address', '# 70/1, HKK Industrial Estate, Cheemasandra, Bengaluru - 560049'],
-    ['email', 'pavan@miklensbio.com'],
-    ['mobile', '7813805264']
+    ['name', ''],
+    ['gst', ''],
+    ['address', ''],
+    ['email', ''],
+    ['mobile', '']
   ];
   settingsSheet.getRange(2, 1, defaultSettings.length, 2).setValues(defaultSettings);
+
+  // Ensure API Secret exists for authenticating CRM requests
+  const secret = ensureApiSecret_();
+  Logger.log('CRM API Secret (copy to Settings -> Google Sheets -> API Secret): ' + secret);
 
   // 4. INVOICES SHEET 
   let invoicesSheet = ss.getSheetByName(SHEET_NAMES.INVOICES);
@@ -347,35 +351,109 @@ function setupSheets() {
   logSheet.getRange(1, 1, 1, logHeaders.length)
     .setBackground('#ea4335').setFontColor('#ffffff').setFontWeight('bold');
 
-  SpreadsheetApp.getUi().alert('✅ SYNC SETUP COMPLETE!\n\nRe-deploy the script now.');
+  SpreadsheetApp.getUi().alert('✅ SYNC SETUP COMPLETE!\n\nCheck Apps Script Execution Log (View -> Logs) for your CRM_API_SECRET and paste it into CRM Settings.');
+}
+
+// ─── SECURITY & AUTHENTICATION HELPERS ───────────────────────────────────────
+
+function generateRandomHex_(byteLen) {
+  const chars = '0123456789abcdef';
+  let out = '';
+  for (let i = 0; i < byteLen * 2; i++) {
+    out += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+  return out;
+}
+
+function ensureApiSecret_() {
+  const props = PropertiesService.getScriptProperties();
+  let secret = props.getProperty('CRM_API_SECRET');
+  if (!secret) {
+    // Combine Utilities.getUuid() entropy for a strong random secret
+    secret = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '');
+    props.setProperty('CRM_API_SECRET', secret);
+  }
+  return secret;
+}
+
+/**
+ * Run this in Apps Script editor to generate/rotate your CRM_API_SECRET,
+ * or view the current secret in Execution Log.
+ */
+function rotateApiSecret() {
+  const props = PropertiesService.getScriptProperties();
+  const secret = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '');
+  props.setProperty('CRM_API_SECRET', secret);
+  Logger.log('NEW CRM_API_SECRET: ' + secret);
+  return { success: true, secret: secret };
+}
+
+/**
+ * Store Firebase Auth credentials for server-side Gmail -> Firestore sync
+ * so Firestore Security Rules can strictly require authenticated users.
+ */
+function configureFirestoreAuthUser(email, password) {
+  const props = PropertiesService.getScriptProperties();
+  if (email) props.setProperty('CRM_FB_EMAIL', String(email).trim());
+  if (password) props.setProperty('CRM_FB_PASSWORD', String(password));
+  CacheService.getScriptCache().remove('CRM_FB_ID_TOKEN');
+  Logger.log('Firestore sync auth user configured.');
+  return { success: true };
+}
+
+function getFirestoreAuthHeaders_(cfg) {
+  const props = PropertiesService.getScriptProperties();
+  const email = props.getProperty('CRM_FB_EMAIL');
+  const password = props.getProperty('CRM_FB_PASSWORD');
+  if (!email || !password || !cfg.apiKey) return {};
+
+  const cache = CacheService.getScriptCache();
+  let token = cache.get('CRM_FB_ID_TOKEN');
+  if (!token) {
+    try {
+      const authUrl = 'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=' + encodeURIComponent(cfg.apiKey);
+      const res = UrlFetchApp.fetch(authUrl, {
+        method: 'post',
+        contentType: 'application/json',
+        payload: JSON.stringify({ email: email, password: password, returnSecureToken: true }),
+        muteHttpExceptions: true
+      });
+      if (res.getResponseCode() === 200) {
+        const json = JSON.parse(res.getContentText() || '{}');
+        if (json.idToken) {
+          token = json.idToken;
+          cache.put('CRM_FB_ID_TOKEN', token, 3000); // 50 mins
+        }
+      }
+    } catch (e) {
+      Logger.log('Firestore Auth signIn error: ' + e.message);
+    }
+  }
+  return token ? { Authorization: 'Bearer ' + token } : {};
+}
+
+function constantTimeEquals_(a, b) {
+  const strA = String(a || '');
+  const strB = String(b || '');
+  if (!strA || !strB || strA.length !== strB.length) return false;
+  let diff = 0;
+  for (let i = 0; i < strA.length; i++) {
+    diff |= strA.charCodeAt(i) ^ strB.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function verifyApiSecret_(provided) {
+  const expected = PropertiesService.getScriptProperties().getProperty('CRM_API_SECRET');
+  if (!expected) return false;
+  return constantTimeEquals_(provided, expected);
 }
 
 // ─── HTTP ROUTER ────────────────────────────────────────────────────────────── 
 
 function doGet(e) {
-  const params = e.parameter;
-  const action = params.action;
-
-  let result;
-  try {
-    switch (action) {
-      case 'getAll': result = getAll(); break;
-      case 'getSettings': 
-        result = { success: true, settings: getSettingsData(SpreadsheetApp.getActiveSpreadsheet(), SHEET_NAMES.SETTINGS) }; 
-        break;
-      case 'syncGmailLeads':
-        if (params.projectId || params.apiKey || params.sellerMobile) {
-          configureGmailSync(params.projectId, params.sellerMobile, params.apiKey);
-        }
-        result = syncIndiaMartGmailLeads();
-        break;
-      default:
-        result = { success: false, error: 'Unknown GET action: ' + action };
-    }
-  } catch (err) {
-    result = { success: false, error: err.message };
-  }
-  return buildResponse(result);
+  // GET disabled for security: prevents secret leakage in URLs/logs and CSRF/GET state mutation.
+  return buildResponse({ success: false, error: 'GET requests are disabled. Use authenticated POST requests.' });
 }
 
 function doPost(e) {
@@ -386,13 +464,28 @@ function doPost(e) {
     return buildResponse({ success: false, error: 'Invalid JSON body' });
   }
 
+  if (!verifyApiSecret_(body.apiSecret)) {
+    logAction('UNAUTHORIZED', String(body.action || 'unknown'), '', 'Rejected request with invalid/missing apiSecret');
+    return buildResponse({ success: false, error: 'Unauthorized: invalid or missing API secret.' });
+  }
+
   const action = body.action;
   let result;
   try {
     switch (action) {
+      case 'getAll': result = getAll(); break;
+      case 'getSettings':
+        result = { success: true, settings: getSettingsData(SpreadsheetApp.getActiveSpreadsheet(), SHEET_NAMES.SETTINGS) };
+        break;
       case 'syncAll': result = syncAll(body); break;
       case 'saveFirebaseConfig':
         result = configureGmailSync(body.projectId, body.sellerMobile, body.apiKey);
+        break;
+      case 'syncGmailLeads':
+        if (body.projectId || body.apiKey || body.sellerMobile) {
+          configureGmailSync(body.projectId, body.sellerMobile, body.apiKey);
+        }
+        result = syncIndiaMartGmailLeads();
         break;
       default:
         result = { success: false, error: 'Unknown POST action: ' + action };
@@ -452,11 +545,13 @@ function getSettingsData(ss, name) {
   const settings = {};
   data.slice(1).forEach(row => {
     if (row[0]) {
+      const key = String(row[0]);
+      if (key === 'firebaseApiKey' || key === 'apiSecret' || key === 'CRM_API_SECRET') return;
       let val = row[1];
       if (typeof val === 'string' && (val.startsWith('[') || val.startsWith('{'))) {
         try { val = JSON.parse(val); } catch (e) { }
       }
-      settings[row[0]] = val;
+      settings[key] = val;
     }
   });
   return settings;
@@ -541,6 +636,9 @@ function syncAll(data) {
 function safeCellValue(val) {
   if (val === undefined || val === null) return '';
   var str = typeof val === 'object' ? JSON.stringify(val) : String(val);
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = "'" + str;
+  }
   if (str.length > 49900) {
     return str.substring(0, 49900) + '...[TRUNCATED]';
   }
@@ -1241,7 +1339,7 @@ function loadExistingLeadsState_(ss, cfg) {
       if (cfg.apiKey) url += '&key=' + encodeURIComponent(cfg.apiKey);
       if (pageToken) url += '&pageToken=' + encodeURIComponent(pageToken);
 
-      const res = UrlFetchApp.fetch(url, { method: 'get', muteHttpExceptions: true });
+      const res = UrlFetchApp.fetch(url, { method: 'get', headers: getFirestoreAuthHeaders_(cfg), muteHttpExceptions: true });
       if (res.getResponseCode() < 200 || res.getResponseCode() >= 300) break;
 
       const json = JSON.parse(res.getContentText() || '{}');
@@ -1344,6 +1442,7 @@ function pushLeadToFirestore_(cfg, leadPayload) {
   const response = UrlFetchApp.fetch(patchUrl, {
     method: 'patch',
     contentType: 'application/json',
+    headers: getFirestoreAuthHeaders_(cfg),
     payload: JSON.stringify({ name: patchDocName, fields: firestoreFields }),
     muteHttpExceptions: true
   });

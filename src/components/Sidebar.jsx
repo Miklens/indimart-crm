@@ -1,8 +1,9 @@
 import { useState, useRef } from 'react';
 import { LayoutDashboard, Users, ShoppingBag, Package, FileText, Repeat, ListChecks, MessageSquare, BarChart2, Settings, ChevronLeft, ChevronRight, Bell, Wifi, WifiOff, Loader, Upload, Download, Sun, Moon, Search, LogOut, X, FileSpreadsheet, Mail, RefreshCw } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { signOutUser, isFirebaseConfigured, getCurrentUser } from '../firebase';
+import { getCurrentUser } from '../firebase';
 import { DATA_CONFIG, normalizeDisplayDate } from '../utils/dataConfig';
+import { sanitizeSpreadsheetCell } from '../utils/security';
 
 const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -18,8 +19,8 @@ const NAV_ITEMS = [
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
-export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onThemeToggle }) {
-  const { currentSection, setCurrentSection, leads, syncStatus, isSyncing, addLead, showBanner, invoiceHistory, gsUrl, gmailSyncing, lastGmailSync, syncGmailLeadsNow } = useApp();
+export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onThemeToggle, onSignOut }) {
+  const { currentSection, setCurrentSection, leads, isSyncing, addLead, showBanner, invoiceHistory, gsUrl, gmailSyncing, lastGmailSync, syncGmailLeadsNow } = useApp();
   const [collapsed, setCollapsed] = useState(false);
   const csvRef = useRef(null);
 
@@ -46,6 +47,11 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onTh
   const handleImportCSV = (e) => {
     const file = e.target.files[0];
     if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      showBanner('❌ CSV file too large (max 5 MB).', 'error');
+      e.target.value = '';
+      return;
+    }
     const reader = new FileReader();
     reader.onload = (ev) => {
       const lines = ev.target.result.split('\n').filter(Boolean);
@@ -274,19 +280,19 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onTh
         productList.forEach((p, idx) => {
           const rowData = [
             idx === 0 ? normalizeDisplayDate(l.date) : '',
-            idx === 0 ? l.id : '',
-            idx === 0 ? l.customerName : '',
-            idx === 0 ? l.contact : '',
-            idx === 0 ? cleanCityName(l.city, l.state) : '',
-            idx === 0 ? l.state : '',
-            idx === 0 ? (l.source || '') : '',
-            idx === 0 ? (l.gst || '') : '',
-            p.name || '',
-            p.qty || 0,
-            p.price || 0,
-            (p.price || 0) * (p.qty || 0),
-            idx === 0 ? (l.orderValue || 0) : '',
-            idx === 0 ? (l.remarks || '') : '',
+            idx === 0 ? sanitizeSpreadsheetCell(l.id) : '',
+            idx === 0 ? sanitizeSpreadsheetCell(l.customerName) : '',
+            idx === 0 ? sanitizeSpreadsheetCell(l.contact) : '',
+            idx === 0 ? sanitizeSpreadsheetCell(cleanCityName(l.city, l.state)) : '',
+            idx === 0 ? sanitizeSpreadsheetCell(l.state) : '',
+            idx === 0 ? sanitizeSpreadsheetCell(l.source || '') : '',
+            idx === 0 ? sanitizeSpreadsheetCell(l.gst || '') : '',
+            sanitizeSpreadsheetCell(p.name || ''),
+            parseFloat(p.qty) || 0,
+            parseFloat(p.price) || 0,
+            (parseFloat(p.price) || 0) * (parseFloat(p.qty) || 0),
+            idx === 0 ? (parseFloat(l.orderValue) || 0) : '',
+            idx === 0 ? sanitizeSpreadsheetCell(l.remarks || '') : '',
           ];
 
           const row = ws.addRow(rowData);
@@ -345,16 +351,16 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onTh
         invoiceHistory.forEach(inv => {
           const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
           const row = is.addRow([
-            inv.invoiceNumber,
-            latest.invoiceDate,
-            inv.customerName,
-            inv.customerContact,
-            cleanCityName(inv.customerCity || inv.city, inv.customerState || inv.state),
-            inv.customerState,
-            latest.totalAmount || 0,
-            latest.receivedAmount || 0,
-            latest.paymentStatus || 'Pending',
-            latest.deliveryStatus || '-',
+            sanitizeSpreadsheetCell(inv.invoiceNumber),
+            sanitizeSpreadsheetCell(latest.invoiceDate),
+            sanitizeSpreadsheetCell(inv.customerName),
+            sanitizeSpreadsheetCell(inv.customerContact),
+            sanitizeSpreadsheetCell(cleanCityName(inv.customerCity || inv.city, inv.customerState || inv.state)),
+            sanitizeSpreadsheetCell(inv.customerState),
+            parseFloat(latest.totalAmount) || 0,
+            parseFloat(latest.receivedAmount) || 0,
+            sanitizeSpreadsheetCell(latest.paymentStatus || 'Pending'),
+            sanitizeSpreadsheetCell(latest.deliveryStatus || '-'),
           ]);
           row.getCell(7).numFmt = '"₹"#,##0';
           row.getCell(8).numFmt = '"₹"#,##0';
@@ -606,30 +612,29 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onTh
         </div>
       )}
 
-      {/* Logout button */}
-      {isFirebaseConfigured() && getCurrentUser() && (
-        <div style={{ padding: '0.5rem 0.85rem 0.85rem', borderTop: '1px solid var(--glass-border)' }}>
-          <button
-            onClick={async () => { await signOutUser(); window.location.reload(); }}
-            style={{
-              display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem',
-              background: 'rgba(239,68,68,0.08)',
-              border: '1px solid rgba(239,68,68,0.2)',
-              borderRadius: '0.65rem',
-              cursor: 'pointer',
-              padding: '0.5rem',
-              width: '100%',
-              color: '#f87171',
-              fontSize: '0.78rem',
-              fontWeight: 700,
-              transition: 'all 0.2s'
-            }}
-          >
-            <LogOut size={14} />
-            {!collapsed && <span>Sign Out ({getCurrentUser()?.email?.split('@')[0]})</span>}
-          </button>
-        </div>
-      )}
+      {/* Logout button (always visible for immediate session lock & cache wipe) */}
+      <div style={{ padding: '0.5rem 0.85rem 0.85rem', borderTop: '1px solid var(--glass-border)' }}>
+        <button
+          onClick={() => onSignOut && onSignOut()}
+          title="Sign Out & Wipe Session Cache"
+          style={{
+            display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem',
+            background: 'rgba(239,68,68,0.08)',
+            border: '1px solid rgba(239,68,68,0.2)',
+            borderRadius: '0.65rem',
+            cursor: 'pointer',
+            padding: '0.5rem',
+            width: '100%',
+            color: '#f87171',
+            fontSize: '0.78rem',
+            fontWeight: 700,
+            transition: 'all 0.2s'
+          }}
+        >
+          <LogOut size={14} />
+          {!collapsed && <span>Sign Out{getCurrentUser()?.email ? ` (${getCurrentUser().email.split('@')[0]})` : ''}</span>}
+        </button>
+      </div>
     </aside>
   );
 }

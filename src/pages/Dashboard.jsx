@@ -26,7 +26,7 @@ const ChartCard = ({ title, canvasRef, height = 220, hasData = true }) => (
 
 export default function Dashboard() {
   const { leads, invoiceHistory, setCurrentSection, products } = useApp();
-  const [monthlyCost, setMonthlyCost] = useState(() => parseFloat(localStorage.getItem('indimart_monthlyCost') || '50000'));
+  const [monthlyCost, setMonthlyCost] = useState(50000);
   const dashboardRef = useRef(null);
   const [exporting, setExporting] = useState(false);
   const chartsRef = useRef({});
@@ -369,7 +369,7 @@ export default function Dashboard() {
             {[25000, 50000, 75000, 100000].map(amt => (
               <button 
                 key={amt}
-                onClick={() => { setMonthlyCost(amt); localStorage.setItem('indimart_monthlyCost', amt); }}
+                onClick={() => setMonthlyCost(amt)}
                 style={{
                   fontSize: '0.68rem', padding: '2px 7px', borderRadius: '4px',
                   background: monthlyCost === amt ? 'var(--primary)' : 'var(--bg-input)',
@@ -385,7 +385,7 @@ export default function Dashboard() {
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '0.85rem', alignItems: 'flex-end' }}>
           <div>
             <label style={{ display: 'block', fontSize: '0.7rem', color: 'var(--text-dim)', marginBottom: 4, fontWeight: 700 }}>INDIA MART MONTHLY COST (₹)</label>
-            <input type="number" value={monthlyCost} onChange={e => { const v = parseFloat(e.target.value) || 0; setMonthlyCost(v); localStorage.setItem('indimart_monthlyCost', v); }}
+            <input type="number" value={monthlyCost} onChange={e => { const v = parseFloat(e.target.value) || 0; setMonthlyCost(v); }}
               placeholder="e.g. 50000" />
           </div>
           <div className="kpi-card" style={{ borderLeft: '4px solid #10b981', margin: 0, padding: '0.9rem' }}>

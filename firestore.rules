@@ -1,0 +1,63 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Require an authenticated Firebase user for every operation.
+    // RECOMMENDED: Replace `true` below with your authorized account email(s), e.g.:
+    //   request.auth.token.email in ['owner@yourcompany.com']
+    // and ensure email/password self-registration is disabled in Firebase Console.
+    function isAuthorized() {
+      return request.auth != null
+        && request.auth.uid != null
+        && request.auth.token.email != null;
+    }
+
+    // Leads collection
+    match /leads/{leadId} {
+      allow read, delete: if isAuthorized();
+      allow create, update: if isAuthorized()
+        && leadId.matches('^[A-Za-z0-9_-]{1,64}$')
+        && request.resource.data.keys().hasAll(['id', 'customerName']);
+    }
+
+    // Invoices collection
+    match /invoices/{invoiceId} {
+      allow read, delete: if isAuthorized();
+      allow create, update: if isAuthorized()
+        && invoiceId.matches('^[A-Za-z0-9_.-]{1,80}$')
+        && request.resource.data.keys().hasAll(['invoiceNumber', 'createdAt']);
+    }
+
+    // Products catalog
+    match /products/{productId} {
+      allow read, delete: if isAuthorized();
+      allow create, update: if isAuthorized()
+        && productId.matches('^[A-Za-z0-9_-]{1,64}$')
+        && request.resource.data.keys().hasAll(['id', 'name']);
+    }
+
+    // Message templates
+    match /templates/{templateId} {
+      allow read, delete: if isAuthorized();
+      allow create, update: if isAuthorized()
+        && templateId.matches('^[A-Za-z0-9_-]{1,64}$')
+        && request.resource.data.keys().hasAll(['id', 'name']);
+    }
+
+    // Company settings (single document: /settings/company)
+    match /settings/{docId} {
+      allow read, write: if isAuthorized() && docId == 'company';
+    }
+
+    // App metadata (single document: /meta/app)
+    match /meta/{docId} {
+      allow read, write: if isAuthorized() && docId == 'app';
+    }
+
+    // Default deny everything else
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

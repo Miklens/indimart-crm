@@ -3,6 +3,7 @@ import { Search, FileText, Trash2, Download, RefreshCw, Eye, Copy, Phone, MapPin
 import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
 import { getWhatsAppLink } from '../utils/dataConfig';
+import { sanitizeSpreadsheetCell, safeOpenExternalUrl } from '../utils/security';
 import InvoiceModal from '../components/InvoiceModal';
 import LeadDetails from '../components/LeadDetails';
 
@@ -82,7 +83,7 @@ export default function Invoices() {
       const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
       return [inv.invoiceNumber, latest.invoiceDate || '', inv.customerName || '', inv.customerContact || '', inv.customerGst || '', inv.customerCity || '', inv.customerState || '', latest.totalAmount ?? '', latest.receivedAmount ?? '', latest.paymentStatus || '', latest.status || ''];
     });
-    const csv = [header, ...rows].map(row => row.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
+    const csv = [header, ...rows].map(row => row.map(v => `"${String(sanitizeSpreadsheetCell(v)).replace(/"/g, '""')}"`).join(',')).join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a'); a.href = url; a.download = `invoices_${new Date().toISOString().slice(0,10)}.csv`; a.click();
@@ -189,7 +190,7 @@ export default function Invoices() {
 
                   {inv.customerContact && (
                     <button 
-                      onClick={() => window.open(getWhatsAppLink(inv.customerContact, `Hello ${inv.customerName}, regarding Invoice ${inv.invoiceNumber} for Rs.${total.toLocaleString()}...`))}
+                      onClick={() => safeOpenExternalUrl(getWhatsAppLink(inv.customerContact, `Hello ${inv.customerName}, regarding Invoice ${inv.invoiceNumber} for Rs.${total.toLocaleString()}...`))}
                       style={{
                         background: 'rgba(37, 211, 102, 0.15)',
                         border: '1px solid rgba(37, 211, 102, 0.35)',

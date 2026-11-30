@@ -133,6 +133,15 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
       };
     };
 
+    function escHtml(s) {
+      return String(s == null ? '' : s)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
     function setStat(id, text) {
       var el = document.getElementById(id);
       if (el) { el.innerText = String(text); }
@@ -582,7 +591,7 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
             setStat('stat-skipped', skippedCount);
             if (consecutiveOlderCount >= 3) {
               reachedDateLimit = true;
-              if (statusDiv) { statusDiv.innerHTML += '<span style="color:#eab308; font-weight:700;">[STOP] Reached Start Date cutoff (' + formattedDate + ' is before ' + startDateVal + '). Stopping scan automatically.</span><br>'; }
+              if (statusDiv) { statusDiv.innerHTML += '<span style="color:#eab308; font-weight:700;">[STOP] Reached Start Date cutoff (' + escHtml(formattedDate) + ' is before ' + escHtml(startDateVal) + '). Stopping scan automatically.</span><br>'; }
               break;
             }
             continue;
@@ -760,16 +769,16 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
               syncedCount++;
               setStat('stat-synced', syncedCount);
               var actionTag = existing ? '[DATE REWRITTEN]' : '[NEW LEAD]';
-              if (statusDiv) { statusDiv.innerHTML += '<span style="color:#10b981;">' + actionTag + ' ' + customerName + ' (' + docId + ') ➔ ' + formattedDate + '</span><br>'; }
+              if (statusDiv) { statusDiv.innerHTML += '<span style="color:#10b981;">' + escHtml(actionTag) + ' ' + escHtml(customerName) + ' (' + escHtml(docId) + ') ➔ ' + escHtml(formattedDate) + '</span><br>'; }
             } else {
               errorCount++;
               setStat('stat-failed', errorCount);
-              if (statusDiv) { statusDiv.innerHTML += '<span style="color:#f43f5e;">[FAIL] Update rejected for ' + customerName + '</span><br>'; }
+              if (statusDiv) { statusDiv.innerHTML += '<span style="color:#f43f5e;">[FAIL] Update rejected for ' + escHtml(customerName) + '</span><br>'; }
             }
           } catch (err) {
             errorCount++;
             setStat('stat-failed', errorCount);
-            if (statusDiv) { statusDiv.innerHTML += '<span style="color:#f43f5e;">[ERR] Network error: ' + (err.message || 'Unknown') + '</span><br>'; }
+            if (statusDiv) { statusDiv.innerHTML += '<span style="color:#f43f5e;">[ERR] Network error: ' + escHtml(err.message || 'Unknown') + '</span><br>'; }
           }
 
           if (statusDiv) { statusDiv.scrollTop = statusDiv.scrollHeight; }

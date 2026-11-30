@@ -2,6 +2,7 @@ import { useState, useCallback, useEffect, useMemo } from 'react';
 import { X, Printer, Save, Edit3, Download, Plus, Trash2 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { numberToWords, formatDate } from '../utils/dataConfig';
+import { sanitizeSpreadsheetCell } from '../utils/security';
 
 const CE = ({ id, style, children, onBlur }) => (
   <span id={id} contentEditable suppressContentEditableWarning onBlur={onBlur} style={{ outline: 'none', whiteSpace: 'pre-wrap', ...style }}>
@@ -369,33 +370,41 @@ export default function InvoiceModal(props) {
     const win = window.open('', '_blank', 'width=900,height=700');
     if (!win) { alert('Allow popups for this site to print.'); return; }
 
-    win.document.write(`<!DOCTYPE html><html><head>
-      <meta charset="utf-8"/>
-      <title>Invoice ${invNo}</title>
-      <style>
-        *, *::before, *::after { box-sizing: border-box; }
-        html, body { margin: 0; padding: 0; background: #fff; color: #000;
-          font-family: Arial, Helvetica, sans-serif; font-size: 10pt; }
-        .no-print { display: none !important; }
-        #printRoot { padding: 0; }
-        table { border-collapse: collapse; width: 100%; }
-        td, th { padding: 3px 5px; }
-        #invoiceContent, #invoiceContentPage2 {
-          width: 210mm; margin: 0 auto; background: #fff !important;
-          box-shadow: none !important; color: #000 !important;
-          -webkit-print-color-adjust: exact !important;
-          print-color-adjust: exact !important;
-        }
-        #invoiceContent *, #invoiceContentPage2 * { color: #000 !important; }
-        .grand-total-row { background: #f8fafc !important; font-weight: bold; }
-        @page { margin: 8mm; size: A4; }
-        @media print {
-          #invoiceContent, #invoiceContentPage2 { margin: 0 !important; }
-          [contenteditable] { cursor: default !important; border: none !important; outline: none !important; }
-        }
-      </style>
-    </head><body>${src.innerHTML}</body></html>`);
-    win.document.close();
+    const doc = win.document;
+    doc.open();
+    doc.write('<!DOCTYPE html><html><head><meta charset="utf-8"/></head><body></body></html>');
+    doc.close();
+    doc.title = `Invoice ${String(invNo || '')}`;
+
+    const styleEl = doc.createElement('style');
+    styleEl.textContent = `
+      *, *::before, *::after { box-sizing: border-box; }
+      html, body { margin: 0; padding: 0; background: #fff; color: #000;
+        font-family: Arial, Helvetica, sans-serif; font-size: 10pt; }
+      .no-print { display: none !important; }
+      #printRoot { padding: 0; }
+      table { border-collapse: collapse; width: 100%; }
+      td, th { padding: 3px 5px; }
+      #invoiceContent, #invoiceContentPage2 {
+        width: 210mm; margin: 0 auto; background: #fff !important;
+        box-shadow: none !important; color: #000 !important;
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
+      #invoiceContent *, #invoiceContentPage2 * { color: #000 !important; }
+      .grand-total-row { background: #f8fafc !important; font-weight: bold; }
+      @page { margin: 8mm; size: A4; }
+      @media print {
+        #invoiceContent, #invoiceContentPage2 { margin: 0 !important; }
+        [contenteditable] { cursor: default !important; border: none !important; outline: none !important; }
+      }
+    `;
+    doc.head.appendChild(styleEl);
+
+    const imported = doc.importNode(src, true);
+    imported.querySelectorAll('script, iframe, object, embed').forEach(el => el.remove());
+    doc.body.appendChild(imported);
+
     win.focus();
     setTimeout(() => {
       win.print();
@@ -409,7 +418,8 @@ export default function InvoiceModal(props) {
       const wb = new ExcelJS.Workbook();
       wb.creator = compName || 'IndiaMART CRM';
       wb.created = new Date();
-      const ws = wb.addWorksheet('Invoice ' + invNo);
+      const safeSheetName = ('Invoice ' + String(invNo || 'Export')).replace(/[\\/*?:[\]]/g, '_').slice(0, 31);
+      const ws = wb.addWorksheet(safeSheetName);
 
       ws.columns = [
         { width: 5 },  // A - Sl
@@ -452,19 +462,19 @@ export default function InvoiceModal(props) {
 
       // Company Header
       m(row, 1, row, 8);
-      setCell(row, 1, compName || 'Company Name', { bold: true, size: 12 }, centerM);
+      setCell(row, 1, sanitizeSpreadsheetCell(compName || 'Company Name'), { bold: true, size: 12 }, centerM);
       row++;
 
       // Items
       rawItems.forEach((it, i) => {
         const amt = (parseFloat(it.price) || 0) * (parseFloat(it.qty) || 1);
         setCell(row, 1, i + 1, null, centerM, null, bord.border);
-        setCell(row, 2, it.hsn || '-', null, centerM, null, bord.border);
-        setCell(row, 3, it.name, null, leftM, null, bord.border);
-        setCell(row, 4, it.qty, null, rightM, null, bord.border);
-        setCell(row, 5, it.unit || 'Ltr', null, centerM, null, bord.border);
-        setCell(row, 6, it.price, null, rightM, null, bord.border);
-        setCell(row, 7, `${it.gst || 5}%`, null, centerM, null, bord.border);
+        setCell(row, 2, sanitizeSpreadsheetCell(it.hsn || '-'), null, centerM, null, bord.border);
+        setCell(row, 3, sanitizeSpreadsheetCell(it.name), null, leftM, null, bord.border);
+        setCell(row, 4, parseFloat(it.qty) || 0, null, rightM, null, bord.border);
+        setCell(row, 5, sanitizeSpreadsheetCell(it.unit || 'Ltr'), null, centerM, null, bord.border);
+        setCell(row, 6, parseFloat(it.price) || 0, null, rightM, null, bord.border);
+        setCell(row, 7, `${parseFloat(it.gst) || 5}%`, null, centerM, null, bord.border);
         setCell(row, 8, amt, null, rightM, null, bord.border);
         row++;
       });

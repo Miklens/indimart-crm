@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { MessageCircle, X, Upload, CheckCircle, Trash2, AlertTriangle, ShieldCheck, Layers, RefreshCw, FileText } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { DATA_CONFIG } from '../utils/dataConfig';
+import { DATA_CONFIG, getWhatsAppLink } from '../utils/dataConfig';
+import { safeOpenExternalUrl } from '../utils/security';
 import { fsSetLead } from '../services/firestoreService';
 
 export default function BulkTools() {
@@ -447,7 +448,7 @@ export default function BulkTools() {
         .replace(/\{\{orderValue\}\}/g, lead.orderValue || '')
         .replace(/\{\{city\}\}/g, lead.city || '')
         .replace(/\{\{company\}\}/g, companySettings.name || 'Company');
-      window.open(`https://wa.me/91${lead.contact}?text=${encodeURIComponent(msg)}`);
+      safeOpenExternalUrl(getWhatsAppLink(lead.contact, msg));
     });
     showBanner(`📤 Opened WhatsApp for ${selectedLeads.length} leads`, 'success');
     setMsgModal(false);

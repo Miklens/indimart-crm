@@ -1,11 +1,24 @@
 import { initializeApp, getApps, deleteApp } from 'firebase/app';
-import { getFirestore, enableIndexedDbPersistence } from 'firebase/firestore';
+import { initializeFirestore, getFirestore, memoryLocalCache } from 'firebase/firestore';
 import {
-  getAuth, signInWithEmailAndPassword, signOut as fbSignOut,
-  onAuthStateChanged as fbOnAuthStateChanged, createUserWithEmailAndPassword,
+  getAuth, initializeAuth, browserSessionPersistence,
+  signInWithEmailAndPassword, signOut as fbSignOut,
+  onAuthStateChanged as fbOnAuthStateChanged,
 } from 'firebase/auth';
+import { isValidFirebaseConfig, purgeAllSensitiveBrowserCaches } from './utils/security';
 
-const STORAGE_KEY = 'indimart_firebase_config';
+const SESSION_CONFIG_KEY = 'indimart_session_firebase_config';
+
+// Public Firebase Web SDK client configuration (env vars override bundled defaults).
+// Note: Security relies on Firebase Auth + strict Firestore Security Rules, never on hiding client config.
+const DEFAULT_FIREBASE_CONFIG = {
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || 'AIzaSyBoh2yz_R2Pmt7il0xqrvL48VoNlAFlNYU',
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'miklens-indiamart-tracker.firebaseapp.com',
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || 'miklens-indiamart-tracker',
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || 'miklens-indiamart-tracker.firebasestorage.app',
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '731482437398',
+  appId: import.meta.env.VITE_FIREBASE_APP_ID || '1:731482437398:web:f6f4c011c4b38a71408237',
+};
 
 function getEnvFirebaseConfig() {
   const cfg = {
@@ -16,49 +29,75 @@ function getEnvFirebaseConfig() {
     messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
     appId: import.meta.env.VITE_FIREBASE_APP_ID,
   };
-  return cfg.apiKey && cfg.projectId && cfg.appId ? cfg : null;
-}
-
-function getWindowFirebaseConfig() {
-  if (typeof window === 'undefined') return null;
-  const cfg = window.__FIREBASE_CONFIG__ || window.firebaseConfig;
-  return cfg?.apiKey && cfg?.projectId && cfg?.appId ? cfg : null;
+  return isValidFirebaseConfig(cfg) ? cfg : null;
 }
 
 export function getStoredFirebaseConfig() {
   try {
-    return JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+    // Scrub any legacy plaintext localStorage copy immediately
+    localStorage.removeItem('indimart_firebase_config');
+    const raw = sessionStorage.getItem(SESSION_CONFIG_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return isValidFirebaseConfig(parsed) ? parsed : null;
   } catch {
     return null;
   }
 }
 
 export function saveFirebaseConfig(config) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+  if (!isValidFirebaseConfig(config)) {
+    throw new Error('Invalid Firebase configuration format');
+  }
+  localStorage.removeItem('indimart_firebase_config');
+  sessionStorage.setItem(SESSION_CONFIG_KEY, JSON.stringify(config));
 }
 
 export function clearFirebaseConfig() {
-  localStorage.removeItem(STORAGE_KEY);
+  localStorage.removeItem('indimart_firebase_config');
+  sessionStorage.removeItem(SESSION_CONFIG_KEY);
 }
 
 export function getFirebaseConfig() {
-  return getEnvFirebaseConfig() || getWindowFirebaseConfig() || getStoredFirebaseConfig();
+  return getEnvFirebaseConfig() || getStoredFirebaseConfig() || (isValidFirebaseConfig(DEFAULT_FIREBASE_CONFIG) ? DEFAULT_FIREBASE_CONFIG : null);
 }
 
 export function isFirebaseConfigured() {
   const cfg = getFirebaseConfig();
-  return !!(cfg?.apiKey && cfg?.projectId && cfg?.appId);
+  return isValidFirebaseConfig(cfg);
 }
 
 let _app = null;
 let _db = null;
+let _auth = null;
+
+function initFirestoreMemoryOnly(app) {
+  try {
+    // Explicitly enforce memoryLocalCache() so NO Firestore documents are ever cached in IndexedDB on disk
+    return initializeFirestore(app, { localCache: memoryLocalCache() });
+  } catch {
+    return getFirestore(app);
+  }
+}
+
+function initSessionAuth(app) {
+  try {
+    // Session-only auth persistence: clears automatically when browser/tab closes, never persisted in IndexedDB
+    return initializeAuth(app, { persistence: browserSessionPersistence });
+  } catch {
+    return getAuth(app);
+  }
+}
 
 export function getFirebaseApp() {
   if (_app) return _app;
   const cfg = getFirebaseConfig();
-  if (!cfg?.apiKey) return null;
-  if (getApps().length > 0) _app = getApps()[0];
-  else _app = initializeApp(cfg);
+  if (!isValidFirebaseConfig(cfg)) return null;
+  if (getApps().length > 0) {
+    _app = getApps()[0];
+  } else {
+    _app = initializeApp(cfg);
+  }
   return _app;
 }
 
@@ -66,40 +105,40 @@ export function getDb() {
   if (_db) return _db;
   const app = getFirebaseApp();
   if (!app) return null;
-  _db = getFirestore(app);
+  _db = initFirestoreMemoryOnly(app);
   return _db;
 }
 
 export async function reinitFirebase(config) {
+  if (!isValidFirebaseConfig(config)) {
+    throw new Error('Invalid Firebase configuration fields');
+  }
   if (_app) {
     try { await deleteApp(_app); } catch { /* ignore */ }
     _app = null;
     _db = null;
+    _auth = null;
   }
   saveFirebaseConfig(config);
   _app = initializeApp(config);
-  _db = getFirestore(_app);
-  // Enable offline persistence
-  try {
-    await enableIndexedDbPersistence(_db);
-  } catch (err) {
-    if (err.code !== 'failed-precondition' && err.code !== 'unimplemented') {
-      console.warn('Firestore persistence:', err.code);
-    }
-  }
+  _auth = initSessionAuth(_app);
+  _db = initFirestoreMemoryOnly(_app);
   return _db;
 }
 
 // Call once on app start if already configured
 export function initFirebaseIfConfigured() {
   if (!isFirebaseConfigured()) return null;
+  getFirebaseAuth();
   return getDb();
 }
 
 export function getFirebaseAuth() {
+  if (_auth) return _auth;
   const app = getFirebaseApp();
   if (!app) return null;
-  return getAuth(app);
+  _auth = initSessionAuth(app);
+  return _auth;
 }
 
 export async function signInWithEmail(email, password) {
@@ -109,17 +148,12 @@ export async function signInWithEmail(email, password) {
   return result.user;
 }
 
-export async function createAccount(email, password) {
-  const auth = getFirebaseAuth();
-  if (!auth) throw new Error('Firebase not configured');
-  const result = await createUserWithEmailAndPassword(auth, email, password);
-  return result.user;
-}
-
 export async function signOutUser() {
   const auth = getFirebaseAuth();
-  if (!auth) return;
-  await fbSignOut(auth);
+  if (auth) {
+    try { await fbSignOut(auth); } catch { /* ignore */ }
+  }
+  await purgeAllSensitiveBrowserCaches();
 }
 
 export function onAuthStateChanged(callback) {

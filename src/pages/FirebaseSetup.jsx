@@ -247,7 +247,7 @@ export default function FirebaseSetup({ onComplete, onSkip }) {
 
           <div style={{ marginTop: '1.25rem', textAlign: 'center', borderTop: '1px solid var(--glass-border)', paddingTop: '1.25rem' }}>
             <button
-              onClick={() => { localStorage.setItem('indimart_fb_setup_skipped', '1'); onSkip ? onSkip() : onComplete(); }}
+              onClick={() => { onSkip ? onSkip() : onComplete(); }}
               style={{
                 background: 'none', border: 'none', cursor: 'pointer',
                 color: 'var(--text-dim)', fontSize: '0.8rem', textDecoration: 'underline',

@@ -1,13 +1,14 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { LayoutDashboard, Users, Bell, FileText, Menu, Sun, Moon, Search, ArrowLeft, Mail, RefreshCw } from 'lucide-react';
+import { LayoutDashboard, Users, Bell, FileText, Menu, Sun, Moon, Search, ArrowLeft, Mail, RefreshCw, LogOut } from 'lucide-react';
 import { AppProvider, useApp } from './context/AppContext';
 import Sidebar from './components/Sidebar';
 import SyncBanner from './components/SyncBanner';
 import GlobalSearch from './components/GlobalSearch';
 import Customer360 from './components/Customer360';
 import LoginPage from './pages/LoginPage';
-import { getLocalSession } from './utils/localAuth';
-import { isFirebaseConfigured, onAuthStateChanged, initFirebaseIfConfigured } from './firebase';
+import { getLocalSession, clearLocalSession, touchLocalSession } from './utils/localAuth';
+import { isFirebaseConfigured, onAuthStateChanged, initFirebaseIfConfigured, signOutUser } from './firebase';
+import { purgeAllSensitiveBrowserCaches } from './utils/security';
 import { DATA_CONFIG } from './utils/dataConfig';
 
 import Dashboard from './pages/Dashboard';
@@ -23,6 +24,8 @@ import Insights from './pages/Insights';
 import Settings from './pages/Settings';
 
 import { AppUIContext } from './context/AppUIContext';
+
+const IDLE_TIMEOUT_MS = 15 * 60 * 1000; // 15 minutes
 
 const PAGES = {
   dashboard: Dashboard,
@@ -60,19 +63,11 @@ const MOBILE_NAV = [
   { id: 'settings', label: 'More', icon: Menu },
 ];
 
-function AppInner() {
+function AuthenticatedShell({ theme, onThemeToggle, onSignOut }) {
   const { currentSection, setCurrentSection, leads, gsUrl, gmailSyncing, lastGmailSync, syncGmailLeadsNow, showBanner } = useApp();
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [theme, setTheme] = useState(() => localStorage.getItem('indimart_theme') || 'dark');
   const [searchOpen, setSearchOpen] = useState(false);
   const [customer360, setCustomer360] = useState(null);
-
-  const [authUser, setAuthUser] = useState(() => {
-    const localSession = getLocalSession();
-    if (localSession) return localSession;
-    if (!isFirebaseConfigured()) return false;
-    return null;
-  });
 
   // Keep track of active overlays for system back button
   const drawerOpenRef = useRef(drawerOpen);
@@ -87,33 +82,27 @@ function AppInner() {
 
   // ── Browser / System Navigation Integration (Hardware Back Button & Swipe Gesture) ──
   useEffect(() => {
-    // Set initial state
     if (!window.history.state) {
       window.history.replaceState({ section: 'dashboard', isRoot: true }, '');
     }
 
     const handlePopState = (e) => {
-      // 1. If Customer 360 is open, close it
       if (customer360Ref.current) {
         setCustomer360(null);
         return;
       }
-      // 2. If Search modal is open, close it
       if (searchOpenRef.current) {
         setSearchOpen(false);
         return;
       }
-      // 3. If Navigation drawer is open, close it
       if (drawerOpenRef.current) {
         setDrawerOpen(false);
         return;
       }
 
-      // 4. Dispatch a custom event so child modals (LeadModal, InvoiceModal) can close on system back
       const handled = window.dispatchEvent(new CustomEvent('app:system-back', { cancelable: true }));
       if (!handled) return;
 
-      // 5. Navigate back to previous section or dashboard
       if (e.state && e.state.section) {
         setCurrentSection(e.state.section);
       } else if (currentSectionRef.current !== 'dashboard') {
@@ -144,14 +133,14 @@ function AppInner() {
     }
   };
 
-  const openSearchWithHistory = (open) => {
+  const openSearchWithHistory = useCallback((open) => {
     if (open) {
-      window.history.pushState({ overlay: 'search', section: currentSection }, '');
+      window.history.pushState({ overlay: 'search', section: currentSectionRef.current }, '');
       setSearchOpen(true);
     } else {
       setSearchOpen(false);
     }
-  };
+  }, []);
 
   const openCustomer360WithHistory = (cust) => {
     if (cust) {
@@ -171,24 +160,7 @@ function AppInner() {
     }
   };
 
-  useEffect(() => {
-    if (!isFirebaseConfigured()) return;
-    initFirebaseIfConfigured();
-    const unsub = onAuthStateChanged((user) => {
-      if (!user && getLocalSession()) return;
-      setAuthUser(user || false);
-    });
-    return unsub;
-  }, []);
-
   const Page = PAGES[currentSection] || Dashboard;
-
-  useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
-    localStorage.setItem('indimart_theme', theme);
-  }, [theme]);
-
-  const toggleTheme = () => setTheme(t => t === 'dark' ? 'light' : 'dark');
 
   useEffect(() => {
     const handler = (e) => {
@@ -199,22 +171,7 @@ function AppInner() {
     };
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
-  }, [searchOpen]);
-
-  if (authUser === null) {
-    return (
-      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg-main)' }}>
-        <div style={{ textAlign: 'center', color: 'var(--text-dim)', fontSize: '0.85rem' }}>
-          <div style={{ width: 36, height: 36, border: '3px solid var(--glass-border)', borderTop: '3px solid var(--primary)', borderRadius: '50%', animation: 'spin 0.8s linear infinite', margin: '0 auto 1rem' }} />
-          Checking login...
-        </div>
-      </div>
-    );
-  }
-
-  if (authUser === false) {
-    return <LoginPage onLogin={(user) => setAuthUser(user || 'skip')} />;
-  }
+  }, [searchOpen, openSearchWithHistory]);
 
   const today = new Date().toISOString().split('T')[0];
   const overdueCount = leads.filter(l =>
@@ -239,7 +196,8 @@ function AppInner() {
         mobileOpen={drawerOpen}
         onMobileClose={() => setDrawerOpen(false)}
         theme={theme}
-        onThemeToggle={toggleTheme}
+        onThemeToggle={onThemeToggle}
+        onSignOut={onSignOut}
       />
 
       {drawerOpen && (
@@ -251,9 +209,9 @@ function AppInner() {
         <header className="mobile-top-bar">
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
             {!isHome ? (
-              <button 
-                className="btn-icon" 
-                onClick={handleSystemBack} 
+              <button
+                className="btn-icon"
+                onClick={handleSystemBack}
                 title="Go Back"
                 style={{ background: 'var(--bg-input)', border: '1px solid var(--glass-border)', borderRadius: '50%', width: 34, height: 34 }}
               >
@@ -321,8 +279,11 @@ function AppInner() {
             <button className="btn-icon" onClick={() => openSearchWithHistory(true)} title="Search (⌘K)">
               <Search size={18} />
             </button>
-            <button className="btn-icon" onClick={toggleTheme} title="Toggle Dark/Light Mode">
+            <button className="btn-icon" onClick={onThemeToggle} title="Toggle Dark/Light Mode">
               {theme === 'dark' ? <Sun size={18} /> : <Moon size={19} />}
+            </button>
+            <button className="btn-icon" onClick={onSignOut} title="Sign Out & Lock" style={{ color: '#f87171' }}>
+              <LogOut size={17} />
             </button>
           </div>
         </header>
@@ -367,9 +328,100 @@ function AppInner() {
 }
 
 export default function App() {
+  const [theme, setTheme] = useState(() => localStorage.getItem('indimart_theme') || 'dark');
+  const [authUser, setAuthUser] = useState(() => {
+    if (isFirebaseConfigured()) return null;
+    const localSession = getLocalSession();
+    return localSession || false;
+  });
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    localStorage.setItem('indimart_theme', theme);
+  }, [theme]);
+
+  const toggleTheme = () => setTheme(t => t === 'dark' ? 'light' : 'dark');
+
+  // Scrub any legacy plaintext caches on initial boot & prevent bfcache exposure
+  useEffect(() => {
+    purgeAllSensitiveBrowserCaches({ preserveSessionAuth: true });
+    const handlePageShow = (e) => {
+      if (e.persisted) {
+        window.location.reload();
+      }
+    };
+    window.addEventListener('pageshow', handlePageShow);
+    return () => window.removeEventListener('pageshow', handlePageShow);
+  }, []);
+
+  // Auth listener (Firebase Auth is authoritative whenever Firebase is configured)
+  useEffect(() => {
+    if (!isFirebaseConfigured()) return;
+    initFirebaseIfConfigured();
+    const unsub = onAuthStateChanged((user) => {
+      if (!user) {
+        purgeAllSensitiveBrowserCaches();
+        setAuthUser(false);
+      } else {
+        setAuthUser(user);
+      }
+    });
+    return unsub;
+  }, []);
+
+  const handleSignOut = useCallback(async () => {
+    clearLocalSession();
+    await signOutUser();
+    await purgeAllSensitiveBrowserCaches();
+    setAuthUser(false);
+  }, []);
+
+  // Auto-lock / sign-out after 15 minutes of inactivity
+  useEffect(() => {
+    if (!authUser) return;
+    let idleTimer = setTimeout(handleSignOut, IDLE_TIMEOUT_MS);
+
+    const resetIdleTimer = () => {
+      clearTimeout(idleTimer);
+      if (!isFirebaseConfigured()) touchLocalSession();
+      idleTimer = setTimeout(handleSignOut, IDLE_TIMEOUT_MS);
+    };
+
+    const events = ['mousemove', 'keydown', 'pointerdown', 'touchstart', 'scroll'];
+    events.forEach(evt => window.addEventListener(evt, resetIdleTimer, { passive: true }));
+    return () => {
+      clearTimeout(idleTimer);
+      events.forEach(evt => window.removeEventListener(evt, resetIdleTimer));
+    };
+  }, [authUser, handleSignOut]);
+
+  if (authUser === null) {
+    return (
+      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg-main)' }}>
+        <div style={{ textAlign: 'center', color: 'var(--text-dim)', fontSize: '0.85rem' }}>
+          <div style={{ width: 36, height: 36, border: '3px solid var(--glass-border)', borderTop: '3px solid var(--primary)', borderRadius: '50%', animation: 'spin 0.8s linear infinite', margin: '0 auto 1rem' }} />
+          Verifying session...
+        </div>
+      </div>
+    );
+  }
+
+  if (!authUser) {
+    return (
+      <LoginPage
+        onLogin={(user) => {
+          if (!user) return;
+          setAuthUser(user);
+        }}
+      />
+    );
+  }
+
+  // AppProvider is ONLY mounted after authentication succeeds,
+  // ensuring zero CRM data or Firestore listeners run while unauthenticated.
   return (
-    <AppProvider>
-      <AppInner />
+    <AppProvider authUser={authUser}>
+      <AuthenticatedShell theme={theme} onThemeToggle={toggleTheme} onSignOut={handleSignOut} />
     </AppProvider>
   );
 }

@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { Plus, Edit3, Trash2, X, MessageCircle } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { getWhatsAppLink } from '../utils/dataConfig';
+import { safeOpenExternalUrl } from '../utils/security';
 
 const CATEGORIES = ['Follow-up', 'Quotation', 'Reminder', 'Thank You', 'Other'];
 const CAT_COLORS = { 'Follow-up': '#3b82f6', 'Quotation': '#f59e0b', 'Reminder': '#8b5cf6', 'Thank You': '#10b981', 'Other': '#94a3b8' };
@@ -67,7 +69,7 @@ export default function Templates() {
     const lead = leads.find(l => l.id === selectedLead);
     if (!lead) return;
     const msg = fillTemplate(tplContent, lead, companySettings?.name);
-    window.open(`https://wa.me/91${lead.contact}?text=${encodeURIComponent(msg)}`);
+    safeOpenExternalUrl(getWhatsAppLink(lead.contact, msg));
     setSendModal(null);
   };
 

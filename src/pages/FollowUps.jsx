@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Calendar, AlertCircle, MessageCircle, CheckCircle, ChevronLeft, ChevronRight, Phone, Clock, Plus, RefreshCw } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { DATA_CONFIG, normalizeDisplayDate } from '../utils/dataConfig';
+import { DATA_CONFIG, normalizeDisplayDate, getWhatsAppLink } from '../utils/dataConfig';
+import { safeOpenExternalUrl } from '../utils/security';
 import LeadModal from '../components/LeadModal';
 
 const getTodayString = () => new Date().toISOString().split('T')[0];
@@ -206,7 +207,7 @@ export default function FollowUps() {
                     <div style={{ display: 'flex', gap: 6 }}>
                       {task.contact && (
                         <button 
-                          onClick={() => window.open(`https://wa.me/91${task.contact}?text=Hello%20${encodeURIComponent(task.customerName)},%20following%20up%20regarding%20your%20enquiry...`)}
+                          onClick={() => safeOpenExternalUrl(getWhatsAppLink(task.contact, `Hello ${task.customerName}, following up regarding your enquiry...`))}
                           style={{
                             background: 'rgba(37, 211, 102, 0.15)',
                             border: '1px solid rgba(37, 211, 102, 0.35)',
@@ -332,7 +333,7 @@ export default function FollowUps() {
                       <td style={{ fontSize: '0.83rem' }}>{task.product}</td>
                       <td>
                         <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                          <button className="btn-icon" style={{ color: '#25d366' }} title="WhatsApp" onClick={() => window.open(`https://wa.me/91${task.contact}`)}>
+                          <button className="btn-icon" style={{ color: '#25d366' }} title="WhatsApp" onClick={() => safeOpenExternalUrl(getWhatsAppLink(task.contact))}>
                             <MessageCircle size={14} />
                           </button>
                           <button className="btn-icon" style={{ color: '#10b981' }} title="Mark Done" onClick={() => { updateLead(task.id, { followUpDate: '' }); showBanner(`✅ Follow-up cleared for ${task.customerName}`, 'success'); }}>

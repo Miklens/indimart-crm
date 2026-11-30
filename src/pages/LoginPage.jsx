@@ -1,25 +1,34 @@
-import { useState } from 'react';
-import { Flame, Eye, EyeOff, LogIn, User, Lock } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { Flame, Eye, EyeOff, LogIn, User, Lock, ShieldCheck } from 'lucide-react';
 import { signInWithEmail, isFirebaseConfigured } from '../firebase';
-import { localSignIn } from '../utils/localAuth';
-
+import { localSignIn, setupLocalAccount, hasLocalAccount, getLockoutRemainingSeconds } from '../utils/localAuth';
 
 export default function LoginPage({ onLogin }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPw, setShowPw] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [lockSecs, setLockSecs] = useState(0);
 
   const fbAvailable = isFirebaseConfigured();
-  const isEmail = username.includes('@');
+  const needsLocalSetup = !fbAvailable && !hasLocalAccount();
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setLockSecs(getLockoutRemainingSeconds());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
 
   const friendlyFb = (code) => {
     const map = {
-      'auth/invalid-credential': 'Wrong email or password.',
-      'auth/user-not-found': 'No account with this email.',
-      'auth/wrong-password': 'Wrong password.',
+      'auth/invalid-credential': 'Invalid email or password.',
+      'auth/user-not-found': 'Invalid email or password.',
+      'auth/wrong-password': 'Invalid email or password.',
       'auth/invalid-email': 'Invalid email address.',
+      'auth/user-disabled': 'This account has been disabled.',
       'auth/too-many-requests': 'Too many attempts. Try again later.',
       'auth/network-request-failed': 'Network error. Check your connection.',
     };
@@ -29,15 +38,29 @@ export default function LoginPage({ onLogin }) {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
-    if (!username.trim()) { setError('Enter your username or email.'); return; }
-    if (!password) { setError('Enter your password.'); return; }
 
-    if (isEmail && fbAvailable) {
+    const cleanUser = username.trim();
+    if (!cleanUser) {
+      setError(fbAvailable ? 'Enter your authorized email.' : 'Enter your username.');
+      return;
+    }
+    if (!password) {
+      setError('Enter your password.');
+      return;
+    }
+
+    if (fbAvailable) {
+      if (!cleanUser.includes('@')) {
+        setError('Please sign in with your Firebase account email.');
+        return;
+      }
       setLoading(true);
       try {
-        const user = await signInWithEmail(username.trim(), password);
+        const user = await signInWithEmail(cleanUser, password);
+        setPassword('');
         onLogin(user);
       } catch (err) {
+        setPassword('');
         setError(friendlyFb(err.code));
       } finally {
         setLoading(false);
@@ -45,10 +68,35 @@ export default function LoginPage({ onLogin }) {
       return;
     }
 
-    // Otherwise use local username/password
-    const result = localSignIn(username, password);
-    if (result.ok) { onLogin(result.user); }
-    else { setError(result.error); }
+    // Local session-only auth (only when Firebase is not configured)
+    setLoading(true);
+    try {
+      if (needsLocalSetup) {
+        if (password !== confirmPassword) {
+          setError('Passwords do not match.');
+          return;
+        }
+        const res = await setupLocalAccount(cleanUser, password);
+        if (res.ok) {
+          setPassword('');
+          setConfirmPassword('');
+          onLogin(res.user);
+        } else {
+          setError(res.error);
+        }
+      } else {
+        const result = await localSignIn(cleanUser, password);
+        setPassword('');
+        if (result.ok) {
+          onLogin(result.user);
+        } else {
+          setLockSecs(getLockoutRemainingSeconds());
+          setError(result.error);
+        }
+      }
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -61,25 +109,32 @@ export default function LoginPage({ onLogin }) {
             <Flame size={28} color="#fff" />
           </div>
           <h1 style={{ fontSize: '1.4rem', fontWeight: 800, margin: 0, color: '#f1f5f9' }}>Indimart CRM</h1>
-          <p style={{ color: '#94a3b8', fontSize: '0.8rem', marginTop: 4 }}>Sign in to continue</p>
+          <p style={{ color: '#94a3b8', fontSize: '0.8rem', marginTop: 4 }}>
+            {needsLocalSetup ? 'Create a strong session admin password' : 'Protected Sign In'}
+          </p>
         </div>
 
         <div style={{ padding: '1.5rem 2rem 2rem' }}>
-          <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          <form onSubmit={handleSubmit} autoComplete="off" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
 
             <div className="form-group" style={{ marginBottom: 0 }}>
               <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                 <User size={12} />
-                {isEmail ? 'Email' : 'Username or Email'}
-                {isEmail && fbAvailable && (
-                  <span style={{ marginLeft: 'auto', fontSize: '0.68rem', background: 'rgba(59,130,246,0.15)', color: '#3b82f6', padding: '1px 7px', borderRadius: 999, fontWeight: 600 }}>Firebase</span>
+                {fbAvailable ? 'Email' : 'Username'}
+                {fbAvailable && (
+                  <span style={{ marginLeft: 'auto', fontSize: '0.68rem', background: 'rgba(16,185,129,0.15)', color: '#10b981', padding: '1px 7px', borderRadius: 999, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 3 }}>
+                    <ShieldCheck size={10} /> Firebase Auth
+                  </span>
                 )}
               </label>
               <input
+                type={fbAvailable ? 'email' : 'text'}
                 value={username}
                 onChange={e => { setUsername(e.target.value); setError(''); }}
-                placeholder="admin  or  you@email.com"
-                required autoFocus autoComplete="username"
+                placeholder={fbAvailable ? 'you@company.com' : 'admin'}
+                required
+                autoFocus
+                autoComplete={fbAvailable ? 'email' : 'username'}
               />
             </div>
 
@@ -87,17 +142,38 @@ export default function LoginPage({ onLogin }) {
               <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}><Lock size={12} /> Password</label>
               <div style={{ display: 'flex' }}>
                 <input
-                  type={showPw ? 'text' : 'password'} value={password}
+                  type={showPw ? 'text' : 'password'}
+                  value={password}
                   onChange={e => setPassword(e.target.value)}
-                  placeholder="••••••••" required autoComplete="current-password"
+                  placeholder="••••••••"
+                  required
+                  autoComplete={needsLocalSetup ? 'new-password' : 'current-password'}
                   style={{ flex: 1, borderRadius: '0.5rem 0 0 0.5rem', borderRight: 'none' }}
                 />
-                <button type="button" onClick={() => setShowPw(x => !x)}
-                  style={{ padding: '0 0.75rem', background: 'var(--bg-input)', border: '1px solid var(--glass-border)', borderLeft: 'none', borderRadius: '0 0.5rem 0.5rem 0', cursor: 'pointer', color: 'var(--text-dim)' }}>
+                <button
+                  type="button"
+                  onClick={() => setShowPw(x => !x)}
+                  aria-label={showPw ? 'Hide password' : 'Show password'}
+                  style={{ padding: '0 0.75rem', background: 'var(--bg-input)', border: '1px solid var(--glass-border)', borderLeft: 'none', borderRadius: '0 0.5rem 0.5rem 0', cursor: 'pointer', color: 'var(--text-dim)' }}
+                >
                   {showPw ? <EyeOff size={14} /> : <Eye size={14} />}
                 </button>
               </div>
             </div>
+
+            {needsLocalSetup && (
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}><Lock size={12} /> Confirm Password</label>
+                <input
+                  type={showPw ? 'text' : 'password'}
+                  value={confirmPassword}
+                  onChange={e => setConfirmPassword(e.target.value)}
+                  placeholder="Min 10 chars, upper, lower, digit, symbol"
+                  required
+                  autoComplete="new-password"
+                />
+              </div>
+            )}
 
             {error && (
               <div style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: '0.5rem', padding: '0.6rem 0.9rem', fontSize: '0.82rem', color: '#f87171' }}>
@@ -105,10 +181,22 @@ export default function LoginPage({ onLogin }) {
               </div>
             )}
 
-            <button type="submit" className="btn btn-primary" disabled={loading}
-              style={{ padding: '0.75rem', fontSize: '0.9rem', fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-              {loading ? 'Signing in...' : <><LogIn size={16} /> Sign In</>}
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={loading || lockSecs > 0}
+              style={{ padding: '0.75rem', fontSize: '0.9rem', fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
+            >
+              {loading
+                ? 'Verifying...'
+                : lockSecs > 0
+                  ? `Locked (${lockSecs}s)`
+                  : <><LogIn size={16} /> {needsLocalSetup ? 'Create Protected Session' : 'Sign In'}</>}
             </button>
+
+            <div style={{ textAlign: 'center', fontSize: '0.7rem', color: 'var(--text-dim)', marginTop: '0.25rem' }}>
+              🔒 Zero-cache mode active · Auto-locks after 15m inactivity
+            </div>
           </form>
         </div>
       </div>

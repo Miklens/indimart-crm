@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Flame, Eye, EyeOff, LogIn, User, Lock, ShieldCheck } from 'lucide-react';
-import { signInWithEmail, isFirebaseConfigured } from '../firebase';
+import { signInWithEmail, resolveFirebaseMfa, completeFirebaseTotpMfa, isFirebaseConfigured } from '../firebase';
 import { localSignIn, setupLocalAccount, hasLocalAccount, getLockoutRemainingSeconds } from '../utils/localAuth';
 
 export default function LoginPage({ onLogin }) {
@@ -11,6 +11,8 @@ export default function LoginPage({ onLogin }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [lockSecs, setLockSecs] = useState(0);
+  const [fbMfaResolver, setFbMfaResolver] = useState(null);
+  const [fbMfaCode, setFbMfaCode] = useState('');
 
   const fbAvailable = isFirebaseConfigured();
   const needsLocalSetup = !fbAvailable && !hasLocalAccount();
@@ -50,6 +52,21 @@ export default function LoginPage({ onLogin }) {
     }
 
     if (fbAvailable) {
+      if (fbMfaResolver) {
+        setLoading(true);
+        try {
+          const totpHint = fbMfaResolver.hints?.find(h => h.factorId === 'totp') || fbMfaResolver.hints?.[0];
+          const user = await completeFirebaseTotpMfa(fbMfaResolver, totpHint?.uid, fbMfaCode);
+          setFbMfaResolver(null);
+          setFbMfaCode('');
+          onLogin(user);
+        } catch (err) {
+          setError(friendlyFb(err.code));
+        } finally {
+          setLoading(false);
+        }
+        return;
+      }
       if (!cleanUser.includes('@')) {
         setError('Please sign in with your Firebase account email.');
         return;
@@ -61,7 +78,16 @@ export default function LoginPage({ onLogin }) {
         onLogin(user);
       } catch (err) {
         setPassword('');
-        setError(friendlyFb(err.code));
+        if (err.code === 'auth/multi-factor-auth-required') {
+          try {
+            setFbMfaResolver(resolveFirebaseMfa(err));
+            setError('');
+          } catch {
+            setError('Multi-factor verification required.');
+          }
+        } else {
+          setError(friendlyFb(err.code));
+        }
       } finally {
         setLoading(false);
       }
@@ -171,6 +197,22 @@ export default function LoginPage({ onLogin }) {
                   placeholder="Min 10 chars, upper, lower, digit, symbol"
                   required
                   autoComplete="new-password"
+                />
+              </div>
+            )}
+
+            {fbMfaResolver && (
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}><ShieldCheck size={12} /> Firebase MFA Code</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={fbMfaCode}
+                  onChange={e => setFbMfaCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="6-digit Authenticator Code"
+                  required
+                  autoFocus
                 />
               </div>
             )}

@@ -1,0 +1,491 @@
+import { useState, useEffect } from 'react';
+import { Shield, ShieldCheck, Smartphone, Mail, Laptop, Trash2, KeyRound, Copy, RefreshCw, CheckCircle, AlertTriangle, Lock } from 'lucide-react';
+import QRCode from 'qrcode';
+import { useApp } from '../context/AppContext';
+import { getCurrentUser } from '../firebase';
+import {
+  fsGetMfaConfig, fsSaveMfaConfig, revokeTrustedDevice, revokeAllTrustedDevices,
+  fsRecordSecurityEvent, gsRequestLoginOtp, gsVerifyLoginOtp, trustDeviceInMfa,
+} from '../services/mfaService';
+import {
+  generateTotpSecret, getOtpAuthUri, verifyTotpCode,
+  generateBackupCodes, getOrCreateDeviceIdentity,
+} from '../utils/totp';
+
+export default function SecuritySettings() {
+  const { gsUrl, gsApiSecret, fbEnabled, showBanner } = useApp();
+  const [mfa, setMfa] = useState(null);
+  const [loading, setLoading] = useState(() => fbEnabled);
+  const [device] = useState(() => getOrCreateDeviceIdentity());
+
+  // TOTP Setup state
+  const [setupSecret, setSetupSecret] = useState('');
+  const [qrDataUrl, setQrDataUrl] = useState('');
+  const [setupCode, setSetupCode] = useState('');
+  const [backupCodes, setBackupCodes] = useState([]);
+  const [disableCode, setDisableCode] = useState('');
+  const [showDisablePrompt, setShowDisablePrompt] = useState(false);
+
+  // Email OTP state
+  const [alertEmail, setAlertEmail] = useState('');
+  const [testOtpSent, setTestOtpSent] = useState(false);
+  const [testOtpCode, setTestOtpCode] = useState('');
+  const [testingEmailOtp, setTestingEmailOtp] = useState(false);
+
+  const user = getCurrentUser();
+  const userEmail = user?.email || '';
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!fbEnabled) return;
+    fsGetMfaConfig()
+      .then(cfg => {
+        if (cancelled) return;
+        setMfa(cfg);
+        setAlertEmail(cfg.securityAlertEmail || userEmail);
+      })
+      .catch(err => showBanner('Failed to load security settings: ' + err.message, 'error'))
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [fbEnabled, userEmail, showBanner]);
+
+  const startTotpSetup = async () => {
+    const secret = generateTotpSecret();
+    const uri = getOtpAuthUri(secret, userEmail || 'admin', 'IndiaMART CRM');
+    const dataUrl = await QRCode.toDataURL(uri, { width: 180, margin: 2 });
+    setSetupSecret(secret);
+    setQrDataUrl(dataUrl);
+    setSetupCode('');
+  };
+
+  const confirmEnableTotp = async () => {
+    const ok = await verifyTotpCode(setupSecret, setupCode);
+    if (!ok) {
+      showBanner('❌ Invalid 6-digit code from Authenticator app. Check your device clock.', 'error');
+      return;
+    }
+    const { plainCodes, hashedCodes } = await generateBackupCodes(8);
+    await fsSaveMfaConfig({
+      totpEnabled: true,
+      totpSecret: setupSecret,
+      backupCodeHashes: hashedCodes,
+    });
+    const logs = await fsRecordSecurityEvent(mfa, {
+      type: '2FA_ENABLED',
+      deviceId: device.deviceId,
+      deviceLabel: device.label,
+      detail: 'Authenticator App 2FA enabled',
+    });
+    setMfa(prev => ({ ...prev, totpEnabled: true, totpSecret: setupSecret, backupCodeHashes: hashedCodes, securityLogs: logs }));
+    setBackupCodes(plainCodes);
+    setSetupSecret('');
+    setQrDataUrl('');
+    setSetupCode('');
+    showBanner('🛡️ 2FA Authenticator enabled! Save your 8 backup codes safely.', 'success');
+  };
+
+  const handleDisableTotp = async () => {
+    const ok = await verifyTotpCode(mfa?.totpSecret, disableCode);
+    if (!ok) {
+      showBanner('❌ Enter a valid 6-digit Authenticator code to disable 2FA.', 'error');
+      return;
+    }
+    await fsSaveMfaConfig({ totpEnabled: false, totpSecret: '', backupCodeHashes: [] });
+    const logs = await fsRecordSecurityEvent(mfa, {
+      type: '2FA_DISABLED',
+      deviceId: device.deviceId,
+      deviceLabel: device.label,
+      detail: 'Authenticator App 2FA disabled',
+    });
+    setMfa(prev => ({ ...prev, totpEnabled: false, totpSecret: '', backupCodeHashes: [], securityLogs: logs }));
+    setDisableCode('');
+    setShowDisablePrompt(false);
+    setBackupCodes([]);
+    showBanner('2FA Authenticator disabled.', 'info');
+  };
+
+  const handleRegenerateBackupCodes = async () => {
+    if (!window.confirm('Generate 8 new backup codes? Your previous unused backup codes will stop working.')) return;
+    const { plainCodes, hashedCodes } = await generateBackupCodes(8);
+    await fsSaveMfaConfig({ backupCodeHashes: hashedCodes });
+    setMfa(prev => ({ ...prev, backupCodeHashes: hashedCodes }));
+    setBackupCodes(plainCodes);
+    showBanner('✅ Generated 8 fresh backup recovery codes.', 'success');
+  };
+
+  const handleSendTestEmailOtp = async () => {
+    if (!gsUrl) {
+      showBanner('❌ Configure your Google Apps Script URL & API Secret above first.', 'error');
+      return;
+    }
+    setTestingEmailOtp(true);
+    try {
+      const targetEmail = (alertEmail || userEmail || '').trim();
+      const res = await gsRequestLoginOtp(gsUrl, gsApiSecret, {
+        alertEmail: targetEmail,
+        deviceId: device.deviceId,
+        deviceLabel: device.label,
+        reason: 'Email OTP Verification Test',
+      });
+      setTestOtpSent(true);
+      showBanner(`📧 Test OTP sent to ${res.sentTo || targetEmail}!`, 'success');
+    } catch (err) {
+      showBanner('❌ Failed to send Email OTP: ' + err.message, 'error');
+    } finally {
+      setTestingEmailOtp(false);
+    }
+  };
+
+  const handleVerifyTestEmailOtp = async () => {
+    setTestingEmailOtp(true);
+    try {
+      const targetEmail = (alertEmail || userEmail || '').trim();
+      await gsVerifyLoginOtp(gsUrl, gsApiSecret, {
+        alertEmail: targetEmail,
+        otp: testOtpCode,
+        deviceId: device.deviceId,
+        deviceLabel: device.label,
+      });
+      const trustedDevices = await trustDeviceInMfa(mfa, device);
+      await fsSaveMfaConfig({ emailOtpEnabled: true, securityAlertEmail: targetEmail });
+      const logs = await fsRecordSecurityEvent(mfa, {
+        type: 'EMAIL_OTP_ENABLED',
+        deviceId: device.deviceId,
+        deviceLabel: device.label,
+        detail: `Email OTP & New Device Verification enabled (${targetEmail})`,
+      });
+      setMfa(prev => ({ ...prev, emailOtpEnabled: true, securityAlertEmail: targetEmail, trustedDevices, securityLogs: logs }));
+      setTestOtpSent(false);
+      setTestOtpCode('');
+      showBanner('✅ Email OTP verified & New Device Protection ENABLED!', 'success');
+    } catch (err) {
+      showBanner('❌ ' + err.message, 'error');
+    } finally {
+      setTestingEmailOtp(false);
+    }
+  };
+
+  const toggleEmailOtp = async (enable) => {
+    if (enable) {
+      if (!gsUrl) {
+        showBanner('❌ Save your Google Apps Script URL & API Secret first.', 'error');
+        return;
+      }
+      await handleSendTestEmailOtp();
+      return;
+    }
+    await fsSaveMfaConfig({ emailOtpEnabled: false, requireOtpEveryLogin: false });
+    const logs = await fsRecordSecurityEvent(mfa, {
+      type: 'EMAIL_OTP_DISABLED',
+      deviceId: device.deviceId,
+      deviceLabel: device.label,
+      detail: 'Email OTP disabled',
+    });
+    setMfa(prev => ({ ...prev, emailOtpEnabled: false, requireOtpEveryLogin: false, securityLogs: logs }));
+    showBanner('Email OTP disabled.', 'info');
+  };
+
+  const toggleRequireEveryLogin = async (val) => {
+    await fsSaveMfaConfig({ requireOtpEveryLogin: val });
+    setMfa(prev => ({ ...prev, requireOtpEveryLogin: val }));
+    showBanner(val ? '🔒 Email OTP will be required on EVERY login.' : 'Email OTP set to new/unrecognized devices only.', 'success');
+  };
+
+  const handleSaveAlertEmail = async () => {
+    const clean = alertEmail.trim().toLowerCase();
+    if (clean && !clean.includes('@')) {
+      showBanner('❌ Enter a valid email address.', 'error');
+      return;
+    }
+    await fsSaveMfaConfig({ securityAlertEmail: clean });
+    setMfa(prev => ({ ...prev, securityAlertEmail: clean }));
+    showBanner('✅ Security alert email saved.', 'success');
+  };
+
+  const handleRevokeDevice = async (devId) => {
+    const updated = await revokeTrustedDevice(mfa, devId);
+    const logs = await fsRecordSecurityEvent({ ...mfa, trustedDevices: updated }, {
+      type: 'DEVICE_REVOKED',
+      deviceId: devId,
+      deviceLabel: 'Revoked Device',
+      detail: `Device ${devId.slice(0, 8)}... removed from trusted list`,
+    });
+    setMfa(prev => ({ ...prev, trustedDevices: updated, securityLogs: logs }));
+    showBanner('🗑️ Device trust revoked.', 'info');
+  };
+
+  const handleRevokeAll = async () => {
+    if (!window.confirm('Revoke ALL trusted devices? Every device (including this one) will require Email OTP verification on next login.')) return;
+    await revokeAllTrustedDevices();
+    const logs = await fsRecordSecurityEvent(mfa, {
+      type: 'ALL_DEVICES_REVOKED',
+      deviceId: device.deviceId,
+      deviceLabel: device.label,
+      detail: 'All trusted devices revoked',
+    });
+    setMfa(prev => ({ ...prev, trustedDevices: [], securityLogs: logs }));
+    showBanner('🔒 All trusted devices revoked.', 'success');
+  };
+
+  if (!fbEnabled) {
+    return (
+      <div className="glass-card" style={{ gridColumn: '1 / -1' }}>
+        <h3 style={{ margin: 0, fontSize: '1rem', display: 'flex', alignItems: 'center', gap: 8 }}>
+          <Shield size={16} style={{ color: '#10b981' }} /> 2FA, Email OTP &amp; New Device Verification
+        </h3>
+        <p style={{ fontSize: '0.8rem', color: 'var(--text-dim)', marginTop: '0.5rem' }}>
+          Connect Firebase above to enable multi-device 2FA, Email OTP, and Trusted Device Protection.
+        </p>
+      </div>
+    );
+  }
+
+  if (loading || !mfa) {
+    return (
+      <div className="glass-card" style={{ gridColumn: '1 / -1' }}>
+        <div style={{ fontSize: '0.82rem', color: 'var(--text-dim)' }}>Loading Security Center...</div>
+      </div>
+    );
+  }
+
+  const trustedDevices = Array.isArray(mfa.trustedDevices) ? mfa.trustedDevices : [];
+  const securityLogs = Array.isArray(mfa.securityLogs) ? mfa.securityLogs : [];
+
+  return (
+    <div className="glass-card" style={{ gridColumn: '1 / -1', border: (mfa.totpEnabled || mfa.emailOtpEnabled) ? '1px solid rgba(16,185,129,0.35)' : '1px solid rgba(245,158,11,0.4)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.75rem' }}>
+        <h3 style={{ margin: 0, fontSize: '1rem', display: 'flex', alignItems: 'center', gap: 8 }}>
+          <ShieldCheck size={17} style={{ color: '#10b981' }} /> Account Security, 2FA &amp; New Device Protection
+        </h3>
+        <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+          <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '2px 8px', borderRadius: 999, background: mfa.totpEnabled ? 'rgba(16,185,129,0.12)' : 'rgba(245,158,11,0.12)', color: mfa.totpEnabled ? '#10b981' : '#f59e0b', border: `1px solid ${mfa.totpEnabled ? 'rgba(16,185,129,0.3)' : 'rgba(245,158,11,0.3)'}` }}>
+            {mfa.totpEnabled ? '● 2FA TOTP ON' : '○ 2FA TOTP OFF'}
+          </span>
+          <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '2px 8px', borderRadius: 999, background: mfa.emailOtpEnabled ? 'rgba(59,130,246,0.12)' : 'rgba(245,158,11,0.12)', color: mfa.emailOtpEnabled ? '#60a5fa' : '#f59e0b', border: `1px solid ${mfa.emailOtpEnabled ? 'rgba(59,130,246,0.3)' : 'rgba(245,158,11,0.3)'}` }}>
+            {mfa.emailOtpEnabled ? '● Email OTP ON' : '○ Email OTP OFF'}
+          </span>
+        </div>
+      </div>
+
+      {/* 1. Authenticator App 2FA */}
+      <div style={{ background: 'rgba(0,0,0,0.18)', border: '1px solid var(--glass-border)', borderRadius: '0.65rem', padding: '1rem', marginBottom: '1rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.5rem' }}>
+          <div>
+            <div style={{ fontWeight: 700, fontSize: '0.88rem', display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Smartphone size={15} style={{ color: '#10b981' }} /> Authenticator App 2FA (TOTP)
+            </div>
+            <div style={{ fontSize: '0.74rem', color: 'var(--text-dim)', marginTop: 2 }}>
+              Requires a 6-digit code from Google Authenticator, Authy, or Microsoft Authenticator on every sign-in.
+            </div>
+          </div>
+          {!mfa.totpEnabled && !setupSecret && (
+            <button type="button" className="btn btn-primary" onClick={startTotpSetup} style={{ fontSize: '0.78rem' }}>
+              Enable 2FA
+            </button>
+          )}
+          {mfa.totpEnabled && (
+            <div style={{ display: 'flex', gap: '0.5rem' }}>
+              <button type="button" className="btn btn-secondary" onClick={handleRegenerateBackupCodes} style={{ fontSize: '0.74rem' }}>
+                <KeyRound size={13} /> New Backup Codes
+              </button>
+              <button type="button" className="btn btn-danger" onClick={() => setShowDisablePrompt(v => !v)} style={{ fontSize: '0.74rem' }}>
+                Disable 2FA
+              </button>
+            </div>
+          )}
+        </div>
+
+        {setupSecret && (
+          <div style={{ marginTop: '0.85rem', padding: '0.9rem', background: 'rgba(16,185,129,0.06)', border: '1px solid rgba(16,185,129,0.25)', borderRadius: '0.6rem', display: 'flex', gap: '1rem', flexWrap: 'wrap', alignItems: 'center' }}>
+            {qrDataUrl && <img src={qrDataUrl} alt="2FA QR Code" style={{ width: 140, height: 140, borderRadius: '0.5rem', background: '#fff', padding: 4 }} />}
+            <div style={{ flex: 1, minWidth: 220 }}>
+              <div style={{ fontSize: '0.78rem', fontWeight: 700, marginBottom: 4 }}>1. Scan QR Code in your Authenticator App</div>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)', marginBottom: 8 }}>
+                Or enter secret manually: <code style={{ color: '#10b981', userSelect: 'all' }}>{setupSecret}</code>
+              </div>
+              <div style={{ fontSize: '0.78rem', fontWeight: 700, marginBottom: 4 }}>2. Enter the 6-digit code to activate:</div>
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                <input
+                  value={setupCode}
+                  onChange={e => setSetupCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="123456"
+                  maxLength={6}
+                  style={{ width: 120, fontFamily: 'monospace', textAlign: 'center', fontWeight: 700 }}
+                />
+                <button type="button" className="btn btn-primary" onClick={confirmEnableTotp} disabled={setupCode.length !== 6}>
+                  <CheckCircle size={14} /> Verify &amp; Activate
+                </button>
+                <button type="button" className="btn btn-secondary" onClick={() => { setSetupSecret(''); setQrDataUrl(''); }}>
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {showDisablePrompt && (
+          <div style={{ marginTop: '0.75rem', padding: '0.75rem', background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: '0.5rem', display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+            <span style={{ fontSize: '0.76rem', color: '#fca5a5' }}>Confirm with current 6-digit 2FA code:</span>
+            <input
+              value={disableCode}
+              onChange={e => setDisableCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+              placeholder="6-digit code"
+              maxLength={6}
+              style={{ width: 120, fontFamily: 'monospace', textAlign: 'center' }}
+            />
+            <button type="button" className="btn btn-danger" onClick={handleDisableTotp} disabled={disableCode.length !== 6}>Confirm Disable</button>
+          </div>
+        )}
+
+        {backupCodes.length > 0 && (
+          <div style={{ marginTop: '0.85rem', padding: '0.9rem', background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.35)', borderRadius: '0.6rem' }}>
+            <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#fbbf24', marginBottom: 6, display: 'flex', alignItems: 'center', gap: 6 }}>
+              <AlertTriangle size={14} /> Save these 8 single-use Backup Recovery Codes now (shown once):
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(110px, 1fr))', gap: '0.4rem', fontFamily: 'monospace', fontSize: '0.82rem', marginBottom: '0.6rem' }}>
+              {backupCodes.map(c => (
+                <div key={c} style={{ background: 'rgba(0,0,0,0.3)', padding: '0.35rem 0.5rem', borderRadius: 4, textAlign: 'center', color: '#f8fafc' }}>{c}</div>
+              ))}
+            </div>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ fontSize: '0.74rem' }}
+              onClick={() => { navigator.clipboard.writeText(backupCodes.join('\n')); showBanner('📋 Backup codes copied!', 'success'); }}
+            >
+              <Copy size={12} /> Copy All Codes
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* 2. Email OTP & New Device Verification */}
+      <div style={{ background: 'rgba(0,0,0,0.18)', border: '1px solid var(--glass-border)', borderRadius: '0.65rem', padding: '1rem', marginBottom: '1rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.65rem' }}>
+          <div>
+            <div style={{ fontWeight: 700, fontSize: '0.88rem', display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Mail size={15} style={{ color: '#60a5fa' }} /> Email OTP &amp; New Device Verification
+            </div>
+            <div style={{ fontSize: '0.74rem', color: 'var(--text-dim)', marginTop: 2 }}>
+              Blocks unknown devices until a 6-digit OTP sent to your email is verified, and emails instant new-device alerts.
+            </div>
+          </div>
+          <button
+            type="button"
+            className={mfa.emailOtpEnabled ? 'btn btn-danger' : 'btn btn-primary'}
+            onClick={() => toggleEmailOtp(!mfa.emailOtpEnabled)}
+            disabled={testingEmailOtp}
+            style={{ fontSize: '0.78rem' }}
+          >
+            {testingEmailOtp ? <><RefreshCw size={12} className="spin" /> Sending...</> : mfa.emailOtpEnabled ? 'Disable Email OTP' : 'Verify & Enable Email OTP'}
+          </button>
+        </div>
+
+        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '0.65rem' }}>
+          <input
+            type="email"
+            value={alertEmail}
+            onChange={e => setAlertEmail(e.target.value)}
+            placeholder={userEmail || 'Security OTP & Alert Email'}
+            style={{ flex: 1, minWidth: 220, fontSize: '0.8rem' }}
+          />
+          <button type="button" className="btn btn-secondary" onClick={handleSaveAlertEmail} style={{ fontSize: '0.75rem' }}>
+            Save Email
+          </button>
+          <button type="button" className="btn btn-secondary" onClick={handleSendTestEmailOtp} disabled={testingEmailOtp || !gsUrl} style={{ fontSize: '0.75rem' }}>
+            Send Test OTP
+          </button>
+        </div>
+
+        {testOtpSent && (
+          <div style={{ padding: '0.75rem', background: 'rgba(59,130,246,0.08)', border: '1px solid rgba(59,130,246,0.3)', borderRadius: '0.5rem', display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '0.65rem' }}>
+            <span style={{ fontSize: '0.76rem', color: '#93c5fd' }}>Enter the 6-digit OTP from your email to activate:</span>
+            <input
+              value={testOtpCode}
+              onChange={e => setTestOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+              placeholder="123456"
+              maxLength={6}
+              style={{ width: 120, fontFamily: 'monospace', textAlign: 'center', fontWeight: 700 }}
+            />
+            <button type="button" className="btn btn-primary" onClick={handleVerifyTestEmailOtp} disabled={testingEmailOtp || testOtpCode.length !== 6}>
+              Confirm &amp; Activate
+            </button>
+          </div>
+        )}
+
+        {mfa.emailOtpEnabled && (
+          <label style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', fontSize: '0.78rem', cursor: 'pointer', color: 'var(--text-main)' }}>
+            <input
+              type="checkbox"
+              checked={Boolean(mfa.requireOtpEveryLogin)}
+              onChange={e => toggleRequireEveryLogin(e.target.checked)}
+              style={{ width: 15, height: 15, accentColor: 'var(--primary)' }}
+            />
+            <Lock size={13} style={{ color: '#f59e0b' }} />
+            <span><strong>Maximum Security:</strong> Require Email OTP on EVERY login (even on trusted devices)</span>
+          </label>
+        )}
+      </div>
+
+      {/* 3. Trusted Devices */}
+      <div style={{ background: 'rgba(0,0,0,0.18)', border: '1px solid var(--glass-border)', borderRadius: '0.65rem', padding: '1rem', marginBottom: '1rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.65rem' }}>
+          <div style={{ fontWeight: 700, fontSize: '0.88rem', display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Laptop size={15} style={{ color: '#38bdf8' }} /> Trusted Devices ({trustedDevices.length})
+          </div>
+          {trustedDevices.length > 0 && (
+            <button type="button" className="btn btn-danger" onClick={handleRevokeAll} style={{ fontSize: '0.72rem', padding: '0.3rem 0.65rem' }}>
+              Revoke All Devices
+            </button>
+          )}
+        </div>
+        {trustedDevices.length === 0 ? (
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-dim)' }}>No trusted devices saved yet.</div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+            {trustedDevices.map(d => {
+              const isCurrent = d.deviceId === device.deviceId;
+              return (
+                <div key={d.deviceId} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.55rem 0.75rem', background: 'rgba(255,255,255,0.03)', border: `1px solid ${isCurrent ? 'rgba(16,185,129,0.3)' : 'var(--glass-border)'}`, borderRadius: '0.5rem', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <div>
+                    <div style={{ fontSize: '0.8rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
+                      {d.label || 'Browser Device'}
+                      {isCurrent && <span style={{ fontSize: '0.64rem', background: 'rgba(16,185,129,0.15)', color: '#10b981', padding: '1px 6px', borderRadius: 999 }}>This Device</span>}
+                    </div>
+                    <div style={{ fontSize: '0.7rem', color: 'var(--text-dim)', marginTop: 2 }}>
+                      Last active: {d.lastUsedAt ? new Date(d.lastUsedAt).toLocaleString() : '—'} · Expires: {d.expiresAt ? new Date(d.expiresAt).toLocaleDateString() : '—'}
+                    </div>
+                  </div>
+                  <button type="button" className="btn-icon" style={{ color: '#ef4444' }} onClick={() => handleRevokeDevice(d.deviceId)} title="Revoke Device">
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* 4. Recent Security Activity Log */}
+      {securityLogs.length > 0 && (
+        <div style={{ background: 'rgba(0,0,0,0.18)', border: '1px solid var(--glass-border)', borderRadius: '0.65rem', padding: '1rem' }}>
+          <div style={{ fontWeight: 700, fontSize: '0.84rem', marginBottom: '0.5rem', color: 'var(--text-dim)' }}>
+            Recent Security Activity (Last {Math.min(8, securityLogs.length)})
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', maxHeight: 180, overflowY: 'auto' }}>
+            {securityLogs.slice(0, 8).map((ev, idx) => (
+              <div key={`${ev.timestamp}_${idx}`} style={{ fontSize: '0.73rem', display: 'flex', justifyContent: 'space-between', gap: '0.5rem', padding: '0.3rem 0', borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
+                <span style={{ color: ev.status === 'FAILED' ? '#f87171' : '#cbd5e1' }}>
+                  <strong>[{ev.type}]</strong> {ev.detail} · <span style={{ color: 'var(--text-dim)' }}>{ev.deviceLabel}</span>
+                </span>
+                <span style={{ color: 'var(--text-dim)', whiteSpace: 'nowrap', fontSize: '0.68rem' }}>
+                  {ev.timestamp ? new Date(ev.timestamp).toLocaleString() : ''}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

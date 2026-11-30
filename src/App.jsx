@@ -6,6 +6,8 @@ import SyncBanner from './components/SyncBanner';
 import GlobalSearch from './components/GlobalSearch';
 import Customer360 from './components/Customer360';
 import LoginPage from './pages/LoginPage';
+import TwoFactorGate from './components/TwoFactorGate';
+import { clearMfaTabSession } from './services/mfaService';
 import { getLocalSession, clearLocalSession, touchLocalSession } from './utils/localAuth';
 import { isFirebaseConfigured, onAuthStateChanged, initFirebaseIfConfigured, signOutUser } from './firebase';
 import { purgeAllSensitiveBrowserCaches } from './utils/security';
@@ -334,6 +336,7 @@ export default function App() {
     const localSession = getLocalSession();
     return localSession || false;
   });
+  const [mfaVerified, setMfaVerified] = useState(false);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -360,7 +363,9 @@ export default function App() {
     initFirebaseIfConfigured();
     const unsub = onAuthStateChanged((user) => {
       if (!user) {
+        clearMfaTabSession();
         purgeAllSensitiveBrowserCaches();
+        setMfaVerified(false);
         setAuthUser(false);
       } else {
         setAuthUser(user);
@@ -371,6 +376,8 @@ export default function App() {
 
   const handleSignOut = useCallback(async () => {
     clearLocalSession();
+    clearMfaTabSession();
+    setMfaVerified(false);
     await signOutUser();
     await purgeAllSensitiveBrowserCaches();
     setAuthUser(false);
@@ -411,14 +418,24 @@ export default function App() {
       <LoginPage
         onLogin={(user) => {
           if (!user) return;
+          setMfaVerified(false);
           setAuthUser(user);
         }}
       />
     );
   }
 
-  // AppProvider is ONLY mounted after authentication succeeds,
-  // ensuring zero CRM data or Firestore listeners run while unauthenticated.
+  if (!mfaVerified) {
+    return (
+      <TwoFactorGate
+        authUser={authUser}
+        onVerified={() => setMfaVerified(true)}
+        onSignOut={handleSignOut}
+      />
+    );
+  }
+
+  // AppProvider is ONLY mounted after password + 2FA / New Device OTP verification succeed.
   return (
     <AppProvider authUser={authUser}>
       <AuthenticatedShell theme={theme} onThemeToggle={toggleTheme} onSignOut={handleSignOut} />

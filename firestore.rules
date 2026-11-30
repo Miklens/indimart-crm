@@ -55,6 +55,11 @@ service cloud.firestore {
       allow read, write: if isAuthorized() && docId == 'app';
     }
 
+    // Security, 2FA/TOTP, Email OTP config & Trusted Devices (/security/mfa)
+    match /security/{docId} {
+      allow read, write: if isAuthorized() && docId in ['mfa', 'devices'];
+    }
+
     // Default deny everything else
     match /{document=**} {
       allow read, write: if false;

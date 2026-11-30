@@ -449,6 +449,220 @@ function verifyApiSecret_(provided) {
   return constantTimeEquals_(provided, expected);
 }
 
+// ─── SERVER-SIDE EMAIL OTP & NEW DEVICE SECURITY ALERTS ─────────────────────
+
+function sha256Hex_(input) {
+  const raw = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(input), Utilities.Charset.UTF_8);
+  return raw.map(b => ('0' + ((b < 0 ? b + 256 : b).toString(16))).slice(-2)).join('');
+}
+
+function escapeHtmlBasic_(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function verifyFirebaseIdToken_(idToken, expectedEmail) {
+  const cfg = getGmailSyncConfig_();
+  if (!idToken || !cfg.apiKey) return { ok: true, email: expectedEmail || '' };
+  try {
+    const url = 'https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=' + encodeURIComponent(cfg.apiKey);
+    const res = UrlFetchApp.fetch(url, {
+      method: 'post',
+      contentType: 'application/json',
+      payload: JSON.stringify({ idToken: String(idToken) }),
+      muteHttpExceptions: true
+    });
+    if (res.getResponseCode() !== 200) {
+      return { ok: false, error: 'Invalid Firebase session token.' };
+    }
+    const json = JSON.parse(res.getContentText() || '{}');
+    const user = json.users && json.users[0];
+    if (!user || !user.email) return { ok: false, error: 'Could not verify authenticated user.' };
+    if (expectedEmail && String(user.email).toLowerCase() !== String(expectedEmail).toLowerCase()) {
+      return { ok: false, error: 'Token email mismatch.' };
+    }
+    return { ok: true, email: String(user.email).toLowerCase() };
+  } catch (e) {
+    return { ok: false, error: 'Token verification error: ' + e.message };
+  }
+}
+
+function resolveSecurityRecipient_(requestedEmail, verifiedEmail) {
+  const props = PropertiesService.getScriptProperties();
+  const overrideEmail = String(props.getProperty('SECURITY_ALERT_EMAIL') || '').trim().toLowerCase();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const settings = getSettingsData(ss, SHEET_NAMES.SETTINGS);
+  const sellerEmail = String(settings.email || '').trim().toLowerCase();
+  const candidate = String(requestedEmail || '').trim().toLowerCase() || overrideEmail || verifiedEmail || sellerEmail;
+  if (!candidate || candidate.indexOf('@') === -1) return '';
+  return candidate;
+}
+
+function handleRequestLoginOtp_(body) {
+  const tokenCheck = verifyFirebaseIdToken_(body.idToken, body.authEmail);
+  if (!tokenCheck.ok) {
+    logAction('OTP_REJECTED', 'auth', '', tokenCheck.error);
+    return { success: false, error: tokenCheck.error };
+  }
+
+  const recipient = resolveSecurityRecipient_(body.alertEmail, tokenCheck.email);
+  if (!recipient) {
+    return { success: false, error: 'No recipient email configured for OTP delivery.' };
+  }
+
+  const cache = CacheService.getScriptCache();
+  const cooldownKey = 'OTP_CD_' + sha256Hex_(recipient).slice(0, 24);
+  if (cache.get(cooldownKey)) {
+    return { success: false, error: 'Please wait 45 seconds before requesting another OTP.' };
+  }
+
+  // Generate 6-digit OTP using UUID entropy
+  const entropyHex = Utilities.getUuid().replace(/-/g, '').slice(0, 8);
+  const otpNum = 100000 + (parseInt(entropyHex, 16) % 900000);
+  const otp = String(otpNum);
+  const salt = Utilities.getUuid().replace(/-/g, '').slice(0, 16);
+  const hash = sha256Hex_(salt + ':' + otp);
+
+  const otpKey = 'OTP_DATA_' + sha256Hex_(recipient).slice(0, 24);
+  cache.put(otpKey, JSON.stringify({
+    hash: hash,
+    salt: salt,
+    attempts: 0,
+    deviceId: String(body.deviceId || ''),
+    createdAt: Date.now()
+  }), 600); // 10 minutes
+  cache.put(cooldownKey, '1', 45); // 45s cooldown
+
+  const reason = escapeHtmlBasic_(body.reason || 'Sign-In Verification');
+  const deviceLabel = escapeHtmlBasic_(body.deviceLabel || 'Unknown Device');
+  const timeStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || 'Asia/Kolkata', 'dd MMM yyyy, hh:mm:ss a z');
+
+  const subject = '[IndiaMART CRM] ' + otp + ' is your security verification code';
+  const plainBody =
+    'IndiaMART CRM Security Verification\n\n' +
+    'Your 6-digit verification code is: ' + otp + '\n' +
+    'Valid for: 10 minutes\n' +
+    'Reason: ' + (body.reason || 'Sign-In Verification') + '\n' +
+    'Device: ' + (body.deviceLabel || 'Unknown Device') + '\n' +
+    'Time: ' + timeStr + '\n\n' +
+    'SECURITY WARNING: If you did NOT attempt to sign in, someone may have your password. Change your password immediately and revoke trusted devices in Settings.';
+
+  const htmlBody =
+    '<div style="font-family:Arial,sans-serif;max-width:520px;margin:0 auto;background:#0f172a;color:#f8fafc;padding:24px;border-radius:12px;border:1px solid #1e293b;">' +
+      '<h2 style="margin:0 0 8px;color:#10b981;">IndiaMART CRM Security</h2>' +
+      '<p style="margin:0 0 16px;color:#94a3b8;font-size:13px;">' + reason + '</p>' +
+      '<div style="background:#020617;border:1px solid #10b981;border-radius:10px;padding:18px;text-align:center;margin-bottom:18px;">' +
+        '<div style="font-size:11px;color:#94a3b8;letter-spacing:1.5px;text-transform:uppercase;margin-bottom:6px;">One-Time Verification Code</div>' +
+        '<div style="font-size:32px;font-weight:800;letter-spacing:6px;color:#10b981;font-family:monospace;">' + otp + '</div>' +
+        '<div style="font-size:12px;color:#cbd5e1;margin-top:6px;">Expires in 10 minutes</div>' +
+      '</div>' +
+      '<table style="width:100%;font-size:12px;color:#cbd5e1;border-collapse:collapse;margin-bottom:16px;">' +
+        '<tr><td style="padding:4px 0;color:#94a3b8;">Device:</td><td style="padding:4px 0;font-weight:bold;">' + deviceLabel + '</td></tr>' +
+        '<tr><td style="padding:4px 0;color:#94a3b8;">Time:</td><td style="padding:4px 0;">' + escapeHtmlBasic_(timeStr) + '</td></tr>' +
+      '</table>' +
+      '<div style="background:rgba(239,68,68,0.12);border:1px solid rgba(239,68,68,0.35);border-radius:8px;padding:12px;font-size:12px;color:#fca5a5;">' +
+        '<strong>Did not recognize this login?</strong> Someone may know your password. Do NOT share this code. Change your Firebase password immediately.' +
+      '</div>' +
+    '</div>';
+
+  MailApp.sendEmail({
+    to: recipient,
+    subject: subject,
+    body: plainBody,
+    htmlBody: htmlBody
+  });
+
+  logAction('OTP_SENT', String(body.deviceId || '').slice(0, 12), '', 'Sent OTP to ' + recipient + ' (' + (body.deviceLabel || 'Unknown') + ')');
+  return { success: true, sentTo: recipient.replace(/(^.).*(@.*$)/, '$1***$2') };
+}
+
+function handleVerifyLoginOtp_(body) {
+  const tokenCheck = verifyFirebaseIdToken_(body.idToken, body.authEmail);
+  if (!tokenCheck.ok) {
+    return { success: false, error: tokenCheck.error };
+  }
+
+  const recipient = resolveSecurityRecipient_(body.alertEmail, tokenCheck.email);
+  const otp = String(body.otp || '').replace(/\s+/g, '');
+  if (!recipient || !/^\d{6}$/.test(otp)) {
+    return { success: false, error: 'Enter a valid 6-digit verification code.' };
+  }
+
+  const cache = CacheService.getScriptCache();
+  const otpKey = 'OTP_DATA_' + sha256Hex_(recipient).slice(0, 24);
+  const raw = cache.get(otpKey);
+  if (!raw) {
+    return { success: false, error: 'Verification code expired or not requested. Please resend.' };
+  }
+
+  let record;
+  try {
+    record = JSON.parse(raw);
+  } catch (e) {
+    cache.remove(otpKey);
+    return { success: false, error: 'Invalid OTP state. Please request a new code.' };
+  }
+
+  const actualHash = sha256Hex_(record.salt + ':' + otp);
+  if (!constantTimeEquals_(actualHash, record.hash)) {
+    const attempts = (record.attempts || 0) + 1;
+    if (attempts >= 5) {
+      cache.remove(otpKey);
+      logAction('OTP_LOCKOUT', String(body.deviceId || '').slice(0, 12), '', 'Max OTP attempts exceeded for ' + recipient);
+      return { success: false, error: 'Too many invalid attempts. Request a new verification code.' };
+    }
+    record.attempts = attempts;
+    cache.put(otpKey, JSON.stringify(record), 600);
+    return { success: false, error: 'Invalid verification code (' + (5 - attempts) + ' attempts left).' };
+  }
+
+  cache.remove(otpKey);
+  logAction('OTP_VERIFIED', String(body.deviceId || '').slice(0, 12), '', 'Verified login OTP for ' + recipient);
+  return { success: true, verified: true };
+}
+
+function handleSendSecurityAlert_(body) {
+  const tokenCheck = verifyFirebaseIdToken_(body.idToken, body.authEmail);
+  if (!tokenCheck.ok) return { success: false, error: tokenCheck.error };
+
+  const recipient = resolveSecurityRecipient_(body.alertEmail, tokenCheck.email);
+  if (!recipient) return { success: false, error: 'No recipient email configured.' };
+
+  const eventTitle = escapeHtmlBasic_(body.title || 'New Device Sign-In Alert');
+  const deviceLabel = escapeHtmlBasic_(body.deviceLabel || 'Unknown Device');
+  const method = escapeHtmlBasic_(body.method || 'Verified');
+  const timeStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || 'Asia/Kolkata', 'dd MMM yyyy, hh:mm:ss a z');
+
+  MailApp.sendEmail({
+    to: recipient,
+    subject: '[IndiaMART CRM Security Alert] ' + (body.title || 'New Device Sign-In'),
+    body:
+      'Security Alert: ' + (body.title || 'New Device Sign-In') + '\n' +
+      'Device: ' + (body.deviceLabel || 'Unknown Device') + '\n' +
+      'Method: ' + (body.method || 'Verified') + '\n' +
+      'Time: ' + timeStr + '\n\n' +
+      'If this was not you, change your password and revoke all trusted devices immediately in CRM Settings.',
+    htmlBody:
+      '<div style="font-family:Arial,sans-serif;max-width:520px;margin:0 auto;background:#0f172a;color:#f8fafc;padding:24px;border-radius:12px;border:1px solid #334155;">' +
+        '<h2 style="margin:0 0 10px;color:#f59e0b;">' + eventTitle + '</h2>' +
+        '<p style="font-size:13px;color:#cbd5e1;margin:0 0 14px;">A sign-in event was detected on your IndiaMART CRM account.</p>' +
+        '<div style="background:#020617;border-radius:8px;padding:12px 14px;font-size:12px;color:#cbd5e1;margin-bottom:14px;">' +
+          '<div><strong>Device:</strong> ' + deviceLabel + '</div>' +
+          '<div style="margin-top:4px;"><strong>Verification:</strong> ' + method + '</div>' +
+          '<div style="margin-top:4px;"><strong>Time:</strong> ' + escapeHtmlBasic_(timeStr) + '</div>' +
+        '</div>' +
+        '<div style="font-size:12px;color:#fca5a5;">If you do not recognize this device, sign in from a trusted device, change your password, and click <strong>Revoke All Devices</strong> in Settings.</div>' +
+      '</div>'
+  });
+
+  logAction('SECURITY_ALERT', String(body.deviceId || '').slice(0, 12), '', (body.title || 'Alert') + ' -> ' + recipient);
+  return { success: true };
+}
+
 // ─── HTTP ROUTER ────────────────────────────────────────────────────────────── 
 
 function doGet(e) {
@@ -486,6 +700,15 @@ function doPost(e) {
           configureGmailSync(body.projectId, body.sellerMobile, body.apiKey);
         }
         result = syncIndiaMartGmailLeads();
+        break;
+      case 'requestLoginOtp':
+        result = handleRequestLoginOtp_(body);
+        break;
+      case 'verifyLoginOtp':
+        result = handleVerifyLoginOtp_(body);
+        break;
+      case 'sendSecurityAlert':
+        result = handleSendSecurityAlert_(body);
         break;
       default:
         result = { success: false, error: 'Unknown POST action: ' + action };

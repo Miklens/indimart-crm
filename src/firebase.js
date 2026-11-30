@@ -4,6 +4,7 @@ import {
   getAuth, initializeAuth, browserSessionPersistence,
   signInWithEmailAndPassword, signOut as fbSignOut,
   onAuthStateChanged as fbOnAuthStateChanged,
+  getMultiFactorResolver, TotpMultiFactorGenerator,
 } from 'firebase/auth';
 import { isValidFirebaseConfig, purgeAllSensitiveBrowserCaches } from './utils/security';
 
@@ -148,6 +149,18 @@ export async function signInWithEmail(email, password) {
   return result.user;
 }
 
+export function resolveFirebaseMfa(error) {
+  const auth = getFirebaseAuth();
+  if (!auth) throw new Error('Firebase not configured');
+  return getMultiFactorResolver(auth, error);
+}
+
+export async function completeFirebaseTotpMfa(resolver, hintUid, code) {
+  const assertion = TotpMultiFactorGenerator.assertionForSignIn(hintUid, String(code || '').trim());
+  const cred = await resolver.resolveSignIn(assertion);
+  return cred.user;
+}
+
 export async function signOutUser() {
   const auth = getFirebaseAuth();
   if (auth) {
@@ -158,7 +171,7 @@ export async function signOutUser() {
 
 export function onAuthStateChanged(callback) {
   const auth = getFirebaseAuth();
-  if (!auth) { callback(null); return () => {}; }
+  if (!auth) { callback(null); return () => { }; }
   return fbOnAuthStateChanged(auth, callback);
 }
 

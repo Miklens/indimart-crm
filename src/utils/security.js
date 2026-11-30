@@ -43,7 +43,7 @@ export async function purgeAllSensitiveBrowserCaches({ preserveSessionAuth = fal
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
         if (k && (k.startsWith('firebase:') || k.startsWith('indimart_'))) {
-          if (k !== 'indimart_theme') lsKeys.push(k);
+          if (k !== 'indimart_theme' && k !== 'indimart_device_id') lsKeys.push(k);
         }
       }
       lsKeys.forEach(k => localStorage.removeItem(k));

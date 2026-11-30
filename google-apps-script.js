@@ -528,14 +528,6 @@ function handleRequestLoginOtp_(body) {
   const hash = sha256Hex_(salt + ':' + otp);
 
   const otpKey = 'OTP_DATA_' + sha256Hex_(recipient).slice(0, 24);
-  cache.put(otpKey, JSON.stringify({
-    hash: hash,
-    salt: salt,
-    attempts: 0,
-    deviceId: String(body.deviceId || ''),
-    createdAt: Date.now()
-  }), 600); // 10 minutes
-  cache.put(cooldownKey, '1', 45); // 45s cooldown
 
   const reason = escapeHtmlBasic_(body.reason || 'Sign-In Verification');
   const deviceLabel = escapeHtmlBasic_(body.deviceLabel || 'Unknown Device');
@@ -569,15 +561,56 @@ function handleRequestLoginOtp_(body) {
       '</div>' +
     '</div>';
 
-  MailApp.sendEmail({
-    to: recipient,
-    subject: subject,
-    body: plainBody,
-    htmlBody: htmlBody
-  });
+  // Send email FIRST before writing OTP cache or 45s cooldown so failed sends do not trigger cooldown
+  sendSecurityEmail_(recipient, subject, plainBody, htmlBody);
+
+  cache.put(otpKey, JSON.stringify({
+    hash: hash,
+    salt: salt,
+    attempts: 0,
+    deviceId: String(body.deviceId || ''),
+    createdAt: Date.now()
+  }), 600); // 10 minutes
+  cache.put(cooldownKey, '1', 45); // 45s cooldown
 
   logAction('OTP_SENT', String(body.deviceId || '').slice(0, 12), '', 'Sent OTP to ' + recipient + ' (' + (body.deviceLabel || 'Unknown') + ')');
   return { success: true, sentTo: recipient.replace(/(^.).*(@.*$)/, '$1***$2') };
+}
+
+/**
+ * Run this function ONCE in Google Apps Script Editor (Run -> authorizeEmailOtp)
+ * to grant permission to send security OTP and New Device Alert emails.
+ */
+function authorizeEmailOtp() {
+  const email = Session.getActiveUser().getEmail() || resolveSecurityRecipient_('', '');
+  if (email) {
+    MailApp.sendEmail({
+      to: email,
+      subject: '[IndiaMART CRM] Email OTP & Security Alerts Authorized',
+      body: 'Email OTP and New Device Security Alerts are now authorized for IndiaMART CRM.'
+    });
+  }
+  Logger.log('Email OTP permission authorized for: ' + email);
+  return { success: true, authorizedFor: email };
+}
+
+function sendSecurityEmail_(recipient, subject, plainBody, htmlBody) {
+  try {
+    MailApp.sendEmail({
+      to: recipient,
+      subject: subject,
+      body: plainBody,
+      htmlBody: htmlBody
+    });
+    return;
+  } catch (mailErr) {
+    try {
+      GmailApp.sendEmail(recipient, subject, plainBody, { htmlBody: htmlBody });
+      return;
+    } catch (gmailErr) {
+      throw new Error('Email permission not authorized yet. In Google Apps Script Editor, select "authorizeEmailOtp", click Run to allow email permission, then Deploy -> Manage deployments -> New version. (' + mailErr.message + ')');
+    }
+  }
 }
 
 function handleVerifyLoginOtp_(body) {
@@ -637,27 +670,25 @@ function handleSendSecurityAlert_(body) {
   const method = escapeHtmlBasic_(body.method || 'Verified');
   const timeStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || 'Asia/Kolkata', 'dd MMM yyyy, hh:mm:ss a z');
 
-  MailApp.sendEmail({
-    to: recipient,
-    subject: '[IndiaMART CRM Security Alert] ' + (body.title || 'New Device Sign-In'),
-    body:
-      'Security Alert: ' + (body.title || 'New Device Sign-In') + '\n' +
+  sendSecurityEmail_(
+    recipient,
+    '[IndiaMART CRM Security Alert] ' + (body.title || 'New Device Sign-In'),
+    'Security Alert: ' + (body.title || 'New Device Sign-In') + '\n' +
       'Device: ' + (body.deviceLabel || 'Unknown Device') + '\n' +
       'Method: ' + (body.method || 'Verified') + '\n' +
       'Time: ' + timeStr + '\n\n' +
       'If this was not you, change your password and revoke all trusted devices immediately in CRM Settings.',
-    htmlBody:
-      '<div style="font-family:Arial,sans-serif;max-width:520px;margin:0 auto;background:#0f172a;color:#f8fafc;padding:24px;border-radius:12px;border:1px solid #334155;">' +
-        '<h2 style="margin:0 0 10px;color:#f59e0b;">' + eventTitle + '</h2>' +
-        '<p style="font-size:13px;color:#cbd5e1;margin:0 0 14px;">A sign-in event was detected on your IndiaMART CRM account.</p>' +
-        '<div style="background:#020617;border-radius:8px;padding:12px 14px;font-size:12px;color:#cbd5e1;margin-bottom:14px;">' +
-          '<div><strong>Device:</strong> ' + deviceLabel + '</div>' +
-          '<div style="margin-top:4px;"><strong>Verification:</strong> ' + method + '</div>' +
-          '<div style="margin-top:4px;"><strong>Time:</strong> ' + escapeHtmlBasic_(timeStr) + '</div>' +
-        '</div>' +
-        '<div style="font-size:12px;color:#fca5a5;">If you do not recognize this device, sign in from a trusted device, change your password, and click <strong>Revoke All Devices</strong> in Settings.</div>' +
-      '</div>'
-  });
+    '<div style="font-family:Arial,sans-serif;max-width:520px;margin:0 auto;background:#0f172a;color:#f8fafc;padding:24px;border-radius:12px;border:1px solid #334155;">' +
+      '<h2 style="margin:0 0 10px;color:#f59e0b;">' + eventTitle + '</h2>' +
+      '<p style="font-size:13px;color:#cbd5e1;margin:0 0 14px;">A sign-in event was detected on your IndiaMART CRM account.</p>' +
+      '<div style="background:#020617;border-radius:8px;padding:12px 14px;font-size:12px;color:#cbd5e1;margin-bottom:14px;">' +
+        '<div><strong>Device:</strong> ' + deviceLabel + '</div>' +
+        '<div style="margin-top:4px;"><strong>Verification:</strong> ' + method + '</div>' +
+        '<div style="margin-top:4px;"><strong>Time:</strong> ' + escapeHtmlBasic_(timeStr) + '</div>' +
+      '</div>' +
+      '<div style="font-size:12px;color:#fca5a5;">If you do not recognize this device, sign in from a trusted device, change your password, and click <strong>Revoke All Devices</strong> in Settings.</div>' +
+    '</div>'
+  );
 
   logAction('SECURITY_ALERT', String(body.deviceId || '').slice(0, 12), '', (body.title || 'Alert') + ' -> ' + recipient);
   return { success: true };

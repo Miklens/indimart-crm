@@ -199,7 +199,15 @@ export function AppProvider({ children, authUser }) {
   const [isSyncing, setIsSyncing] = useState(false);
   const [gmailSyncing, setGmailSyncing] = useState(false);
   const [lastGmailSync, setLastGmailSync] = useState(null);
-  const [currentSection, setCurrentSection] = useState('dashboard');
+  const [currentSection, setCurrentSection] = useState(() => {
+    try {
+      const sec = new URLSearchParams(window.location.search).get('section');
+      const allowed = ['dashboard', 'leads', 'followups', 'catalog', 'products', 'sales', 'invoices', 'bulk', 'templates', 'segments', 'settings'];
+      return allowed.includes(sec) ? sec : 'dashboard';
+    } catch {
+      return 'dashboard';
+    }
+  });
   const unsubLeadsRef = useRef(null);
   const unsubInvoicesRef = useRef(null);
   const unsubMetaRef = useRef(null);

@@ -1,10 +1,11 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { LayoutDashboard, Users, Bell, FileText, Menu, Sun, Moon, Search, ArrowLeft, Mail, RefreshCw, LogOut } from 'lucide-react';
+import { LayoutDashboard, Users, Bell, FileText, Menu, Sun, Moon, Search, ArrowLeft, Mail, RefreshCw, LogOut, WifiOff } from 'lucide-react';
 import { AppProvider, useApp } from './context/AppContext';
 import Sidebar from './components/Sidebar';
 import SyncBanner from './components/SyncBanner';
 import GlobalSearch from './components/GlobalSearch';
 import Customer360 from './components/Customer360';
+import PwaInstallPrompt from './components/PwaInstallPrompt';
 import LoginPage from './pages/LoginPage';
 import TwoFactorGate from './components/TwoFactorGate';
 import { clearMfaTabSession } from './services/mfaService';
@@ -70,6 +71,23 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [customer360, setCustomer360] = useState(null);
+  const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
+  const [pullOffset, setPullOffset] = useState(0);
+  const [isPullRefreshing, setIsPullRefreshing] = useState(false);
+  const mainRef = useRef(null);
+  const pullStartYRef = useRef(null);
+  const drawerTouchStartXRef = useRef(null);
+
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
 
   // Keep track of active overlays for system back button
   const drawerOpenRef = useRef(drawerOpen);
@@ -182,6 +200,7 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut }) {
   ).length;
 
   const handleMobileNav = (id) => {
+    try { navigator.vibrate?.(8); } catch { /* ignore */ }
     if (id === 'settings') {
       openDrawerWithHistory(true);
     } else {
@@ -189,11 +208,67 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut }) {
     }
   };
 
+  const handleMainTouchStart = (e) => {
+    if (e.touches.length !== 1) return;
+    const scroller = mainRef.current;
+    if (scroller && scroller.scrollTop <= 0 && !isPullRefreshing) {
+      pullStartYRef.current = e.touches[0].clientY;
+    } else {
+      pullStartYRef.current = null;
+    }
+  };
+
+  const handleMainTouchMove = (e) => {
+    if (pullStartYRef.current === null) return;
+    const delta = e.touches[0].clientY - pullStartYRef.current;
+    if (delta > 12 && mainRef.current?.scrollTop <= 0) {
+      setPullOffset(Math.min(72, (delta - 12) * 0.45));
+    } else if (delta <= 0) {
+      setPullOffset(0);
+    }
+  };
+
+  const handleMainTouchEnd = async () => {
+    if (pullStartYRef.current === null) return;
+    pullStartYRef.current = null;
+    if (pullOffset >= 52 && !isPullRefreshing) {
+      setIsPullRefreshing(true);
+      setPullOffset(48);
+      try { navigator.vibrate?.(12); } catch { /* ignore */ }
+      try {
+        if (gsUrl) {
+          await syncGmailLeadsNow({ silent: false, force: true });
+        } else {
+          showBanner('✓ Live Firebase sync active', 'info');
+        }
+      } finally {
+        setIsPullRefreshing(false);
+        setPullOffset(0);
+      }
+    } else {
+      setPullOffset(0);
+    }
+  };
+
   const isHome = currentSection === 'dashboard';
 
   return (
     <AppUIContext.Provider value={{ openCustomer360: openCustomer360WithHistory }}>
-    <div style={{ display: 'flex', flex: 1, height: '100dvh', overflow: 'hidden', position: 'relative' }}>
+    <div
+      style={{ display: 'flex', flex: 1, height: '100dvh', overflow: 'hidden', position: 'relative' }}
+      onTouchStart={(e) => {
+        if (drawerOpen && e.touches.length === 1) {
+          drawerTouchStartXRef.current = e.touches[0].clientX;
+        }
+      }}
+      onTouchEnd={(e) => {
+        if (drawerOpen && drawerTouchStartXRef.current !== null && e.changedTouches.length === 1) {
+          const dx = e.changedTouches[0].clientX - drawerTouchStartXRef.current;
+          if (dx < -60) setDrawerOpen(false);
+        }
+        drawerTouchStartXRef.current = null;
+      }}
+    >
       <Sidebar
         mobileOpen={drawerOpen}
         onMobileClose={() => setDrawerOpen(false)}
@@ -206,7 +281,13 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut }) {
         <div className="sidebar-overlay" onClick={() => setDrawerOpen(false)} />
       )}
 
-      <main style={{ flex: 1, overflow: 'auto', display: 'flex', flexDirection: 'column', minWidth: 0, height: '100dvh' }}>
+      <main
+        ref={mainRef}
+        onTouchStart={handleMainTouchStart}
+        onTouchMove={handleMainTouchMove}
+        onTouchEnd={handleMainTouchEnd}
+        style={{ flex: 1, overflow: 'auto', display: 'flex', flexDirection: 'column', minWidth: 0, height: '100dvh' }}
+      >
         {/* Mobile Top App Bar with Native Back & Section Title */}
         <header className="mobile-top-bar">
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
@@ -290,9 +371,27 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut }) {
           </div>
         </header>
 
+        {!isOnline && (
+          <div className="offline-pill" role="status">
+            <WifiOff size={13} /> Offline — reconnect to sync live CRM data
+          </div>
+        )}
+
+        {(pullOffset > 6 || isPullRefreshing) && (
+          <div
+            className="pull-refresh-indicator"
+            style={{ height: `${pullOffset}px`, opacity: Math.min(1, pullOffset / 44) }}
+          >
+            <RefreshCw size={16} className={isPullRefreshing ? 'spin' : ''} style={{ color: 'var(--primary)', transform: isPullRefreshing ? undefined : `rotate(${pullOffset * 4}deg)` }} />
+            <span>{isPullRefreshing ? 'Syncing...' : pullOffset >= 52 ? 'Release to sync' : 'Pull to sync'}</span>
+          </div>
+        )}
+
         <SyncBanner />
         <Page />
       </main>
+
+      <PwaInstallPrompt />
 
       {/* Mobile bottom navigation dock */}
       <nav className="mobile-nav">
@@ -341,6 +440,10 @@ export default function App() {
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     localStorage.setItem('indimart_theme', theme);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', theme === 'dark' ? '#070d18' : '#f8fafc');
+    }
   }, [theme]);
 
   const toggleTheme = () => setTheme(t => t === 'dark' ? 'light' : 'dark');

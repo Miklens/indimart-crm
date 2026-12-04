@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import {
   Shield, ShieldCheck, Smartphone, Mail, Laptop, Trash2,
-  KeyRound, Copy, RefreshCw, CheckCircle, AlertTriangle, Lock, Fingerprint, Key
+  KeyRound, Copy, RefreshCw, CheckCircle, AlertTriangle, Lock, Fingerprint, Key, ShieldAlert
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { useApp } from '../context/AppContext';
@@ -9,6 +9,7 @@ import { getCurrentUser } from '../firebase';
 import {
   fsGetMfaConfig, fsSaveMfaConfig, revokeTrustedDevice, revokeAllTrustedDevices,
   fsRecordSecurityEvent, gsRequestLoginOtp, gsVerifyLoginOtp, trustDeviceInMfa,
+  gsSaveServerTotp, gsSaveSecurityPolicy,
   registerBiometricDeviceInMfa, removeBiometricDeviceInMfa,
   isBiometricEnrolledForDevice, syncLocalSecurityPrefs,
 } from '../services/mfaService';
@@ -43,6 +44,15 @@ export default function SecuritySettings() {
   const [testOtpSent, setTestOtpSent] = useState(false);
   const [testOtpCode, setTestOtpCode] = useState('');
   const [testingEmailOtp, setTestingEmailOtp] = useState(false);
+  const [emailChangeVerifyOpen, setEmailChangeVerifyOpen] = useState(false);
+  const [emailChangeProofCode, setEmailChangeProofCode] = useState('');
+  const [emailChangeBusy, setEmailChangeBusy] = useState(false);
+
+  // Owner email allowlist & server TOTP vault migration
+  const [allowedEmailsInput, setAllowedEmailsInput] = useState('');
+  const [savingAllowlist, setSavingAllowlist] = useState(false);
+  const [migrateCode, setMigrateCode] = useState('');
+  const [migratingTotp, setMigratingTotp] = useState(false);
 
   // Biometric & Quick PIN state
   const [bioSupported, setBioSupported] = useState(false);
@@ -68,6 +78,10 @@ export default function SecuritySettings() {
         if (cancelled) return;
         setMfa(cfg);
         setAlertEmail(cfg.securityAlertEmail || userEmail);
+        const existingAllowed = Array.isArray(cfg.allowedAuthEmails) && cfg.allowedAuthEmails.length
+          ? cfg.allowedAuthEmails
+          : (userEmail ? [userEmail] : []);
+        setAllowedEmailsInput(existingAllowed.join(', '));
         syncLocalSecurityPrefs(cfg, uid, device.deviceId);
       })
       .catch(err => showBanner('Failed to load security settings: ' + err.message, 'error'))
@@ -207,20 +221,36 @@ export default function SecuritySettings() {
       showBanner('❌ Invalid 6-digit code from Authenticator app. Check your device clock.', 'error');
       return;
     }
+    let storedOnServer = false;
+    if (gsUrl) {
+      try {
+        await gsSaveServerTotp(gsUrl, gsApiSecret, {
+          enabled: true,
+          secret: setupSecret,
+          code: setupCode,
+          deviceId: device.deviceId,
+        });
+        storedOnServer = true;
+      } catch (err) {
+        showBanner('⚠️ Could not vault secret on Apps Script (' + err.message + '). Update google-apps-script.js first or using Firestore fallback.', 'info');
+      }
+    }
     const { plainCodes, hashedCodes } = await generateBackupCodes(8);
     const trustedDevices = await trustDeviceInMfa(mfa, device);
-    await fsSaveMfaConfig({
+    const totpPatch = {
       totpEnabled: true,
-      totpSecret: setupSecret,
+      totpSecret: storedOnServer ? '' : setupSecret,
+      totpServerStored: storedOnServer,
       requireTotpEveryLogin: false,
       backupCodeHashes: hashedCodes,
-    });
-    const nextMfa = { ...mfa, totpEnabled: true, totpSecret: setupSecret, requireTotpEveryLogin: false, backupCodeHashes: hashedCodes, trustedDevices };
+    };
+    await fsSaveMfaConfig(totpPatch);
+    const nextMfa = { ...mfa, ...totpPatch, trustedDevices };
     const logs = await fsRecordSecurityEvent(nextMfa, {
       type: '2FA_ENABLED',
       deviceId: device.deviceId,
       deviceLabel: device.label,
-      detail: 'Authenticator App 2FA enabled',
+      detail: storedOnServer ? 'Authenticator App 2FA enabled (Apps Script Vault)' : 'Authenticator App 2FA enabled',
     });
     setMfa({ ...nextMfa, securityLogs: logs });
     setBackupCodes(plainCodes);
@@ -230,26 +260,65 @@ export default function SecuritySettings() {
     showBanner('🛡️ 2FA Authenticator enabled! Save your 8 backup codes safely.', 'success');
   };
 
-  const handleDisableTotp = async () => {
-    const ok = await verifyTotpCode(mfa?.totpSecret, disableCode);
-    if (!ok) {
-      showBanner('❌ Enter a valid 6-digit Authenticator code to disable 2FA.', 'error');
-      return;
+  const handleMigrateTotpToServer = async () => {
+    if (!gsUrl || !mfa?.totpSecret) return;
+    setMigratingTotp(true);
+    try {
+      await gsSaveServerTotp(gsUrl, gsApiSecret, {
+        enabled: true,
+        secret: mfa.totpSecret,
+        code: migrateCode,
+        deviceId: device.deviceId,
+      });
+      await fsSaveMfaConfig({ totpSecret: '', totpServerStored: true });
+      const logs = await fsRecordSecurityEvent(mfa, {
+        type: '2FA_VAULT_MIGRATED',
+        deviceId: device.deviceId,
+        deviceLabel: device.label,
+        detail: 'Moved TOTP secret off Firestore into Apps Script Server Vault',
+      });
+      setMfa(prev => ({ ...prev, totpSecret: '', totpServerStored: true, securityLogs: logs }));
+      setMigrateCode('');
+      showBanner('🔒 TOTP secret moved off Firestore into encrypted Apps Script server storage!', 'success');
+    } catch (err) {
+      showBanner('❌ ' + err.message, 'error');
+    } finally {
+      setMigratingTotp(false);
     }
-    await fsSaveMfaConfig({ totpEnabled: false, totpSecret: '', requireTotpEveryLogin: false, backupCodeHashes: [] });
-    const logs = await fsRecordSecurityEvent(mfa, {
-      type: '2FA_DISABLED',
-      deviceId: device.deviceId,
-      deviceLabel: device.label,
-      detail: 'Authenticator App 2FA disabled',
-    });
-    setMfa(prev => ({ ...prev, totpEnabled: false, totpSecret: '', requireTotpEveryLogin: false, backupCodeHashes: [], securityLogs: logs }));
-    setDisableCode('');
-    setShowDisablePrompt(false);
-    setDisableEmailOtpSent(false);
-    setDisableEmailOtp('');
-    setBackupCodes([]);
-    showBanner('2FA Authenticator disabled.', 'info');
+  };
+
+  const handleDisableTotp = async () => {
+    try {
+      if (mfa?.totpServerStored && gsUrl) {
+        await gsSaveServerTotp(gsUrl, gsApiSecret, {
+          enabled: false,
+          code: disableCode,
+          deviceId: device.deviceId,
+        });
+      } else {
+        const ok = await verifyTotpCode(mfa?.totpSecret, disableCode);
+        if (!ok) {
+          showBanner('❌ Enter a valid 6-digit Authenticator code to disable 2FA.', 'error');
+          return;
+        }
+      }
+      await fsSaveMfaConfig({ totpEnabled: false, totpSecret: '', totpServerStored: false, requireTotpEveryLogin: false, backupCodeHashes: [] });
+      const logs = await fsRecordSecurityEvent(mfa, {
+        type: '2FA_DISABLED',
+        deviceId: device.deviceId,
+        deviceLabel: device.label,
+        detail: 'Authenticator App 2FA disabled',
+      });
+      setMfa(prev => ({ ...prev, totpEnabled: false, totpSecret: '', totpServerStored: false, requireTotpEveryLogin: false, backupCodeHashes: [], securityLogs: logs }));
+      setDisableCode('');
+      setShowDisablePrompt(false);
+      setDisableEmailOtpSent(false);
+      setDisableEmailOtp('');
+      setBackupCodes([]);
+      showBanner('2FA Authenticator disabled.', 'info');
+    } catch (err) {
+      showBanner('❌ ' + err.message, 'error');
+    }
   };
 
   const handleSendDisableEmailOtp = async () => {
@@ -279,20 +348,29 @@ export default function SecuritySettings() {
     setDisableOtpBusy(true);
     try {
       const targetEmail = (alertEmail || userEmail || '').trim();
-      await gsVerifyLoginOtp(gsUrl, gsApiSecret, {
-        alertEmail: targetEmail,
-        otp: disableEmailOtp.trim(),
-        deviceId: device.deviceId,
-        deviceLabel: device.label,
-      });
-      await fsSaveMfaConfig({ totpEnabled: false, totpSecret: '', requireTotpEveryLogin: false, backupCodeHashes: [] });
+      if (mfa?.totpServerStored && gsUrl) {
+        await gsSaveServerTotp(gsUrl, gsApiSecret, {
+          enabled: false,
+          emailOtp: disableEmailOtp.trim(),
+          alertEmail: targetEmail,
+          deviceId: device.deviceId,
+        });
+      } else {
+        await gsVerifyLoginOtp(gsUrl, gsApiSecret, {
+          alertEmail: targetEmail,
+          otp: disableEmailOtp.trim(),
+          deviceId: device.deviceId,
+          deviceLabel: device.label,
+        });
+      }
+      await fsSaveMfaConfig({ totpEnabled: false, totpSecret: '', totpServerStored: false, requireTotpEveryLogin: false, backupCodeHashes: [] });
       const logs = await fsRecordSecurityEvent(mfa, {
         type: '2FA_RESET_VIA_EMAIL',
         deviceId: device.deviceId,
         deviceLabel: device.label,
         detail: 'Lost Authenticator 2FA disabled via Email OTP',
       });
-      setMfa(prev => ({ ...prev, totpEnabled: false, totpSecret: '', requireTotpEveryLogin: false, backupCodeHashes: [], securityLogs: logs }));
+      setMfa(prev => ({ ...prev, totpEnabled: false, totpSecret: '', totpServerStored: false, requireTotpEveryLogin: false, backupCodeHashes: [], securityLogs: logs }));
       setDisableCode('');
       setDisableEmailOtp('');
       setDisableEmailOtpSent(false);
@@ -395,13 +473,119 @@ export default function SecuritySettings() {
 
   const handleSaveAlertEmail = async () => {
     const clean = alertEmail.trim().toLowerCase();
-    if (clean && !clean.includes('@')) {
+    if (!clean || !clean.includes('@')) {
       showBanner('❌ Enter a valid email address.', 'error');
       return;
     }
-    await fsSaveMfaConfig({ securityAlertEmail: clean });
-    setMfa(prev => ({ ...prev, securityAlertEmail: clean }));
-    showBanner('✅ Security alert email saved.', 'success');
+    const isSelfOrUnchanged = clean === userEmail.toLowerCase() || clean === (mfa?.securityAlertEmail || '').toLowerCase();
+    if (!isSelfOrUnchanged) {
+      setEmailChangeVerifyOpen(true);
+      if (gsUrl && !mfa?.totpEnabled) {
+        try {
+          const res = await gsRequestLoginOtp(gsUrl, gsApiSecret, {
+            alertEmail: mfa?.securityAlertEmail || userEmail,
+            deviceId: device.deviceId,
+            deviceLabel: device.label,
+            reason: 'Authorize Security Alert Email Change',
+          });
+          showBanner(`📧 Verification code sent to ${res.sentTo}. Enter it below to confirm the new security email.`, 'info');
+        } catch (err) {
+          showBanner('❌ ' + err.message, 'error');
+        }
+      }
+      return;
+    }
+
+    setEmailChangeBusy(true);
+    try {
+      if (gsUrl) {
+        await gsSaveSecurityPolicy(gsUrl, gsApiSecret, {
+          securityAlertEmail: clean,
+          deviceId: device.deviceId,
+        });
+      }
+      await fsSaveMfaConfig({ securityAlertEmail: clean });
+      setMfa(prev => ({ ...prev, securityAlertEmail: clean }));
+      showBanner('✅ Security alert email saved & locked on server.', 'success');
+    } catch (err) {
+      showBanner('❌ ' + err.message, 'error');
+    } finally {
+      setEmailChangeBusy(false);
+    }
+  };
+
+  const handleConfirmAlertEmailChange = async () => {
+    const clean = alertEmail.trim().toLowerCase();
+    if (!/^\d{6}$/.test(emailChangeProofCode.trim())) {
+      showBanner('❌ Enter the 6-digit verification code.', 'error');
+      return;
+    }
+    setEmailChangeBusy(true);
+    try {
+      if (gsUrl) {
+        await gsSaveSecurityPolicy(gsUrl, gsApiSecret, {
+          securityAlertEmail: clean,
+          deviceId: device.deviceId,
+          ...(mfa?.totpServerStored ? { totpCode: emailChangeProofCode.trim() } : { emailOtp: emailChangeProofCode.trim() }),
+        });
+      } else if (mfa?.totpEnabled && mfa?.totpSecret) {
+        const ok = await verifyTotpCode(mfa.totpSecret, emailChangeProofCode.trim());
+        if (!ok) throw new Error('Invalid 6-digit Authenticator code.');
+      }
+      await fsSaveMfaConfig({ securityAlertEmail: clean });
+      const logs = await fsRecordSecurityEvent(mfa, {
+        type: 'SECURITY_EMAIL_CHANGED',
+        deviceId: device.deviceId,
+        deviceLabel: device.label,
+        detail: `Security alert email updated to ${clean}`,
+      });
+      setMfa(prev => ({ ...prev, securityAlertEmail: clean, securityLogs: logs }));
+      setEmailChangeVerifyOpen(false);
+      setEmailChangeProofCode('');
+      showBanner('✅ Security alert email verified & locked on server!', 'success');
+    } catch (err) {
+      showBanner('❌ ' + err.message, 'error');
+    } finally {
+      setEmailChangeBusy(false);
+    }
+  };
+
+  const handleSaveAllowedEmails = async () => {
+    const parsed = allowedEmailsInput
+      .split(/[,;\s]+/)
+      .map(s => s.trim().toLowerCase())
+      .filter(s => s && s.includes('@'));
+    if (userEmail && !parsed.includes(userEmail.toLowerCase())) {
+      parsed.unshift(userEmail.toLowerCase());
+    }
+    const unique = [...new Set(parsed)];
+    if (unique.length === 0) {
+      showBanner('❌ At least one authorized owner email is required.', 'error');
+      return;
+    }
+    setSavingAllowlist(true);
+    try {
+      if (gsUrl) {
+        await gsSaveSecurityPolicy(gsUrl, gsApiSecret, {
+          allowedAuthEmails: unique,
+          deviceId: device.deviceId,
+        });
+      }
+      await fsSaveMfaConfig({ allowedAuthEmails: unique });
+      const logs = await fsRecordSecurityEvent(mfa, {
+        type: 'OWNER_ALLOWLIST_UPDATED',
+        deviceId: device.deviceId,
+        deviceLabel: device.label,
+        detail: `Authorized owner email(s): ${unique.join(', ')}`,
+      });
+      setAllowedEmailsInput(unique.join(', '));
+      setMfa(prev => ({ ...prev, allowedAuthEmails: unique, securityLogs: logs }));
+      showBanner('🔒 Owner email allowlist locked across CRM & Apps Script!', 'success');
+    } catch (err) {
+      showBanner('❌ ' + err.message, 'error');
+    } finally {
+      setSavingAllowlist(false);
+    }
   };
 
   const handleRevokeDevice = async (devId) => {
@@ -683,8 +867,26 @@ export default function SecuritySettings() {
           <div style={{ marginTop: '0.65rem', display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
             <div style={{ fontSize: '0.73rem', color: 'var(--text-dim)', display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
               <span>🔑 Backup codes remaining: <strong style={{ color: (mfa.backupCodeHashes?.length || 0) > 0 ? '#10b981' : '#f59e0b' }}>{mfa.backupCodeHashes?.length || 0} / 8</strong></span>
+              <span>🛡️ Secret storage: <strong style={{ color: mfa.totpServerStored ? '#10b981' : '#f59e0b' }}>{mfa.totpServerStored ? 'Apps Script Vault (Hidden from Firestore)' : 'Firestore Fallback'}</strong></span>
               <span>📧 Email OTP recovery if phone is lost: <strong style={{ color: gsUrl ? '#10b981' : '#f59e0b' }}>{gsUrl ? 'Ready' : 'Configure Apps Script URL above'}</strong></span>
             </div>
+            {mfa.totpSecret && !mfa.totpServerStored && gsUrl && (
+              <div style={{ padding: '0.6rem 0.75rem', background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.3)', borderRadius: '0.5rem', display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                <span style={{ fontSize: '0.73rem', color: '#fcd34d', flex: 1 }}>
+                  Move TOTP secret off Firestore into Apps Script Server Vault so Step-1 attackers cannot read it:
+                </span>
+                <input
+                  value={migrateCode}
+                  onChange={e => setMigrateCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="6-digit 2FA"
+                  maxLength={6}
+                  style={{ width: 105, fontFamily: 'monospace', textAlign: 'center', fontSize: '0.8rem' }}
+                />
+                <button type="button" className="btn btn-primary" onClick={handleMigrateTotpToServer} disabled={migratingTotp || migrateCode.length !== 6} style={{ fontSize: '0.73rem' }}>
+                  {migratingTotp ? 'Moving...' : 'Vault Secret on Server'}
+                </button>
+              </div>
+            )}
             <label style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', fontSize: '0.78rem', cursor: 'pointer', color: 'var(--text-main)' }}>
               <input
                 type="checkbox"
@@ -750,13 +952,34 @@ export default function SecuritySettings() {
             placeholder={userEmail || 'Security OTP & Alert Email'}
             style={{ flex: 1, minWidth: 220, fontSize: '0.8rem' }}
           />
-          <button type="button" className="btn btn-secondary" onClick={handleSaveAlertEmail} style={{ fontSize: '0.75rem' }}>
-            Save Email
+          <button type="button" className="btn btn-secondary" onClick={handleSaveAlertEmail} disabled={emailChangeBusy} style={{ fontSize: '0.75rem' }}>
+            {emailChangeBusy ? 'Saving...' : 'Save & Lock Email'}
           </button>
           <button type="button" className="btn btn-secondary" onClick={handleSendTestEmailOtp} disabled={testingEmailOtp || !gsUrl} style={{ fontSize: '0.75rem' }}>
             Send Test OTP
           </button>
         </div>
+
+        {emailChangeVerifyOpen && (
+          <div style={{ padding: '0.75rem', background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.3)', borderRadius: '0.5rem', display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '0.65rem' }}>
+            <span style={{ fontSize: '0.74rem', color: '#fcd34d' }}>
+              {mfa?.totpServerStored ? 'Enter current 6-digit 2FA code' : 'Enter 6-digit OTP sent to your current email'} to authorize changing to <strong>{alertEmail}</strong>:
+            </span>
+            <input
+              value={emailChangeProofCode}
+              onChange={e => setEmailChangeProofCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+              placeholder="123456"
+              maxLength={6}
+              style={{ width: 110, fontFamily: 'monospace', textAlign: 'center', fontWeight: 700 }}
+            />
+            <button type="button" className="btn btn-primary" onClick={handleConfirmAlertEmailChange} disabled={emailChangeBusy || emailChangeProofCode.length !== 6} style={{ fontSize: '0.74rem' }}>
+              {emailChangeBusy ? 'Saving...' : 'Confirm Change'}
+            </button>
+            <button type="button" className="btn btn-secondary" onClick={() => { setEmailChangeVerifyOpen(false); setEmailChangeProofCode(''); }} style={{ fontSize: '0.74rem' }}>
+              Cancel
+            </button>
+          </div>
+        )}
 
         {testOtpSent && (
           <div style={{ padding: '0.75rem', background: 'rgba(59,130,246,0.08)', border: '1px solid rgba(59,130,246,0.3)', borderRadius: '0.5rem', display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '0.65rem' }}>
@@ -788,7 +1011,59 @@ export default function SecuritySettings() {
         )}
       </div>
 
-      {/* 3. Trusted Devices */}
+      {/* 3. Owner Email Allowlist & Anti-Hack Lockdown */}
+      <div style={{ background: 'rgba(0,0,0,0.18)', border: '1px solid var(--glass-border)', borderRadius: '0.65rem', padding: '1rem', marginBottom: '1rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.6rem' }}>
+          <div>
+            <div style={{ fontWeight: 700, fontSize: '0.88rem', display: 'flex', alignItems: 'center', gap: 6 }}>
+              <ShieldAlert size={15} style={{ color: '#f59e0b' }} /> Authorized Owner Allowlist &amp; Firebase Rules Lock
+            </div>
+            <div style={{ fontSize: '0.74rem', color: 'var(--text-dim)', marginTop: 2 }}>
+              Blocks any other Firebase user from signing into this CRM or calling your Apps Script backend.
+            </div>
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center', marginBottom: '0.7rem' }}>
+          <input
+            type="text"
+            value={allowedEmailsInput}
+            onChange={e => setAllowedEmailsInput(e.target.value)}
+            placeholder={userEmail || 'owner@company.com'}
+            style={{ flex: 1, minWidth: 230, fontSize: '0.8rem' }}
+          />
+          <button type="button" className="btn btn-primary" onClick={handleSaveAllowedEmails} disabled={savingAllowlist} style={{ fontSize: '0.75rem' }}>
+            {savingAllowlist ? 'Locking...' : 'Lock Owner Email(s)'}
+          </button>
+        </div>
+
+        <div style={{ padding: '0.7rem 0.85rem', borderRadius: '0.5rem', background: 'rgba(245,158,11,0.07)', border: '1px solid rgba(245,158,11,0.25)', fontSize: '0.74rem', color: 'var(--text-dim)', lineHeight: 1.5 }}>
+          <strong style={{ color: '#fbbf24' }}>Essential Firebase Console Lockdown (prevents public sign-up data leaks):</strong>
+          <ol style={{ margin: '0.35rem 0 0.5rem', paddingLeft: '1.15rem' }}>
+            <li>In <strong>Firebase Console → Authentication → Settings → User actions</strong>, uncheck <strong>Enable create (sign-up)</strong> so outsiders cannot create accounts.</li>
+            <li>In <strong>Firestore Database → Rules</strong>, restrict <code>isAuthorized()</code> strictly to your email(s):</li>
+          </ol>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            style={{ fontSize: '0.72rem' }}
+            onClick={() => {
+              const emails = allowedEmailsInput
+                .split(/[,;\s]+/)
+                .map(s => s.trim().toLowerCase())
+                .filter(s => s && s.includes('@'));
+              const list = emails.length ? emails : [userEmail || 'owner@company.com'];
+              const snippet = `rules_version = '2';\nservice cloud.firestore {\n  match /databases/{database}/documents {\n    function isAuthorized() {\n      return request.auth != null\n        && request.auth.uid != null\n        && request.auth.token.email in [${list.map(e => `'${e}'`).join(', ')}];\n    }\n    match /leads/{leadId} { allow read, delete: if isAuthorized(); allow create, update: if isAuthorized() && leadId.matches('^[A-Za-z0-9_-]{1,64}$') && request.resource.data.keys().hasAll(['id', 'customerName']); }\n    match /invoices/{invoiceId} { allow read, delete: if isAuthorized(); allow create, update: if isAuthorized() && invoiceId.matches('^[A-Za-z0-9_.-]{1,80}$') && request.resource.data.keys().hasAll(['invoiceNumber', 'createdAt']); }\n    match /products/{productId} { allow read, delete: if isAuthorized(); allow create, update: if isAuthorized() && productId.matches('^[A-Za-z0-9_-]{1,64}$') && request.resource.data.keys().hasAll(['id', 'name']); }\n    match /templates/{templateId} { allow read, delete: if isAuthorized(); allow create, update: if isAuthorized() && templateId.matches('^[A-Za-z0-9_-]{1,64}$') && request.resource.data.keys().hasAll(['id', 'name']); }\n    match /settings/{docId} { allow read, write: if isAuthorized() && docId == 'company'; }\n    match /meta/{docId} { allow read, write: if isAuthorized() && docId == 'app'; }\n    match /security/{docId} { allow read, write: if isAuthorized() && docId in ['mfa', 'devices']; }\n    match /{document=**} { allow read, write: if false; }\n  }\n}`;
+              navigator.clipboard.writeText(snippet);
+              showBanner('📋 Email-locked Firestore Rules copied! Paste into Firebase Console → Firestore → Rules → Publish.', 'success');
+            }}
+          >
+            <Copy size={12} /> Copy Email-Locked Firestore Rules
+          </button>
+        </div>
+      </div>
+
+      {/* 4. Trusted Devices */}
       <div style={{ background: 'rgba(0,0,0,0.18)', border: '1px solid var(--glass-border)', borderRadius: '0.65rem', padding: '1rem', marginBottom: '1rem' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.65rem' }}>
           <div style={{ fontWeight: 700, fontSize: '0.88rem', display: 'flex', alignItems: 'center', gap: 6 }}>

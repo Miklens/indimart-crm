@@ -199,6 +199,8 @@ function loadFirestoreLeadsRaw_(cfg) {
       if (cfg.apiKey) url += '&key=' + encodeURIComponent(cfg.apiKey);
       if (pageToken) url += '&pageToken=' + encodeURIComponent(pageToken);
 
+      const headers = getFirestoreAuthHeaders_(cfg);
+      let firestoreError = '';
       const res = UrlFetchApp.fetch(url, { method: 'get', headers: headers, muteHttpExceptions: true });
       const code = res.getResponseCode();
       if (code < 200 || code >= 300) {
@@ -500,41 +502,170 @@ function escapeHtmlBasic_(str) {
     .replace(/'/g, '&#39;');
 }
 
+function parseFirebaseJwtPayload_(idToken) {
+  const parts = String(idToken || '').split('.');
+  if (parts.length !== 3) return null;
+  try {
+    const bytes = Utilities.base64DecodeWebSafe(parts[1]);
+    const jsonStr = Utilities.newBlob(bytes).getDataAsString('UTF-8');
+    return JSON.parse(jsonStr);
+  } catch (e) {
+    return null;
+  }
+}
+
+function getAllowedAuthEmails_() {
+  const props = PropertiesService.getScriptProperties();
+  const set = {};
+  const addEmails = (raw) => {
+    String(raw || '').split(/[,;\s]+/).forEach(part => {
+      const clean = part.trim().toLowerCase();
+      if (clean && clean.indexOf('@') !== -1) set[clean] = true;
+    });
+  };
+  addEmails(props.getProperty('ALLOWED_AUTH_EMAILS'));
+  addEmails(props.getProperty('CRM_FB_EMAIL'));
+  return Object.keys(set);
+}
+
 function verifyFirebaseIdToken_(idToken, expectedEmail) {
   const cfg = getGmailSyncConfig_();
-  if (!idToken || !cfg.apiKey) return { ok: true, email: expectedEmail || '' };
+  const token = String(idToken || '').trim();
+  if (!token) {
+    return { ok: false, error: 'Authentication required: missing Firebase ID token.' };
+  }
+  if (!cfg.apiKey || !cfg.projectId) {
+    return { ok: false, error: 'Server Firebase configuration is incomplete. Run configureGmailSync() or save settings in CRM.' };
+  }
+
+  // Strictly bind JWT claims to this Firebase project before calling Identity Toolkit
+  const claims = parseFirebaseJwtPayload_(token);
+  if (!claims || claims.aud !== cfg.projectId || claims.iss !== ('https://securetoken.google.com/' + cfg.projectId)) {
+    return { ok: false, error: 'Firebase token does not belong to this CRM project.' };
+  }
+  if (!claims.exp || (claims.exp * 1000) <= Date.now()) {
+    return { ok: false, error: 'Session token expired. Please refresh or sign in again.' };
+  }
+
   try {
     const url = 'https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=' + encodeURIComponent(cfg.apiKey);
     const res = UrlFetchApp.fetch(url, {
       method: 'post',
       contentType: 'application/json',
-      payload: JSON.stringify({ idToken: String(idToken) }),
+      payload: JSON.stringify({ idToken: token }),
       muteHttpExceptions: true
     });
     if (res.getResponseCode() !== 200) {
-      return { ok: false, error: 'Invalid Firebase session token.' };
+      return { ok: false, error: 'Invalid or revoked Firebase session token.' };
     }
     const json = JSON.parse(res.getContentText() || '{}');
     const user = json.users && json.users[0];
-    if (!user || !user.email) return { ok: false, error: 'Could not verify authenticated user.' };
-    if (expectedEmail && String(user.email).toLowerCase() !== String(expectedEmail).toLowerCase()) {
+    if (!user || !user.email || user.disabled) {
+      return { ok: false, error: 'Could not verify active Firebase user.' };
+    }
+    const verifiedEmail = String(user.email).trim().toLowerCase();
+    if (expectedEmail && verifiedEmail !== String(expectedEmail).trim().toLowerCase()) {
       return { ok: false, error: 'Token email mismatch.' };
     }
-    return { ok: true, email: String(user.email).toLowerCase() };
+
+    const allowed = getAllowedAuthEmails_();
+    if (allowed.length > 0 && allowed.indexOf(verifiedEmail) === -1) {
+      logAction('AUTH_DENIED', 'token', '', 'Rejected non-owner email: ' + verifiedEmail);
+      return { ok: false, error: 'Access denied: account ' + verifiedEmail + ' is not in the authorized owner allowlist.' };
+    }
+
+    return { ok: true, email: verifiedEmail, uid: String(user.localId || '') };
   } catch (e) {
     return { ok: false, error: 'Token verification error: ' + e.message };
   }
 }
 
-function resolveSecurityRecipient_(requestedEmail, verifiedEmail) {
+function getTrustedSecurityRecipients_(verifiedEmail) {
   const props = PropertiesService.getScriptProperties();
   const overrideEmail = String(props.getProperty('SECURITY_ALERT_EMAIL') || '').trim().toLowerCase();
+  if (overrideEmail && overrideEmail.indexOf('@') !== -1) {
+    return { primary: overrideEmail, allowed: [overrideEmail], locked: true };
+  }
+
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const settings = getSettingsData(ss, SHEET_NAMES.SETTINGS);
   const sellerEmail = String(settings.email || '').trim().toLowerCase();
-  const candidate = String(requestedEmail || '').trim().toLowerCase() || overrideEmail || verifiedEmail || sellerEmail;
-  if (!candidate || candidate.indexOf('@') === -1) return '';
-  return candidate;
+  const crmFbEmail = String(props.getProperty('CRM_FB_EMAIL') || '').trim().toLowerCase();
+  const allowSet = {};
+  const add = (em) => {
+    const clean = String(em || '').trim().toLowerCase();
+    if (clean && clean.indexOf('@') !== -1) allowSet[clean] = true;
+  };
+  add(verifiedEmail);
+  add(crmFbEmail);
+  add(sellerEmail);
+  getAllowedAuthEmails_().forEach(add);
+
+  const list = Object.keys(allowSet);
+  const primary = String(verifiedEmail || crmFbEmail || sellerEmail || list[0] || '').trim().toLowerCase();
+  return { primary: primary, allowed: list, locked: false };
+}
+
+function resolveSecurityRecipient_(requestedEmail, verifiedEmail) {
+  const info = getTrustedSecurityRecipients_(verifiedEmail);
+  const req = String(requestedEmail || '').trim().toLowerCase();
+  if (req) {
+    if (info.allowed.indexOf(req) === -1) {
+      return { ok: false, error: 'Unauthorized security email address. OTP can only be sent to your verified owner email.' };
+    }
+    return { ok: true, email: req };
+  }
+  if (!info.primary || info.primary.indexOf('@') === -1) {
+    return { ok: false, error: 'No verified owner email configured for security delivery.' };
+  }
+  return { ok: true, email: info.primary };
+}
+
+function incrementRateWindow_(cacheKey, windowSeconds, maxCount) {
+  const cache = CacheService.getScriptCache();
+  const now = Date.now();
+  let rec = null;
+  try {
+    const raw = cache.get(cacheKey);
+    if (raw) rec = JSON.parse(raw);
+  } catch (e) { rec = null; }
+
+  if (!rec || !rec.resetAt || rec.resetAt <= now) {
+    rec = { count: 1, resetAt: now + windowSeconds * 1000 };
+    cache.put(cacheKey, JSON.stringify(rec), windowSeconds);
+    return { allowed: true, count: 1, remainingSecs: windowSeconds };
+  }
+
+  if (rec.count >= maxCount) {
+    return { allowed: false, count: rec.count, remainingSecs: Math.max(1, Math.ceil((rec.resetAt - now) / 1000)) };
+  }
+
+  rec.count += 1;
+  const ttl = Math.max(1, Math.ceil((rec.resetAt - now) / 1000));
+  cache.put(cacheKey, JSON.stringify(rec), ttl);
+  return { allowed: true, count: rec.count, remainingSecs: ttl };
+}
+
+function incrementDailyOtpCount_(maxPerDay) {
+  const props = PropertiesService.getScriptProperties();
+  const today = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || 'Asia/Kolkata', 'yyyy-MM-dd');
+  let rec = null;
+  try {
+    const raw = props.getProperty('CRM_OTP_DAILY_COUNT');
+    if (raw) rec = JSON.parse(raw);
+  } catch (e) { rec = null; }
+
+  if (!rec || rec.day !== today) {
+    rec = { day: today, count: 1 };
+    props.setProperty('CRM_OTP_DAILY_COUNT', JSON.stringify(rec));
+    return true;
+  }
+  if (rec.count >= maxPerDay) {
+    return false;
+  }
+  rec.count += 1;
+  props.setProperty('CRM_OTP_DAILY_COUNT', JSON.stringify(rec));
+  return true;
 }
 
 function handleRequestLoginOtp_(body) {
@@ -544,15 +675,61 @@ function handleRequestLoginOtp_(body) {
     return { success: false, error: tokenCheck.error };
   }
 
-  const recipient = resolveSecurityRecipient_(body.alertEmail, tokenCheck.email);
-  if (!recipient) {
-    return { success: false, error: 'No recipient email configured for OTP delivery.' };
+  const recipientRes = resolveSecurityRecipient_(body.alertEmail, tokenCheck.email);
+  if (!recipientRes.ok) {
+    logAction('OTP_HIJACK_BLOCKED', String(body.deviceId || '').slice(0, 12), '', 'Blocked unapproved OTP email target: ' + String(body.alertEmail || ''));
+    return { success: false, error: recipientRes.error };
+  }
+  const recipient = recipientRes.email;
+  const deviceId = String(body.deviceId || '').trim();
+  if (!deviceId || deviceId.length < 12) {
+    return { success: false, error: 'Missing valid device identifier.' };
   }
 
   const cache = CacheService.getScriptCache();
   const cooldownKey = 'OTP_CD_' + sha256Hex_(recipient).slice(0, 24);
   if (cache.get(cooldownKey)) {
-    return { success: false, error: 'Please wait 45 seconds before requesting another OTP.' };
+    return { success: false, error: 'Please wait 60 seconds before requesting another OTP.' };
+  }
+
+  const sendRateWarningOnce = (titleMsg, detailMsg) => {
+    const warnKey = 'OTP_RATE_WARN_' + sha256Hex_(recipient).slice(0, 16);
+    if (!cache.get(warnKey)) {
+      cache.put(warnKey, '1', 3600);
+      try {
+        sendSecurityEmail_(
+          recipient,
+          '[IndiaMART CRM SECURITY] ' + titleMsg,
+          titleMsg + '\n\n' + detailMsg + '\nDevice: ' + (body.deviceLabel || 'Unknown Device') + '\nIf this was not you, change your Firebase password immediately.',
+          '<div style="font-family:Arial,sans-serif;max-width:520px;margin:0 auto;background:#0f172a;color:#f8fafc;padding:24px;border-radius:12px;border:1px solid #ef4444;">' +
+            '<h2 style="margin:0 0 10px;color:#ef4444;">' + escapeHtmlBasic_(titleMsg) + '</h2>' +
+            '<p style="font-size:13px;color:#cbd5e1;">' + escapeHtmlBasic_(detailMsg) + '</p>' +
+            '<p style="font-size:12px;color:#fca5a5;"><strong>Device:</strong> ' + escapeHtmlBasic_(body.deviceLabel || 'Unknown Device') + '</p>' +
+            '<p style="font-size:12px;color:#fca5a5;">OTP requests are temporarily throttled. Change your password immediately if you did not initiate these requests.</p>' +
+          '</div>'
+        );
+      } catch (e) { /* ignore alert failure */ }
+    }
+  };
+
+  // Strict multi-tier anti-abuse limits: 3/hour per device, 6/hour globally, 15/day globally
+  const devLimit = incrementRateWindow_('OTP_DEV_' + sha256Hex_(deviceId).slice(0, 24), 3600, 3);
+  if (!devLimit.allowed) {
+    logAction('OTP_RATE_LIMIT', deviceId.slice(0, 12), '', 'Per-device hourly OTP limit exceeded');
+    sendRateWarningOnce('Repeated OTP Requests Blocked', 'This device exceeded 3 OTP requests within 1 hour.');
+    return { success: false, error: 'Too many OTP requests from this device. Try again in ' + Math.ceil(devLimit.remainingSecs / 60) + ' minute(s).' };
+  }
+
+  const globalHourLimit = incrementRateWindow_('OTP_GLB_HR', 3600, 6);
+  if (!globalHourLimit.allowed) {
+    logAction('OTP_RATE_LIMIT', deviceId.slice(0, 12), '', 'Global hourly OTP limit exceeded');
+    sendRateWarningOnce('High OTP Request Volume Blocked', 'Global hourly limit of 6 OTP emails reached across devices.');
+    return { success: false, error: 'Too many OTP requests across devices. Try again in ' + Math.ceil(globalHourLimit.remainingSecs / 60) + ' minute(s).' };
+  }
+
+  if (!incrementDailyOtpCount_(15)) {
+    logAction('OTP_DAILY_LIMIT', deviceId.slice(0, 12), '', 'Daily OTP cap (15) exceeded');
+    return { success: false, error: 'Daily Email OTP limit reached (15/day) for security protection. Use Authenticator App or Backup Code.' };
   }
 
   // Generate 6-digit OTP using UUID entropy
@@ -562,7 +739,7 @@ function handleRequestLoginOtp_(body) {
   const salt = Utilities.getUuid().replace(/-/g, '').slice(0, 16);
   const hash = sha256Hex_(salt + ':' + otp);
 
-  const otpKey = 'OTP_DATA_' + sha256Hex_(recipient).slice(0, 24);
+  const otpKey = 'OTP_DATA_' + sha256Hex_(recipient + ':' + deviceId).slice(0, 24);
 
   const reason = escapeHtmlBasic_(body.reason || 'Sign-In Verification');
   const deviceLabel = escapeHtmlBasic_(body.deviceLabel || 'Unknown Device');
@@ -596,20 +773,21 @@ function handleRequestLoginOtp_(body) {
       '</div>' +
     '</div>';
 
-  // Send email FIRST before writing OTP cache or 45s cooldown so failed sends do not trigger cooldown
+  // Send email FIRST before writing OTP cache or 60s cooldown so failed sends do not trigger cooldown
   sendSecurityEmail_(recipient, subject, plainBody, htmlBody);
 
   cache.put(otpKey, JSON.stringify({
     hash: hash,
     salt: salt,
     attempts: 0,
-    deviceId: String(body.deviceId || ''),
+    deviceId: deviceId,
+    email: recipient,
     createdAt: Date.now()
   }), 600); // 10 minutes
-  cache.put(cooldownKey, '1', 45); // 45s cooldown
+  cache.put(cooldownKey, '1', 60); // 60s cooldown
 
-  logAction('OTP_SENT', String(body.deviceId || '').slice(0, 12), '', 'Sent OTP to ' + recipient + ' (' + (body.deviceLabel || 'Unknown') + ')');
-  return { success: true, sentTo: recipient.replace(/(^.).*(@.*$)/, '$1***$2') };
+  logAction('OTP_SENT', deviceId.slice(0, 12), '', 'Sent OTP to ' + recipient + ' (' + (body.deviceLabel || 'Unknown') + ')');
+  return { success: true, sentTo: recipient.replace(/(^.).*(@.*$)/, '$1***$2'), cooldownSecs: 60 };
 }
 
 /**
@@ -617,7 +795,8 @@ function handleRequestLoginOtp_(body) {
  * to grant permission to send security OTP and New Device Alert emails.
  */
 function authorizeEmailOtp() {
-  const email = Session.getActiveUser().getEmail() || resolveSecurityRecipient_('', '');
+  const recRes = resolveSecurityRecipient_('', '');
+  const email = Session.getActiveUser().getEmail() || (recRes.ok ? recRes.email : '');
   if (email) {
     MailApp.sendEmail({
       to: email,
@@ -654,17 +833,22 @@ function handleVerifyLoginOtp_(body) {
     return { success: false, error: tokenCheck.error };
   }
 
-  const recipient = resolveSecurityRecipient_(body.alertEmail, tokenCheck.email);
+  const recipientRes = resolveSecurityRecipient_(body.alertEmail, tokenCheck.email);
+  if (!recipientRes.ok) {
+    return { success: false, error: recipientRes.error };
+  }
+  const recipient = recipientRes.email;
+  const deviceId = String(body.deviceId || '').trim();
   const otp = String(body.otp || '').replace(/\s+/g, '');
-  if (!recipient || !/^\d{6}$/.test(otp)) {
+  if (!recipient || !deviceId || !/^\d{6}$/.test(otp)) {
     return { success: false, error: 'Enter a valid 6-digit verification code.' };
   }
 
   const cache = CacheService.getScriptCache();
-  const otpKey = 'OTP_DATA_' + sha256Hex_(recipient).slice(0, 24);
+  const otpKey = 'OTP_DATA_' + sha256Hex_(recipient + ':' + deviceId).slice(0, 24);
   const raw = cache.get(otpKey);
   if (!raw) {
-    return { success: false, error: 'Verification code expired or not requested. Please resend.' };
+    return { success: false, error: 'Verification code expired or not requested for this device. Please send a new code.' };
   }
 
   let record;
@@ -675,12 +859,16 @@ function handleVerifyLoginOtp_(body) {
     return { success: false, error: 'Invalid OTP state. Please request a new code.' };
   }
 
+  if (record.deviceId !== deviceId || record.email !== recipient) {
+    return { success: false, error: 'Verification code does not match this device session.' };
+  }
+
   const actualHash = sha256Hex_(record.salt + ':' + otp);
   if (!constantTimeEquals_(actualHash, record.hash)) {
     const attempts = (record.attempts || 0) + 1;
     if (attempts >= 5) {
       cache.remove(otpKey);
-      logAction('OTP_LOCKOUT', String(body.deviceId || '').slice(0, 12), '', 'Max OTP attempts exceeded for ' + recipient);
+      logAction('OTP_LOCKOUT', deviceId.slice(0, 12), '', 'Max OTP attempts exceeded for ' + recipient);
       return { success: false, error: 'Too many invalid attempts. Request a new verification code.' };
     }
     record.attempts = attempts;
@@ -689,7 +877,7 @@ function handleVerifyLoginOtp_(body) {
   }
 
   cache.remove(otpKey);
-  logAction('OTP_VERIFIED', String(body.deviceId || '').slice(0, 12), '', 'Verified login OTP for ' + recipient);
+  logAction('OTP_VERIFIED', deviceId.slice(0, 12), '', 'Verified login OTP for ' + recipient);
   return { success: true, verified: true };
 }
 
@@ -697,8 +885,17 @@ function handleSendSecurityAlert_(body) {
   const tokenCheck = verifyFirebaseIdToken_(body.idToken, body.authEmail);
   if (!tokenCheck.ok) return { success: false, error: tokenCheck.error };
 
-  const recipient = resolveSecurityRecipient_(body.alertEmail, tokenCheck.email);
-  if (!recipient) return { success: false, error: 'No recipient email configured.' };
+  const recipientRes = resolveSecurityRecipient_(body.alertEmail, tokenCheck.email);
+  if (!recipientRes.ok) return { success: false, error: recipientRes.error };
+  const recipient = recipientRes.email;
+
+  const deviceId = String(body.deviceId || '').slice(0, 24);
+  const alertRateKey = 'ALERT_CD_' + sha256Hex_(recipient + ':' + deviceId + ':' + String(body.title || '')).slice(0, 20);
+  const cache = CacheService.getScriptCache();
+  if (cache.get(alertRateKey)) {
+    return { success: true, throttled: true };
+  }
+  cache.put(alertRateKey, '1', 300); // Max 1 identical security alert per 5 min
 
   const eventTitle = escapeHtmlBasic_(body.title || 'New Device Sign-In Alert');
   const deviceLabel = escapeHtmlBasic_(body.deviceLabel || 'Unknown Device');
@@ -725,8 +922,207 @@ function handleSendSecurityAlert_(body) {
     '</div>'
   );
 
-  logAction('SECURITY_ALERT', String(body.deviceId || '').slice(0, 12), '', (body.title || 'Alert') + ' -> ' + recipient);
+  logAction('SECURITY_ALERT', deviceId.slice(0, 12), '', (body.title || 'Alert') + ' -> ' + recipient);
   return { success: true };
+}
+
+// ─── SERVER-SIDE TOTP SECRET VAULT & OWNER EMAIL LOCK ─────────────────────────
+
+function base32DecodeBytes_(str) {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  const clean = String(str || '').toUpperCase().replace(/[^A-Z2-7]/g, '');
+  let bits = 0;
+  let value = 0;
+  const out = [];
+  for (let i = 0; i < clean.length; i++) {
+    const idx = alphabet.indexOf(clean[i]);
+    if (idx === -1) continue;
+    value = (value << 5) | idx;
+    bits += 5;
+    if (bits >= 8) {
+      out.push((value >>> (bits - 8)) & 255);
+      bits -= 8;
+    }
+  }
+  return out;
+}
+
+function verifyTotpSecret_(secret, code) {
+  const cleanCode = String(code || '').replace(/\s+/g, '');
+  if (!/^\d{6}$/.test(cleanCode) || !secret) return false;
+  const secretBytes = base32DecodeBytes_(secret);
+  if (secretBytes.length < 10) return false;
+
+  const keySigned = secretBytes.map(b => (b > 127 ? b - 256 : b));
+  const currentStep = Math.floor(Date.now() / 1000 / 30);
+  for (let delta = -1; delta <= 1; delta++) {
+    const step = currentStep + delta;
+    const msgBytes = [];
+    let tmp = step;
+    for (let j = 7; j >= 0; j--) {
+      const ub = tmp & 0xff;
+      msgBytes[j] = ub > 127 ? ub - 256 : ub;
+      tmp = Math.floor(tmp / 256);
+    }
+    const hmacSigned = Utilities.computeHmacSignature(Utilities.MacAlgorithm.HMAC_SHA_1, msgBytes, keySigned);
+    const sig = hmacSigned.map(b => (b < 0 ? b + 256 : b));
+    const offset = sig[sig.length - 1] & 0x0f;
+    const binCode = ((sig[offset] & 0x7f) << 24) |
+      ((sig[offset + 1] & 0xff) << 16) |
+      ((sig[offset + 2] & 0xff) << 8) |
+      (sig[offset + 3] & 0xff);
+    const expected = ('000000' + (binCode % 1000000)).slice(-6);
+    if (constantTimeEquals_(cleanCode, expected)) return true;
+  }
+  return false;
+}
+
+function configureSecurityPolicy(alertEmail, allowedEmailsCsv) {
+  const props = PropertiesService.getScriptProperties();
+  if (alertEmail && String(alertEmail).indexOf('@') !== -1) {
+    props.setProperty('SECURITY_ALERT_EMAIL', String(alertEmail).trim().toLowerCase());
+  }
+  if (allowedEmailsCsv) {
+    props.setProperty('ALLOWED_AUTH_EMAILS', String(allowedEmailsCsv).trim().toLowerCase());
+  }
+  return {
+    success: true,
+    securityAlertEmail: props.getProperty('SECURITY_ALERT_EMAIL') || '',
+    allowedAuthEmails: getAllowedAuthEmails_()
+  };
+}
+
+function handleSaveServerTotp_(body) {
+  const tokenCheck = verifyFirebaseIdToken_(body.idToken, body.authEmail);
+  if (!tokenCheck.ok) return { success: false, error: tokenCheck.error };
+
+  const props = PropertiesService.getScriptProperties();
+  const existingSecret = String(props.getProperty('CRM_TOTP_SECRET') || '').trim();
+  const actionType = body.enabled ? 'enable' : 'disable';
+
+  if (actionType === 'enable') {
+    const newSecret = String(body.secret || '').toUpperCase().replace(/[^A-Z2-7]/g, '');
+    const code = String(body.code || '').replace(/\s+/g, '');
+    if (newSecret.length < 16 || !/^\d{6}$/.test(code)) {
+      return { success: false, error: 'Valid TOTP secret and 6-digit verification code are required.' };
+    }
+    if (existingSecret && existingSecret !== newSecret && !body.confirmExistingCode && !body.bypassReason) {
+      return { success: false, error: 'Disable existing Authenticator 2FA first before replacing secret.' };
+    }
+    if (!verifyTotpSecret_(newSecret, code)) {
+      return { success: false, error: 'Invalid 6-digit Authenticator verification code.' };
+    }
+    props.setProperty('CRM_TOTP_SECRET', newSecret);
+    logAction('SERVER_TOTP_SAVED', String(body.deviceId || '').slice(0, 12), '', 'Server-side TOTP secret vaulted by ' + tokenCheck.email);
+    return { success: true, totpServerStored: true };
+  }
+
+  // Disable server TOTP: require EITHER valid TOTP code OR verified Email OTP
+  if (existingSecret) {
+    const totpCode = String(body.code || '').replace(/\s+/g, '');
+    if (/^\d{6}$/.test(totpCode) && verifyTotpSecret_(existingSecret, totpCode)) {
+      props.deleteProperty('CRM_TOTP_SECRET');
+      logAction('SERVER_TOTP_DISABLED', String(body.deviceId || '').slice(0, 12), '', 'Disabled via TOTP by ' + tokenCheck.email);
+      return { success: true, totpServerStored: false };
+    }
+    if (/^\d{6}$/.test(String(body.emailOtp || '').replace(/\s+/g, ''))) {
+      const otpCheck = handleVerifyLoginOtp_({
+        idToken: body.idToken,
+        authEmail: body.authEmail,
+        alertEmail: body.alertEmail,
+        otp: body.emailOtp,
+        deviceId: body.deviceId,
+      });
+      if (!otpCheck.success) return otpCheck;
+      props.deleteProperty('CRM_TOTP_SECRET');
+      logAction('SERVER_TOTP_RESET_EMAIL', String(body.deviceId || '').slice(0, 12), '', 'Disabled via Email OTP by ' + tokenCheck.email);
+      return { success: true, totpServerStored: false };
+    }
+    return { success: false, error: 'Valid Authenticator code or Email OTP required to disable 2FA.' };
+  }
+
+  props.deleteProperty('CRM_TOTP_SECRET');
+  return { success: true, totpServerStored: false };
+}
+
+function handleVerifyServerTotp_(body) {
+  const tokenCheck = verifyFirebaseIdToken_(body.idToken, body.authEmail);
+  if (!tokenCheck.ok) return { success: false, error: tokenCheck.error };
+
+  const deviceId = String(body.deviceId || 'unknown').slice(0, 24);
+  const limit = incrementRateWindow_('TOTP_TRY_' + sha256Hex_(tokenCheck.email + ':' + deviceId).slice(0, 20), 300, 6);
+  if (!limit.allowed) {
+    return { success: false, error: 'Too many invalid 2FA attempts. Wait ' + limit.remainingSecs + 's before retrying.' };
+  }
+
+  const secret = String(PropertiesService.getScriptProperties().getProperty('CRM_TOTP_SECRET') || '').trim();
+  if (!secret) {
+    return { success: false, error: 'Server TOTP secret is not configured.' };
+  }
+
+  if (!verifyTotpSecret_(secret, body.code)) {
+    logAction('TOTP_FAILED', deviceId.slice(0, 12), '', 'Invalid server TOTP attempt for ' + tokenCheck.email);
+    return { success: false, error: 'Invalid 6-digit Authenticator code.' };
+  }
+
+  logAction('TOTP_VERIFIED', deviceId.slice(0, 12), '', 'Verified server TOTP for ' + tokenCheck.email);
+  return { success: true, verified: true };
+}
+
+function handleSaveSecurityPolicy_(body) {
+  const tokenCheck = verifyFirebaseIdToken_(body.idToken, body.authEmail);
+  if (!tokenCheck.ok) return { success: false, error: tokenCheck.error };
+
+  const props = PropertiesService.getScriptProperties();
+  const currentOverride = String(props.getProperty('SECURITY_ALERT_EMAIL') || '').trim().toLowerCase();
+  const nextAlertEmail = String(body.securityAlertEmail || '').trim().toLowerCase();
+
+  // Updating server security alert email requires either matching current verified owner email OR valid Email OTP / TOTP proof
+  if (nextAlertEmail) {
+    if (nextAlertEmail.indexOf('@') === -1) {
+      return { success: false, error: 'Invalid security email format.' };
+    }
+    const serverSecret = String(props.getProperty('CRM_TOTP_SECRET') || '').trim();
+    const hasTotpProof = serverSecret && /^\d{6}$/.test(String(body.totpCode || '')) && verifyTotpSecret_(serverSecret, body.totpCode);
+    const isSelfOwner = nextAlertEmail === tokenCheck.email;
+
+    if (!isSelfOwner && currentOverride !== nextAlertEmail && !hasTotpProof) {
+      // Must verify OTP sent to the currently trusted recipient (tokenCheck.email / currentOverride) first
+      if (!/^\d{6}$/.test(String(body.emailOtp || ''))) {
+        return { success: false, error: 'Changing security email to a different address requires verifying a current TOTP code or Email OTP.' };
+      }
+      const otpRes = handleVerifyLoginOtp_({
+        idToken: body.idToken,
+        authEmail: body.authEmail,
+        alertEmail: currentOverride || tokenCheck.email,
+        otp: body.emailOtp,
+        deviceId: body.deviceId,
+      });
+      if (!otpRes.success) return otpRes;
+    }
+
+    props.setProperty('SECURITY_ALERT_EMAIL', nextAlertEmail);
+    logAction('SECURITY_EMAIL_LOCKED', String(body.deviceId || '').slice(0, 12), '', 'Locked security alert email to ' + nextAlertEmail);
+  }
+
+  if (Array.isArray(body.allowedAuthEmails)) {
+    const cleanList = body.allowedAuthEmails
+      .map(e => String(e || '').trim().toLowerCase())
+      .filter(e => e && e.indexOf('@') !== -1);
+    if (cleanList.indexOf(tokenCheck.email) === -1) {
+      cleanList.unshift(tokenCheck.email);
+    }
+    const unique = [];
+    cleanList.forEach(e => { if (unique.indexOf(e) === -1) unique.push(e); });
+    props.setProperty('ALLOWED_AUTH_EMAILS', unique.join(','));
+    logAction('OWNER_ALLOWLIST_SAVED', String(body.deviceId || '').slice(0, 12), '', 'Allowed emails: ' + unique.join(', '));
+  }
+
+  return {
+    success: true,
+    securityAlertEmail: props.getProperty('SECURITY_ALERT_EMAIL') || '',
+    allowedAuthEmails: getAllowedAuthEmails_()
+  };
 }
 
 // ─── HTTP ROUTER ────────────────────────────────────────────────────────────── 
@@ -750,6 +1146,17 @@ function doPost(e) {
   }
 
   const action = body.action;
+
+  // Enforce verified Firebase ID Token + Owner Allowlist on every Apps Script action whenever Firebase is configured
+  const fbCfg = getGmailSyncConfig_();
+  if (fbCfg.projectId && fbCfg.apiKey) {
+    const authCheck = verifyFirebaseIdToken_(body.idToken, body.authEmail);
+    if (!authCheck.ok) {
+      logAction('TOKEN_REJECTED', String(action || 'unknown'), '', authCheck.error);
+      return buildResponse({ success: false, error: authCheck.error });
+    }
+  }
+
   let result;
   try {
     switch (action) {
@@ -775,6 +1182,15 @@ function doPost(e) {
         break;
       case 'sendSecurityAlert':
         result = handleSendSecurityAlert_(body);
+        break;
+      case 'saveServerTotp':
+        result = handleSaveServerTotp_(body);
+        break;
+      case 'verifyServerTotp':
+        result = handleVerifyServerTotp_(body);
+        break;
+      case 'saveSecurityPolicy':
+        result = handleSaveSecurityPolicy_(body);
         break;
       default:
         result = { success: false, error: 'Unknown POST action: ' + action };

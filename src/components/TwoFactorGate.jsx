@@ -1,15 +1,17 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   ShieldAlert, ShieldCheck, Smartphone, Mail, KeyRound,
-  RefreshCw, LogOut, Lock, Fingerprint, Key
+  RefreshCw, LogOut, Lock, Fingerprint, Key, Ban
 } from 'lucide-react';
 import {
   fsGetMfaConfig, fsSaveMfaConfig, fsGetAppMetaForAuth, isDeviceTrusted,
   trustDeviceInMfa, touchTrustedDevice, fsRecordSecurityEvent,
   verifyAndConsumeBackupCode, gsRequestLoginOtp, gsVerifyLoginOtp, gsSendSecurityAlert,
-  hasValidMfaTabSession, saveMfaTabSession,
-  saveMfaTrustedPass,
+  gsVerifyServerTotp, gsSaveServerTotp,
+  hasValidMfaTabSession, clearMfaTabSession, saveMfaTabSession,
+  saveMfaTrustedPass, clearMfaTrustedPass,
   isBiometricEnrolledForDevice, syncLocalSecurityPrefs,
+  maskEmailAddress, getMfaLockoutRemainingSeconds, recordMfaFailure, clearMfaFailures,
 } from '../services/mfaService';
 import { getOrCreateDeviceIdentity, verifyTotpCode } from '../utils/totp';
 import {
@@ -17,8 +19,26 @@ import {
   verifyBiometricCredential, verifyQuickPin,
 } from '../utils/biometric';
 
+function generateHumanChallenge() {
+  const buf = new Uint8Array(2);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(buf);
+  } else {
+    buf[0] = Math.floor(Math.random() * 256);
+    buf[1] = Math.floor(Math.random() * 256);
+  }
+  const a = 10 + (buf[0] % 19); // 10..28
+  const b = 2 + (buf[1] % 8);   // 2..9
+  return { a, b, answer: String(a + b) };
+}
+
 export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerified, onSignOut }) {
-  const [phase, setPhase] = useState('checking'); // checking | unlock | challenge | locked
+  const uid = authUser?.uid || authUser?.username || 'local';
+  const userEmail = String(authUser?.email || '').trim().toLowerCase();
+
+  const [phase, setPhase] = useState(() => (
+    getMfaLockoutRemainingSeconds(uid) > 0 ? 'locked' : 'checking'
+  )); // checking | unlock | challenge | locked | denied
   const [mfaConfig, setMfaConfig] = useState(null);
   const [appMeta, setAppMeta] = useState(null);
   const [device] = useState(() => getOrCreateDeviceIdentity());
@@ -36,6 +56,10 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
   const [emailOtpDone, setEmailOtpDone] = useState(false);
   const [totpDone, setTotpDone] = useState(false);
 
+  // Anti-abuse Email OTP gate (no auto-send on new device or on tab switch)
+  const [emailConfirmInput, setEmailConfirmInput] = useState('');
+  const [humanChallenge, setHumanChallenge] = useState(() => generateHumanChallenge());
+  const [humanAnswer, setHumanAnswer] = useState('');
   const [otpInput, setOtpInput] = useState('');
   const [otpSentTo, setOtpSentTo] = useState('');
   const [otpCooldown, setOtpCooldown] = useState(0);
@@ -49,13 +73,8 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
 
   const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState('');
-  const [failCount, setFailCount] = useState(0);
-  const [lockSecs, setLockSecs] = useState(0);
-  const otpAutoRequestedRef = useRef(false);
+  const [lockSecs, setLockSecs] = useState(() => getMfaLockoutRemainingSeconds(uid));
   const bioAutoTriggeredRef = useRef(false);
-
-  const uid = authUser?.uid || authUser?.username || 'local';
-  const userEmail = authUser?.email || '';
 
   useEffect(() => {
     if (otpCooldown <= 0) return;
@@ -77,30 +96,61 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
     return () => clearInterval(t);
   }, [lockSecs, bioAvailable, hasQuickPin]);
 
-  const sendEmailOtp = useCallback(async (cfg, meta, newDev) => {
+  const expectedSecurityEmail = String(mfaConfig?.securityAlertEmail || userEmail || '').trim().toLowerCase();
+
+  const requestEmailOtp = useCallback(async (cfg, meta, newDev, reasonLabel) => {
     if (!meta?.gsUrl) {
       setError('Google Apps Script URL not found for Email OTP.');
       return;
     }
+
+    const expectedEmail = String(cfg?.securityAlertEmail || userEmail || '').trim().toLowerCase();
+    const requireEmailConfirm = Boolean(newDev || reasonLabel === 'recovery');
+
+    if (requireEmailConfirm) {
+      if (!emailConfirmInput.trim()) {
+        setError(`Confirm your full security email (${maskEmailAddress(expectedEmail)}) before requesting an OTP.`);
+        return;
+      }
+      if (expectedEmail && emailConfirmInput.trim().toLowerCase() !== expectedEmail) {
+        setError(`Entered email does not match your registered security email (${maskEmailAddress(expectedEmail)}).`);
+        return;
+      }
+    }
+
+    if (humanAnswer.trim() !== humanChallenge.answer) {
+      setError(`Solve the security check (${humanChallenge.a} + ${humanChallenge.b}) before sending an email.`);
+      setHumanChallenge(generateHumanChallenge());
+      setHumanAnswer('');
+      return;
+    }
+
     setSendingOtp(true);
     setError('');
     try {
       const res = await gsRequestLoginOtp(meta.gsUrl, meta.gsApiSecret || '', {
-        alertEmail: cfg.securityAlertEmail || userEmail,
+        alertEmail: expectedEmail,
         deviceId: device.deviceId,
         deviceLabel: device.label,
-        reason: newDev ? 'New Device Sign-In Verification' : 'Email 2FA Login Verification',
+        reason: reasonLabel === 'recovery'
+          ? 'Lost Authenticator Recovery Verification'
+          : (newDev ? 'New Device Sign-In Verification' : 'Email 2FA Login Verification'),
       });
-      setOtpSentTo(res.sentTo || 'your email');
-      setOtpCooldown(45);
+      setOtpSentTo(res.sentTo || maskEmailAddress(expectedEmail));
+      setOtpCooldown(res.cooldownSecs || 60);
+      setHumanChallenge(generateHumanChallenge());
+      setHumanAnswer('');
     } catch (err) {
       setError(err.message || 'Failed to send Email OTP.');
+      setHumanChallenge(generateHumanChallenge());
+      setHumanAnswer('');
     } finally {
       setSendingOtp(false);
     }
-  }, [device.deviceId, device.label, userEmail]);
+  }, [device.deviceId, device.label, userEmail, emailConfirmInput, humanAnswer, humanChallenge]);
 
   const completeQuickUnlock = useCallback(async (cfg, methodLabel) => {
+    clearMfaFailures(uid);
     if (cfg) {
       await touchTrustedDevice(cfg, device).catch(() => {});
       await fsRecordSecurityEvent(cfg, {
@@ -117,7 +167,7 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
 
   const handleBiometricUnlock = useCallback(async (cfgOverride = null) => {
     const activeCfg = cfgOverride || mfaConfig;
-    if (bioPrompting || phase === 'locked') return;
+    if (bioPrompting || phase === 'locked' || phase === 'denied') return;
     setError('');
     setBioPrompting(true);
     try {
@@ -151,19 +201,62 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
         return;
       }
 
-      if (lockReason === 'boot' && hasValidMfaTabSession(uid, device.deviceId)) {
-        onVerified();
-        return;
+      const persistedLock = getMfaLockoutRemainingSeconds(uid);
+      if (persistedLock > 0) {
+        setLockSecs(persistedLock);
+        setPhase('locked');
       }
 
       try {
+        // Always check live Firestore policy & trusted device status (so Revoke All kicks active tabs out too)
         const [cfg, meta] = await Promise.all([fsGetMfaConfig(), fsGetAppMetaForAuth()]);
         if (cancelled) return;
+
+        // Owner Email Allowlist Enforcement
+        const allowedList = Array.isArray(cfg.allowedAuthEmails)
+          ? cfg.allowedAuthEmails.map(e => String(e || '').trim().toLowerCase()).filter(Boolean)
+          : [];
+        if (allowedList.length > 0 && !allowedList.includes(userEmail)) {
+          await fsRecordSecurityEvent(cfg, {
+            type: 'UNAUTHORIZED_LOGIN_BLOCKED',
+            deviceId: device.deviceId,
+            deviceLabel: device.label,
+            detail: `Blocked non-owner email ${userEmail}`,
+            status: 'FAILED',
+          });
+          if (meta?.gsUrl) {
+            gsSendSecurityAlert(meta.gsUrl, meta.gsApiSecret || '', {
+              alertEmail: cfg.securityAlertEmail || allowedList[0],
+              deviceId: device.deviceId,
+              deviceLabel: device.label,
+              title: 'Unauthorized Account Login Blocked',
+              method: `Blocked ${userEmail}`,
+            }).catch(() => {});
+          }
+          setMfaConfig(cfg);
+          setPhase('denied');
+          setError(`Access denied: ${userEmail} is not authorized to access this CRM.`);
+          return;
+        }
 
         syncLocalSecurityPrefs(cfg, uid, device.deviceId);
 
         const trusted = isDeviceTrusted(cfg, device.deviceId);
         const newDev = !trusted;
+
+        const hasTotpConfigured = Boolean(cfg.totpEnabled && (cfg.totpSecret || cfg.totpServerStored));
+        const reqEmail = Boolean(cfg.emailOtpEnabled && meta?.gsUrl && (newDev || cfg.requireOtpEveryLogin));
+        const reqTotp = Boolean(hasTotpConfigured && (newDev || cfg.requireTotpEveryLogin));
+
+        // If tab already verified AND device is still trusted and policy doesn't require per-login challenge, allow cleanly
+        if (lockReason === 'boot' && !newDev && !reqEmail && !reqTotp && hasValidMfaTabSession(uid, device.deviceId)) {
+          onVerified();
+          return;
+        }
+        if (newDev) {
+          clearMfaTabSession();
+          clearMfaTrustedPass();
+        }
 
         const bioEnrolledHere = Boolean(
           getLocalBiometricCred(uid, device.deviceId) &&
@@ -175,9 +268,6 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
         const hasPin = Boolean(cfg.quickPinHash);
         const canQuickUnlock = bioSupportedNow || hasPin;
 
-        const reqEmail = Boolean(cfg.emailOtpEnabled && meta?.gsUrl && (newDev || cfg.requireOtpEveryLogin));
-        const reqTotp = Boolean(cfg.totpEnabled && cfg.totpSecret && (newDev || cfg.requireTotpEveryLogin));
-
         setMfaConfig(cfg);
         setAppMeta(meta);
         setIsNewDevice(newDev);
@@ -187,17 +277,18 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
         setNeedTotp(reqTotp);
         setTrustDevice(!cfg.requireOtpEveryLogin);
 
-        // 1. Untrusted/new device OR explicit per-login 2FA/OTP policy -> full verification challenge
-        if (reqEmail || reqTotp) {
-          setPhase('challenge');
-          if (reqEmail && !otpAutoRequestedRef.current) {
-            otpAutoRequestedRef.current = true;
-            sendEmailOtp(cfg, meta, newDev);
-          }
+        if (getMfaLockoutRemainingSeconds(uid) > 0) {
+          setPhase('locked');
           return;
         }
 
-        // 2. Trusted device with Biometric / Quick PIN lock enabled -> fast 1-tap Fingerprint / PIN screen
+        // 1. Untrusted/new device OR explicit per-login 2FA/OTP policy -> challenge (NEVER auto-send emails!)
+        if (reqEmail || reqTotp) {
+          setPhase('challenge');
+          return;
+        }
+
+        // 2. Trusted device with Biometric / Quick PIN lock enabled
         const shouldPromptQuickUnlock =
           canQuickUnlock && (lockReason !== 'boot' || cfg.requireUnlockOnLaunch !== false);
         if (shouldPromptQuickUnlock) {
@@ -211,7 +302,7 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
           return;
         }
 
-        // 3. Trusted device without launch-lock (or brand-new device with 2FA off) -> auto-trust & enter
+        // 3. Trusted device without launch-lock (or brand-new device when 2FA/OTP not enabled yet) -> trust & alert
         if (newDev) {
           const hadPriorDevices = Array.isArray(cfg.trustedDevices) && cfg.trustedDevices.length > 0;
           await trustDeviceInMfa(cfg, device);
@@ -234,6 +325,7 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
           await touchTrustedDevice(cfg, device);
         }
 
+        clearMfaFailures(uid);
         saveMfaTabSession(uid, device.deviceId);
         saveMfaTrustedPass(uid, device.deviceId);
         onVerified();
@@ -247,11 +339,10 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
 
     evaluateSecurity();
     return () => { cancelled = true; };
-  }, [authUser, uid, userEmail, device, lockReason, onVerified, sendEmailOtp, handleBiometricUnlock]);
+  }, [authUser, uid, userEmail, device, lockReason, onVerified, handleBiometricUnlock]);
 
   const registerFailure = async (reason) => {
-    const nextFail = failCount + 1;
-    setFailCount(nextFail);
+    recordMfaFailure(uid);
     if (mfaConfig) {
       await fsRecordSecurityEvent(mfaConfig, {
         type: 'MFA_FAILED',
@@ -261,8 +352,9 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
         status: 'FAILED',
       });
     }
-    if (nextFail >= 5) {
-      setLockSecs(60);
+    const secs = getMfaLockoutRemainingSeconds(uid);
+    if (secs > 0) {
+      setLockSecs(secs);
       setPhase('locked');
       if (appMeta?.gsUrl && mfaConfig) {
         gsSendSecurityAlert(appMeta.gsUrl, appMeta.gsApiSecret || '', {
@@ -270,7 +362,7 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
           deviceId: device.deviceId,
           deviceLabel: device.label,
           title: 'Multiple Failed 2FA Verification Attempts',
-          method: 'Blocked for 60s',
+          method: `Blocked for ${secs}s`,
         }).catch(() => {});
       }
     }
@@ -296,6 +388,7 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
   };
 
   const finishVerification = async (methodsUsed) => {
+    clearMfaFailures(uid);
     let latestCfg = mfaConfig;
     if (trustDevice && !mfaConfig?.requireOtpEveryLogin) {
       const trustedDevices = await trustDeviceInMfa(mfaConfig, device);
@@ -331,23 +424,28 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
 
   const handleVerifySubmit = async (e) => {
     e.preventDefault();
-    if (phase === 'locked') return;
+    if (phase === 'locked' || phase === 'denied') return;
     setError('');
     setVerifying(true);
 
     try {
       const methodsUsed = [];
-
-      // Step 1: Verify Email OTP if required and not yet completed (skip separate check when recovery panel handles OTP)
       const isRecoveryMode = needTotp && !totpDone && totpMode === 'recovery';
+
+      // Step 1: Verify Email OTP if required (skip separate check when recovery handles OTP)
       if (needEmailOtp && !emailOtpDone && !isRecoveryMode) {
+        if (!otpSentTo) {
+          setError('Click "Verify & Send Security OTP" first to receive your 6-digit email code.');
+          setVerifying(false);
+          return;
+        }
         if (!/^\d{6}$/.test(otpInput.trim())) {
           setError('Enter the 6-digit Email OTP code.');
           setVerifying(false);
           return;
         }
         await gsVerifyLoginOtp(appMeta.gsUrl, appMeta.gsApiSecret || '', {
-          alertEmail: mfaConfig.securityAlertEmail || userEmail,
+          alertEmail: expectedSecurityEmail,
           otp: otpInput.trim(),
           deviceId: device.deviceId,
           deviceLabel: device.label,
@@ -358,11 +456,16 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
         methodsUsed.push('Email OTP');
       }
 
-      // Step 2: Verify TOTP / Backup Code / Email Recovery if required and not yet completed
+      // Step 2: Verify TOTP / Backup Code / Email Recovery
       if (needTotp && !totpDone) {
         if (totpMode === 'recovery') {
           if (!appMeta?.gsUrl) {
             setError('Email OTP Recovery requires a configured Google Apps Script URL. Recover via Firebase Console → Firestore → /security/mfa.');
+            setVerifying(false);
+            return;
+          }
+          if (!otpSentTo) {
+            setError('Complete the email confirmation & security check above, then click "Send Recovery OTP".');
             setVerifying(false);
             return;
           }
@@ -372,18 +475,30 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
             setVerifying(false);
             return;
           }
-          await gsVerifyLoginOtp(appMeta.gsUrl, appMeta.gsApiSecret || '', {
-            alertEmail: mfaConfig.securityAlertEmail || userEmail,
-            otp: recOtp,
-            deviceId: device.deviceId,
-            deviceLabel: device.label,
-          });
+
+          if (disableLostTotp && mfaConfig?.totpServerStored) {
+            await gsSaveServerTotp(appMeta.gsUrl, appMeta.gsApiSecret || '', {
+              enabled: false,
+              emailOtp: recOtp,
+              alertEmail: expectedSecurityEmail,
+              deviceId: device.deviceId,
+            });
+          } else {
+            await gsVerifyLoginOtp(appMeta.gsUrl, appMeta.gsApiSecret || '', {
+              alertEmail: expectedSecurityEmail,
+              otp: recOtp,
+              deviceId: device.deviceId,
+              deviceLabel: device.label,
+            });
+          }
+
           setEmailOtpDone(true);
 
           if (disableLostTotp) {
             await fsSaveMfaConfig({
               totpEnabled: false,
               totpSecret: '',
+              totpServerStored: false,
               requireTotpEveryLogin: false,
               backupCodeHashes: [],
             });
@@ -391,13 +506,14 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
               ...prev,
               totpEnabled: false,
               totpSecret: '',
+              totpServerStored: false,
               requireTotpEveryLogin: false,
               backupCodeHashes: [],
             }));
           }
 
           gsSendSecurityAlert(appMeta.gsUrl, appMeta.gsApiSecret || '', {
-            alertEmail: mfaConfig.securityAlertEmail || userEmail,
+            alertEmail: expectedSecurityEmail,
             deviceId: device.deviceId,
             deviceLabel: device.label,
             title: disableLostTotp ? '2FA Authenticator Disabled via Email Recovery' : '2FA Recovered via Email OTP',
@@ -418,8 +534,17 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
           setTotpDone(true);
           methodsUsed.push('2FA Backup Code');
         } else {
-          const ok = await verifyTotpCode(mfaConfig.totpSecret, totpInput);
-          if (!ok) {
+          let totpOk = false;
+          if (mfaConfig?.totpServerStored && appMeta?.gsUrl) {
+            await gsVerifyServerTotp(appMeta.gsUrl, appMeta.gsApiSecret || '', {
+              code: totpInput,
+              deviceId: device.deviceId,
+            });
+            totpOk = true;
+          } else {
+            totpOk = await verifyTotpCode(mfaConfig.totpSecret, totpInput);
+          }
+          if (!totpOk) {
             await registerFailure('Invalid Authenticator TOTP code');
             setError('Invalid 6-digit Authenticator code. Check device time sync and try again.');
             setVerifying(false);
@@ -434,7 +559,7 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
 
       await finishVerification(methodsUsed);
     } catch (err) {
-      await registerFailure(err.message || 'OTP verification failed');
+      await registerFailure(err.message || 'OTP / 2FA verification failed');
       setError(err.message || 'Verification failed.');
     } finally {
       setVerifying(false);
@@ -447,6 +572,29 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
         <div style={{ textAlign: 'center', color: 'var(--text-dim)', fontSize: '0.85rem' }}>
           <div style={{ width: 36, height: 36, border: '3px solid var(--glass-border)', borderTop: '3px solid #10b981', borderRadius: '50%', animation: 'spin 0.8s linear infinite', margin: '0 auto 1rem' }} />
           Checking device trust &amp; security...
+        </div>
+      </div>
+    );
+  }
+
+  if (phase === 'denied') {
+    return (
+      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg-main)', padding: '1rem' }}>
+        <div style={{ width: '100%', maxWidth: 420, background: 'var(--bg-card)', border: '1px solid rgba(239,68,68,0.45)', borderRadius: '1.25rem', overflow: 'hidden', boxShadow: '0 24px 64px rgba(0,0,0,0.45)' }}>
+          <div style={{ background: 'linear-gradient(135deg,#450a0a 0%,#7f1d1d 100%)', padding: '1.75rem', textAlign: 'center' }}>
+            <div style={{ width: 56, height: 56, borderRadius: '50%', background: '#ef4444', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 0.75rem' }}>
+              <Ban size={28} color="#fff" />
+            </div>
+            <h2 style={{ margin: 0, color: '#fef2f2', fontSize: '1.2rem', fontWeight: 800 }}>Unauthorized Account</h2>
+            <p style={{ color: '#fecaca', fontSize: '0.8rem', marginTop: 8, lineHeight: 1.45 }}>
+              {error || `${userEmail} is not authorized to access this CRM.`}
+            </p>
+          </div>
+          <div style={{ padding: '1.25rem', textAlign: 'center' }}>
+            <button type="button" className="btn btn-danger" onClick={onSignOut} style={{ width: '100%', justifyContent: 'center', display: 'flex', alignItems: 'center', gap: 6 }}>
+              <LogOut size={15} /> Sign Out
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -545,9 +693,62 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
     );
   }
 
+  const renderEmailDispatchGuard = (reasonLabel) => {
+    const requireConfirm = Boolean(isNewDevice || reasonLabel === 'recovery');
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem', marginBottom: '0.65rem' }}>
+        {requireConfirm && (
+          <div>
+            <label style={{ display: 'block', fontSize: '0.71rem', color: 'var(--text-dim)', marginBottom: 4 }}>
+              Confirm security email ({maskEmailAddress(expectedSecurityEmail)}):
+            </label>
+            <input
+              type="email"
+              value={emailConfirmInput}
+              onChange={e => { setEmailConfirmInput(e.target.value); setError(''); }}
+              placeholder="Enter full registered security email"
+              style={{ width: '100%', fontSize: '0.8rem', boxSizing: 'border-box' }}
+            />
+          </div>
+        )}
+
+        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+          <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#93c5fd', background: 'rgba(15,23,42,0.55)', padding: '0.45rem 0.65rem', borderRadius: '0.4rem', border: '1px solid var(--glass-border)' }}>
+            Check: {humanChallenge.a} + {humanChallenge.b} = ?
+          </div>
+          <input
+            type="text"
+            inputMode="numeric"
+            maxLength={3}
+            value={humanAnswer}
+            onChange={e => { setHumanAnswer(e.target.value.replace(/\D/g, '').slice(0, 3)); setError(''); }}
+            placeholder="Answer"
+            style={{ width: 82, textAlign: 'center', fontFamily: 'monospace', fontWeight: 700, fontSize: '0.85rem' }}
+          />
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={sendingOtp || otpCooldown > 0 || phase === 'locked'}
+            onClick={() => requestEmailOtp(mfaConfig, appMeta, isNewDevice, reasonLabel)}
+            style={{ fontSize: '0.74rem', marginLeft: 'auto', whiteSpace: 'nowrap' }}
+          >
+            <RefreshCw size={12} className={sendingOtp ? 'spin' : ''} />
+            {sendingOtp
+              ? ' Sending...'
+              : otpCooldown > 0
+                ? ` Wait ${otpCooldown}s`
+                : otpSentTo
+                  ? ' Resend OTP'
+                  : ' Verify & Send OTP'}
+          </button>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg-main)', padding: '1rem' }}>
-      <div style={{ width: '100%', maxWidth: 440, background: 'var(--bg-card)', border: '1px solid var(--glass-border)', borderRadius: '1.25rem', overflow: 'hidden', boxShadow: '0 24px 64px rgba(0,0,0,0.45)' }}>
+      <div style={{ width: '100%', maxWidth: 450, background: 'var(--bg-card)', border: '1px solid var(--glass-border)', borderRadius: '1.25rem', overflow: 'hidden', boxShadow: '0 24px 64px rgba(0,0,0,0.45)' }}>
 
         <div style={{ background: 'linear-gradient(135deg,#0f172a 0%,#1e293b 100%)', padding: '1.75rem 1.75rem 1.35rem', textAlign: 'center', borderBottom: '1px solid rgba(16,185,129,0.2)' }}>
           <div style={{ width: 54, height: 54, borderRadius: '50%', background: isNewDevice ? 'linear-gradient(135deg,#f59e0b,#ef4444)' : 'linear-gradient(135deg,#10b981,#059669)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 0.75rem', boxShadow: '0 0 24px rgba(16,185,129,0.3)' }}>
@@ -575,35 +776,21 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
               </div>
               {!emailOtpDone && (
                 <>
-                  <div style={{ fontSize: '0.74rem', color: 'var(--text-dim)', marginBottom: '0.5rem' }}>
-                    {sendingOtp
-                      ? 'Sending 6-digit security code...'
-                      : otpSentTo
-                        ? `Code sent to ${otpSentTo}`
-                        : 'Request a 6-digit code to verify this device.'}
+                  <div style={{ fontSize: '0.73rem', color: 'var(--text-dim)', marginBottom: '0.55rem', lineHeight: 1.45 }}>
+                    {otpSentTo
+                      ? <>6-digit security code sent to <strong>{otpSentTo}</strong>.</>
+                      : 'No email is sent automatically. Complete the check below to request a code.'}
                   </div>
-                  <div style={{ display: 'flex', gap: '0.5rem' }}>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      maxLength={6}
-                      value={otpInput}
-                      onChange={e => setOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                      placeholder="6-digit Email OTP"
-                      style={{ flex: 1, fontFamily: 'monospace', fontSize: '1.05rem', letterSpacing: '0.25em', textAlign: 'center', fontWeight: 700 }}
-                      autoFocus
-                    />
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      disabled={sendingOtp || otpCooldown > 0}
-                      onClick={() => sendEmailOtp(mfaConfig, appMeta, isNewDevice)}
-                      style={{ fontSize: '0.74rem', whiteSpace: 'nowrap' }}
-                    >
-                      <RefreshCw size={12} className={sendingOtp ? 'spin' : ''} />
-                      {otpCooldown > 0 ? ` ${otpCooldown}s` : ' Resend'}
-                    </button>
-                  </div>
+                  {(!otpSentTo || otpCooldown === 0) && renderEmailDispatchGuard('login')}
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={otpInput}
+                    onChange={e => setOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    placeholder="Enter 6-digit Email OTP"
+                    style={{ width: '100%', boxSizing: 'border-box', fontFamily: 'monospace', fontSize: '1.05rem', letterSpacing: '0.25em', textAlign: 'center', fontWeight: 700 }}
+                  />
                 </>
               )}
             </div>
@@ -643,13 +830,7 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
                   {totpMode !== 'recovery' && (
                     <button
                       type="button"
-                      onClick={() => {
-                        setTotpMode('recovery');
-                        setError('');
-                        if (appMeta?.gsUrl && !otpSentTo && !sendingOtp && otpCooldown === 0) {
-                          sendEmailOtp(mfaConfig, appMeta, true);
-                        }
-                      }}
+                      onClick={() => { setTotpMode('recovery'); setError(''); }}
                       style={{ background: 'none', border: 'none', color: '#fbbf24', fontSize: '0.72rem', cursor: 'pointer', textDecoration: 'underline', padding: 0 }}
                     >
                       Lost Authenticator?
@@ -661,35 +842,21 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
               {totpMode === 'recovery' ? (
                 appMeta?.gsUrl ? (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
-                    <div style={{ fontSize: '0.74rem', color: 'var(--text-dim)', lineHeight: 1.45 }}>
-                      {sendingOtp
-                        ? 'Sending 6-digit recovery code to your verified email...'
-                        : otpSentTo
-                          ? <>Recovery code sent to <strong>{otpSentTo}</strong>. Enter it below to unlock CRM.</>
-                          : 'Send a 6-digit recovery OTP to your verified security email to regain access.'}
+                    <div style={{ fontSize: '0.73rem', color: 'var(--text-dim)', lineHeight: 1.45 }}>
+                      {otpSentTo
+                        ? <>Recovery code sent to <strong>{otpSentTo}</strong>. Enter it below to unlock CRM.</>
+                        : 'Confirm your registered security email and pass the check below to request a recovery code (never sent automatically).'}
                     </div>
-                    <div style={{ display: 'flex', gap: '0.5rem' }}>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        maxLength={6}
-                        value={recoveryOtpInput}
-                        onChange={e => setRecoveryOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                        placeholder="6-digit Email OTP"
-                        style={{ flex: 1, fontFamily: 'monospace', fontSize: '1.05rem', letterSpacing: '0.25em', textAlign: 'center', fontWeight: 700 }}
-                        autoFocus
-                      />
-                      <button
-                        type="button"
-                        className="btn btn-secondary"
-                        disabled={sendingOtp || otpCooldown > 0}
-                        onClick={() => sendEmailOtp(mfaConfig, appMeta, true)}
-                        style={{ fontSize: '0.74rem', whiteSpace: 'nowrap' }}
-                      >
-                        <RefreshCw size={12} className={sendingOtp ? 'spin' : ''} />
-                        {otpCooldown > 0 ? ` ${otpCooldown}s` : (otpSentTo ? ' Resend' : ' Send OTP')}
-                      </button>
-                    </div>
+                    {(!otpSentTo || otpCooldown === 0) && renderEmailDispatchGuard('recovery')}
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      value={recoveryOtpInput}
+                      onChange={e => setRecoveryOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      placeholder="Enter 6-digit Recovery Email OTP"
+                      style={{ width: '100%', boxSizing: 'border-box', fontFamily: 'monospace', fontSize: '1.05rem', letterSpacing: '0.25em', textAlign: 'center', fontWeight: 700 }}
+                    />
                     <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.74rem', color: '#fcd34d', cursor: 'pointer' }}>
                       <input
                         type="checkbox"
@@ -715,7 +882,7 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
                   value={totpInput}
                   onChange={e => setTotpInput(totpMode === 'backup' ? e.target.value.toUpperCase() : e.target.value.replace(/\D/g, '').slice(0, 6))}
                   placeholder={totpMode === 'backup' ? 'XXXX-XXXX' : '6-digit Authenticator Code'}
-                  style={{ width: '100%', fontFamily: 'monospace', fontSize: '1.05rem', letterSpacing: '0.2em', textAlign: 'center', fontWeight: 700 }}
+                  style={{ width: '100%', boxSizing: 'border-box', fontFamily: 'monospace', fontSize: '1.05rem', letterSpacing: '0.2em', textAlign: 'center', fontWeight: 700 }}
                   autoFocus={!needEmailOtp}
                 />
               )}

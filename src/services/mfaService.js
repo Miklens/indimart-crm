@@ -13,6 +13,61 @@ const TRUST_TTL_DAYS = 30;
 const SS_MFA_PASS_KEY = 'indimart_mfa_tab_verified';
 const LS_TRUSTED_PASS_KEY = 'indimart_mfa_trusted_pass';
 const LS_SECURITY_PREFS_KEY = 'indimart_security_prefs';
+const LS_MFA_LOCKOUT_KEY = 'indimart_mfa_lockout';
+const MFA_MAX_FAILS_BEFORE_LOCK = 5;
+
+export function maskEmailAddress(email) {
+  const clean = String(email || '').trim();
+  const at = clean.indexOf('@');
+  if (at <= 0) return 'your registered email';
+  const local = clean.slice(0, at);
+  const domain = clean.slice(at + 1);
+  const shown = local.length <= 2 ? local[0] : local.slice(0, 2);
+  return `${shown}***@${domain}`;
+}
+
+function readMfaLockState(uid = 'default') {
+  const key = `${LS_MFA_LOCKOUT_KEY}_${uid}`;
+  for (const store of [() => localStorage.getItem(key), () => sessionStorage.getItem(key)]) {
+    try {
+      const parsed = JSON.parse(store() || 'null');
+      if (parsed && typeof parsed.failures === 'number') return parsed;
+    } catch { /* ignore */ }
+  }
+  return { failures: 0, lockedUntil: 0 };
+}
+
+function writeMfaLockState(uid = 'default', state) {
+  const key = `${LS_MFA_LOCKOUT_KEY}_${uid}`;
+  const raw = JSON.stringify(state);
+  try { localStorage.setItem(key, raw); } catch { /* ignore */ }
+  try { sessionStorage.setItem(key, raw); } catch { /* ignore */ }
+}
+
+export function getMfaLockoutRemainingSeconds(uid = 'default') {
+  const { lockedUntil } = readMfaLockState(uid);
+  if (!lockedUntil || Date.now() >= lockedUntil) return 0;
+  return Math.ceil((lockedUntil - Date.now()) / 1000);
+}
+
+export function recordMfaFailure(uid = 'default') {
+  const cur = readMfaLockState(uid);
+  const failures = (cur.failures || 0) + 1;
+  let lockedUntil = 0;
+  if (failures >= MFA_MAX_FAILS_BEFORE_LOCK) {
+    const exp = Math.min(3, failures - MFA_MAX_FAILS_BEFORE_LOCK); // 60s -> 120s -> 240s -> 480s
+    lockedUntil = Date.now() + 60 * 1000 * Math.pow(2, exp);
+  }
+  const next = { failures, lockedUntil };
+  writeMfaLockState(uid, next);
+  return next;
+}
+
+export function clearMfaFailures(uid = 'default') {
+  const key = `${LS_MFA_LOCKOUT_KEY}_${uid}`;
+  try { localStorage.removeItem(key); } catch { /* ignore */ }
+  try { sessionStorage.removeItem(key); } catch { /* ignore */ }
+}
 
 export function clearMfaTabSession() {
   try { sessionStorage.removeItem(SS_MFA_PASS_KEY); } catch { /* ignore */ }
@@ -89,10 +144,12 @@ export function syncLocalSecurityPrefs(mfaConfig, uid, deviceId) {
 export const DEFAULT_MFA_CONFIG = {
   totpEnabled: false,
   totpSecret: '',
+  totpServerStored: false,
   requireTotpEveryLogin: false,
   emailOtpEnabled: false,
   requireOtpEveryLogin: false,
   securityAlertEmail: '',
+  allowedAuthEmails: [],
   trustedDevices: [],
   biometricDevices: [],
   quickPinHash: '',
@@ -244,26 +301,38 @@ export async function verifyAndConsumeBackupCode(mfaConfig, rawInput) {
   return { ok: true, remainingHashes };
 }
 
-async function postAppsScriptSecurity(gsUrl, apiSecret, action, payload = {}) {
+async function postAppsScriptSecurity(gsUrl, apiSecret, action, payload = {}, timeoutMs = 25000) {
   if (!isValidAppsScriptUrl(gsUrl)) {
     throw new Error('Google Apps Script HTTPS URL is not configured.');
   }
   const user = getCurrentUser();
   const idToken = user ? await user.getIdToken() : '';
-  const res = await fetch(gsUrl.trim(), {
-    method: 'POST',
-    body: JSON.stringify({
-      action,
-      apiSecret: apiSecret || '',
-      idToken,
-      authEmail: user?.email || '',
-      ...payload,
-    }),
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const data = await res.json();
-  if (!data.success) throw new Error(data.error || 'Apps Script security check failed');
-  return data;
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    const res = await fetch(gsUrl.trim(), {
+      method: 'POST',
+      body: JSON.stringify({
+        action,
+        apiSecret: apiSecret || '',
+        idToken,
+        authEmail: user?.email || '',
+        ...payload,
+      }),
+      signal: controller ? controller.signal : undefined,
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    if (!data.success) throw new Error(data.error || 'Apps Script security check failed');
+    return data;
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      throw new Error('Security request timed out. Please try again.', { cause: err });
+    }
+    throw err;
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
 }
 
 export async function gsRequestLoginOtp(gsUrl, apiSecret, { alertEmail, deviceId, deviceLabel, reason }) {
@@ -292,4 +361,19 @@ export async function gsSendSecurityAlert(gsUrl, apiSecret, { alertEmail, device
     title: title || 'New Device Sign-In Alert',
     method: method || 'Verified',
   });
+}
+
+export async function gsSaveServerTotp(gsUrl, apiSecret, payload) {
+  return postAppsScriptSecurity(gsUrl, apiSecret, 'saveServerTotp', payload);
+}
+
+export async function gsVerifyServerTotp(gsUrl, apiSecret, { code, deviceId }) {
+  return postAppsScriptSecurity(gsUrl, apiSecret, 'verifyServerTotp', {
+    code: String(code || '').trim(),
+    deviceId: deviceId || '',
+  });
+}
+
+export async function gsSaveSecurityPolicy(gsUrl, apiSecret, payload) {
+  return postAppsScriptSecurity(gsUrl, apiSecret, 'saveSecurityPolicy', payload);
 }

@@ -10,6 +10,7 @@
 
 import { flattenInvoices } from '../utils/dataConfig';
 import { isValidAppsScriptUrl } from '../utils/security';
+import { getCurrentUser } from '../firebase';
 
 const GS_DEBOUNCE_MS = 3000;
 let _timer = null;
@@ -28,9 +29,21 @@ async function gsPost(gsUrl, payload, timeoutMs = GS_REQUEST_TIMEOUT_MS) {
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timeoutId = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   try {
+    const user = getCurrentUser();
+    let idToken = payload?.idToken || '';
+    if (!idToken && user && typeof user.getIdToken === 'function') {
+      try {
+        idToken = await user.getIdToken();
+      } catch { /* ignore */ }
+    }
+    const enrichedPayload = {
+      ...payload,
+      ...(idToken ? { idToken } : {}),
+      ...(user?.email ? { authEmail: payload?.authEmail || user.email } : {}),
+    };
     const res = await fetch(gsUrl.trim(), {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: JSON.stringify(enrichedPayload),
       redirect: 'follow',
       signal: controller ? controller.signal : undefined,
     });

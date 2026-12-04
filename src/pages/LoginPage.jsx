@@ -237,7 +237,7 @@ export default function LoginPage({ onLogin }) {
             </button>
 
             <div style={{ textAlign: 'center', fontSize: '0.7rem', color: 'var(--text-dim)', marginTop: '0.25rem' }}>
-              🔒 Zero-cache mode active · Auto-locks after 15m inactivity
+              🔒 Zero-cache mode active · Configurable auto-lock &amp; 2FA protection
             </div>
           </form>
         </div>

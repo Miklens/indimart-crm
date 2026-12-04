@@ -3,14 +3,24 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Require an authenticated Firebase user for every operation.
-    // RECOMMENDED: Replace `true` below with your authorized account email(s), e.g.:
-    //   request.auth.token.email in ['owner@yourcompany.com']
-    // and ensure email/password self-registration is disabled in Firebase Console.
+    // Require an authenticated Firebase user AND enforce dynamic Owner Email Allowlist
+    // stored in /security/mfa.allowedAuthEmails (plus optional static allowlist below).
+    // IMPORTANT: Also uncheck "Enable create (sign-up)" in Firebase Console -> Authentication -> Settings.
+    function isOwnerAllowed(mfaDoc) {
+      return !('allowedAuthEmails' in mfaDoc.data)
+        || !(mfaDoc.data.allowedAuthEmails is list)
+        || mfaDoc.data.allowedAuthEmails.size() == 0
+        || request.auth.token.email.lower() in mfaDoc.data.allowedAuthEmails;
+    }
+
     function isAuthorized() {
       return request.auth != null
         && request.auth.uid != null
-        && request.auth.token.email != null;
+        && request.auth.token.email != null
+        && (
+          !exists(/databases/$(database)/documents/security/mfa)
+          || isOwnerAllowed(get(/databases/$(database)/documents/security/mfa))
+        );
     }
 
     // Leads collection

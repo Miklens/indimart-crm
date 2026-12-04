@@ -104,12 +104,13 @@ export async function gsSyncFirebaseConfig(gsUrl, firebaseConfig, sellerMobile =
 /**
  * Trigger an immediate Gmail -> Firestore + Google Sheets lead sync in Apps Script via authenticated POST body.
  */
-export async function gsTriggerGmailSync(gsUrl, { projectId = '', apiKey = '', sellerMobile = '', apiSecret = '' } = {}) {
+export async function gsTriggerGmailSync(gsUrl, { projectId = '', apiKey = '', sellerMobile = '', apiSecret = '', idToken = '' } = {}) {
   return gsPost(gsUrl, {
     action: 'syncGmailLeads',
     apiSecret,
     projectId,
     apiKey,
     sellerMobile,
+    idToken,
   });
 }

@@ -1,7 +1,7 @@
 /* eslint-disable react-hooks/set-state-in-effect, react-refresh/only-export-components */
 import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { generateInvoiceNumber, flattenInvoices, DATA_CONFIG, normalizeContact, getLeadForInvoice } from '../utils/dataConfig';
-import { isFirebaseConfigured, initFirebaseIfConfigured, getFirebaseConfig } from '../firebase';
+import { isFirebaseConfigured, initFirebaseIfConfigured, getFirebaseConfig, getCurrentUser } from '../firebase';
 import {
   fsSetLead, fsUpdateLead, fsDeleteLead, fsListenLeads,
   fsSetInvoice, fsDeleteInvoice, fsListenInvoices,
@@ -216,12 +216,14 @@ export function AppProvider({ children, authUser }) {
   const gsUrlRef = useRef(gsUrl);
   const gsApiSecretRef = useRef(gsApiSecret);
   const autoSyncRef = useRef(autoSyncEnabled);
+  const sellerMobileRef = useRef(companySettings.mobile || '');
   const lastFbSyncedSigRef = useRef('');
   useEffect(() => {
     gsUrlRef.current = gsUrl;
     gsApiSecretRef.current = gsApiSecret;
     autoSyncRef.current = autoSyncEnabled;
-  }, [gsUrl, gsApiSecret, autoSyncEnabled]);
+    sellerMobileRef.current = companySettings.mobile || '';
+  }, [gsUrl, gsApiSecret, autoSyncEnabled, companySettings.mobile]);
   // Ref-based ID counter: always tracks the highest IM-number seen across Firestore pushes,
   // preventing collisions when leads arrive via listener while addLead() is also called.
   const nextLeadNumRef = useRef(1);
@@ -1001,11 +1003,20 @@ export function AppProvider({ children, authUser }) {
 
     try {
       const fbCfg = getFirebaseConfig();
+      let idToken = '';
+      try {
+        const user = getCurrentUser();
+        if (user && typeof user.getIdToken === 'function') {
+          idToken = await user.getIdToken();
+        }
+      } catch { /* ignore */ }
+
       const res = await gsTriggerGmailSync(targetUrl, {
         projectId: fbCfg?.projectId || '',
         apiKey: fbCfg?.apiKey || '',
-        sellerMobile: companySettings?.mobile || '',
+        sellerMobile: sellerMobileRef.current || '',
         apiSecret: targetSecret,
+        idToken,
       });
       const summary = {
         timestamp: Date.now(),
@@ -1013,11 +1024,20 @@ export function AppProvider({ children, authUser }) {
         synced: res.synced || 0,
         skipped: res.skipped || 0,
         errors: res.errors || 0,
+        lastError: res.lastError || '',
       };
       setLastGmailSync(summary);
 
-      if (summary.synced > 0) {
+      if (summary.synced > 0 && summary.errors > 0) {
+        showBanner(`⚠️ Synced ${summary.synced} lead(s), but ${summary.errors} failed: ${summary.lastError || 'check Apps Script SyncLog'}`, 'warning');
+      } else if (summary.synced > 0) {
         showBanner(`✅ Synced ${summary.synced} new lead(s) from Gmail (${summary.skipped} duplicates skipped).`, 'success');
+      } else if (summary.errors > 0) {
+        const errMsg = summary.lastError || `${summary.errors} lead(s) failed to save`;
+        setLastGmailSync({ ...summary, error: errMsg });
+        if (!silent) {
+          showBanner(`❌ Gmail sync error: ${errMsg}`, 'error');
+        }
       } else if (!silent) {
         showBanner(`📧 Gmail checked — all caught up (${summary.scanned} scanned, ${summary.skipped} skipped, 0 new).`, 'success');
       }
@@ -1033,7 +1053,7 @@ export function AppProvider({ children, authUser }) {
       gmailSyncInFlightRef.current = false;
       setGmailSyncing(false);
     }
-  }, [gsUrl, gsApiSecret, companySettings, showBanner]);
+  }, [gsUrl, gsApiSecret, showBanner]);
 
   const getNextInvoiceNumber = useCallback(async () => {
     const invoiceFormat = companySettings.invoiceFormat || 'standard';

@@ -199,8 +199,15 @@ function loadFirestoreLeadsRaw_(cfg) {
       if (cfg.apiKey) url += '&key=' + encodeURIComponent(cfg.apiKey);
       if (pageToken) url += '&pageToken=' + encodeURIComponent(pageToken);
 
-      const res = UrlFetchApp.fetch(url, { method: 'get', headers: getFirestoreAuthHeaders_(cfg), muteHttpExceptions: true });
-      if (res.getResponseCode() < 200 || res.getResponseCode() >= 300) break;
+      const res = UrlFetchApp.fetch(url, { method: 'get', headers: headers, muteHttpExceptions: true });
+      const code = res.getResponseCode();
+      if (code < 200 || code >= 300) {
+        firestoreError = (code === 401 || code === 403)
+          ? 'Firestore read HTTP ' + code + ' (Permission denied — run configureFirestoreAuthUser in Apps Script)'
+          : 'Firestore read HTTP ' + code;
+        Logger.log('loadExistingLeadsState_ error: ' + firestoreError);
+        break;
+      }
 
       const json = JSON.parse(res.getContentText() || '{}');
       (json.documents || []).forEach(doc => {
@@ -397,39 +404,67 @@ function configureFirestoreAuthUser(email, password) {
   if (email) props.setProperty('CRM_FB_EMAIL', String(email).trim());
   if (password) props.setProperty('CRM_FB_PASSWORD', String(password));
   CacheService.getScriptCache().remove('CRM_FB_ID_TOKEN');
+  props.deleteProperty('CRM_FB_AUTH_ERROR');
   Logger.log('Firestore sync auth user configured.');
   return { success: true };
 }
 
-function getFirestoreAuthHeaders_(cfg) {
+function getFirestoreAuthHeaders_(cfg, fallbackIdToken) {
   const props = PropertiesService.getScriptProperties();
   const email = props.getProperty('CRM_FB_EMAIL');
   const password = props.getProperty('CRM_FB_PASSWORD');
-  if (!email || !password || !cfg.apiKey) return {};
-
   const cache = CacheService.getScriptCache();
-  let token = cache.get('CRM_FB_ID_TOKEN');
-  if (!token) {
-    try {
-      const authUrl = 'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=' + encodeURIComponent(cfg.apiKey);
-      const res = UrlFetchApp.fetch(authUrl, {
-        method: 'post',
-        contentType: 'application/json',
-        payload: JSON.stringify({ email: email, password: password, returnSecureToken: true }),
-        muteHttpExceptions: true
-      });
-      if (res.getResponseCode() === 200) {
-        const json = JSON.parse(res.getContentText() || '{}');
-        if (json.idToken) {
-          token = json.idToken;
-          cache.put('CRM_FB_ID_TOKEN', token, 3000); // 50 mins
+
+  if (email && password && cfg.apiKey) {
+    let token = cache.get('CRM_FB_ID_TOKEN');
+    if (!token) {
+      try {
+        const authUrl = 'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=' + encodeURIComponent(cfg.apiKey);
+        const res = UrlFetchApp.fetch(authUrl, {
+          method: 'post',
+          contentType: 'application/json',
+          payload: JSON.stringify({ email: email, password: password, returnSecureToken: true }),
+          muteHttpExceptions: true
+        });
+        const code = res.getResponseCode();
+        const text = res.getContentText() || '{}';
+        if (code === 200) {
+          const json = JSON.parse(text);
+          if (json.idToken) {
+            token = json.idToken;
+            cache.put('CRM_FB_ID_TOKEN', token, 3000); // 50 mins
+            props.deleteProperty('CRM_FB_AUTH_ERROR');
+          }
+        } else {
+          let errMsg = 'HTTP ' + code;
+          try {
+            const errJson = JSON.parse(text);
+            errMsg = (errJson.error && errJson.error.message) || errMsg;
+          } catch (ignore) { }
+          props.setProperty('CRM_FB_AUTH_ERROR', errMsg);
+          Logger.log('Firestore Auth signInWithPassword failed: ' + errMsg);
         }
+      } catch (e) {
+        props.setProperty('CRM_FB_AUTH_ERROR', e.message);
+        Logger.log('Firestore Auth signIn error: ' + e.message);
       }
-    } catch (e) {
-      Logger.log('Firestore Auth signIn error: ' + e.message);
     }
+    if (token) return { Authorization: 'Bearer ' + token };
   }
-  return token ? { Authorization: 'Bearer ' + token } : {};
+
+  // Fallback: use authenticated Firebase ID token forwarded by the signed-in CRM app
+  if (fallbackIdToken && String(fallbackIdToken).trim()) {
+    const cleanToken = String(fallbackIdToken).trim();
+    cache.put('CRM_FB_APP_ID_TOKEN', cleanToken, 2400); // 40 mins
+    return { Authorization: 'Bearer ' + cleanToken };
+  }
+
+  const cachedAppToken = cache.get('CRM_FB_APP_ID_TOKEN');
+  if (cachedAppToken) {
+    return { Authorization: 'Bearer ' + cachedAppToken };
+  }
+
+  return {};
 }
 
 function constantTimeEquals_(a, b) {
@@ -730,7 +765,7 @@ function doPost(e) {
         if (body.projectId || body.apiKey || body.sellerMobile) {
           configureGmailSync(body.projectId, body.sellerMobile, body.apiKey);
         }
-        result = syncIndiaMartGmailLeads();
+        result = syncIndiaMartGmailLeads(body.idToken || '');
         break;
       case 'requestLoginOtp':
         result = handleRequestLoginOtp_(body);
@@ -939,8 +974,12 @@ function logAction(action, recordId, id, details) {
 // ─── GMAIL → FIRESTORE + SHEETS AUTO-SYNC ───────────────────────────────────
 
 const GMAIL_SYNC_LABEL = 'CRM-Synced';
-const GMAIL_SYNC_QUERY = '(from:indiamart.com OR from:buyers@indiamart.com OR from:enquiries@indiamart.com) (subject:"Enquiry" OR subject:"BuyLead" OR subject:"Lead" OR subject:"Call" OR subject:"Query") -label:CRM-Synced newer_than:7d';
+const GMAIL_SENDER_FILTER = '(from:indiamart.com OR from:@indiamart.com OR from:buyers@indiamart.com OR from:enquiries@indiamart.com)';
+const GMAIL_SUBJECT_FILTER = '(subject:"Enquiry" OR subject:"BuyLead" OR subject:"Buy Lead" OR subject:"Lead" OR subject:"Call" OR subject:"Query" OR subject:"Requirement" OR subject:"Buyer" OR subject:"PNS" OR subject:"Message")';
+const GMAIL_SYNC_QUERY = GMAIL_SENDER_FILTER + ' ' + GMAIL_SUBJECT_FILTER + ' -label:CRM-Synced newer_than:14d';
+const GMAIL_RECHECK_LABELED_QUERY = GMAIL_SENDER_FILTER + ' ' + GMAIL_SUBJECT_FILTER + ' label:CRM-Synced newer_than:3d';
 const GMAIL_MAX_THREADS_PER_RUN = 30;
+const GMAIL_MAX_PROCESSED_IDS = 300;
 const DUPLICATE_WINDOW_MS = 48 * 60 * 60 * 1000;
 
 /**
@@ -1057,11 +1096,34 @@ function ensureGmailSyncTrigger_() {
   }
 }
 
+function loadProcessedGmailMsgIds_() {
+  try {
+    const raw = PropertiesService.getScriptProperties().getProperty('GMAIL_PROCESSED_MSG_IDS');
+    if (!raw) return { list: [], set: {} };
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return { list: [], set: {} };
+    const set = {};
+    parsed.forEach(id => { if (id) set[id] = true; });
+    return { list: parsed, set: set };
+  } catch (e) {
+    return { list: [], set: {} };
+  }
+}
+
+function saveProcessedGmailMsgIds_(list) {
+  try {
+    const trimmed = list.slice(-GMAIL_MAX_PROCESSED_IDS);
+    PropertiesService.getScriptProperties().setProperty('GMAIL_PROCESSED_MSG_IDS', JSON.stringify(trimmed));
+  } catch (e) {
+    Logger.log('saveProcessedGmailMsgIds_ error: ' + e.message);
+  }
+}
+
 /**
  * Main Gmail → Firestore + Google Sheets auto-sync entry point.
- * Called by time-driven trigger every 5 minutes or manually via doGet (?action=syncGmailLeads).
+ * Called by time-driven trigger every 5 minutes or manually via authenticated POST (action: syncGmailLeads).
  */
-function syncIndiaMartGmailLeads() {
+function syncIndiaMartGmailLeads(fallbackIdToken) {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(10000)) {
     return { success: false, error: 'Another Gmail sync is already in progress.' };
@@ -1076,16 +1138,33 @@ function syncIndiaMartGmailLeads() {
       return { success: false, error: msg };
     }
 
+    const authHeaders = getFirestoreAuthHeaders_(cfg, fallbackIdToken);
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const label = getOrCreateGmailLabel_(GMAIL_SYNC_LABEL);
-    const threads = GmailApp.search(GMAIL_SYNC_QUERY, 0, GMAIL_MAX_THREADS_PER_RUN);
 
-    if (!threads || threads.length === 0) {
+    // Search both unlabeled threads (up to 14d) AND recently updated labeled threads (last 3d)
+    // so new IndiaMART emails grouped into an existing CRM-Synced Gmail thread are never missed.
+    const unlabeledThreads = GmailApp.search(GMAIL_SYNC_QUERY, 0, GMAIL_MAX_THREADS_PER_RUN) || [];
+    const labeledRecentThreads = GmailApp.search(GMAIL_RECHECK_LABELED_QUERY, 0, GMAIL_MAX_THREADS_PER_RUN) || [];
+    const seenThreadIds = {};
+    const threads = [];
+    unlabeledThreads.concat(labeledRecentThreads).forEach(th => {
+      const tid = th.getId();
+      if (!seenThreadIds[tid]) {
+        seenThreadIds[tid] = true;
+        threads.push(th);
+      }
+    });
+
+    if (threads.length === 0) {
       return { success: true, scanned: 0, synced: 0, skipped: 0, errors: 0 };
     }
 
+    const processedState = loadProcessedGmailMsgIds_();
+    let processedListChanged = false;
+
     const catalogProducts = getSheetData(ss, SHEET_NAMES.PRODUCTS);
-    const existingState = loadExistingLeadsState_(ss, cfg);
+    const existingState = loadExistingLeadsState_(ss, cfg, authHeaders);
     const existingLeads = existingState.leads;
     let nextIdNum = existingState.nextIdNum;
 
@@ -1093,15 +1172,22 @@ function syncIndiaMartGmailLeads() {
     let synced = 0;
     let skipped = 0;
     let errors = 0;
+    let firstError = existingState.firestoreError || '';
     const details = [];
 
     for (let t = 0; t < threads.length; t++) {
       const thread = threads[t];
       const messages = thread.getMessages();
       let threadHasWriteError = false;
+      const alreadyLabeled = thread.getLabels().some(l => l.getName() === GMAIL_SYNC_LABEL);
 
       for (let m = 0; m < messages.length; m++) {
         const message = messages[m];
+        const msgId = message.getId();
+        if (processedState.set[msgId]) {
+          continue;
+        }
+
         scanned++;
 
         const parsed = parseIndiaMartEmail(message, {
@@ -1112,6 +1198,9 @@ function syncIndiaMartGmailLeads() {
 
         if (!parsed.isLead) {
           skipped++;
+          processedState.set[msgId] = true;
+          processedState.list.push(msgId);
+          processedListChanged = true;
           logAction('SKIPPED', 'gmail', '', parsed.reason + ' | Subject: ' + (message.getSubject() || ''));
           details.push({ status: 'SKIPPED', reason: parsed.reason, subject: message.getSubject() });
           continue;
@@ -1120,6 +1209,9 @@ function syncIndiaMartGmailLeads() {
         const dupLead = findDuplicateLead_(existingLeads, parsed.lead);
         if (dupLead) {
           skipped++;
+          processedState.set[msgId] = true;
+          processedState.list.push(msgId);
+          processedListChanged = true;
           logAction('SKIPPED', dupLead.id || 'duplicate', '', 'Duplicate lead (' + parsed.lead.contact + ' / ' + parsed.lead.product + ')');
           details.push({ status: 'SKIPPED', reason: 'Duplicate of ' + (dupLead.id || 'existing lead'), contact: parsed.lead.contact });
           continue;
@@ -1128,12 +1220,16 @@ function syncIndiaMartGmailLeads() {
         const docId = 'IM' + String(nextIdNum++).padStart(3, '0');
         const leadPayload = Object.assign({}, parsed.lead, { id: docId });
 
-        const fsRes = pushLeadToFirestore_(cfg, leadPayload);
+        const fsRes = pushLeadToFirestore_(cfg, leadPayload, authHeaders);
         if (!fsRes.ok) {
           errors++;
           threadHasWriteError = true;
+          const errDetail = (fsRes.code === 401 || fsRes.code === 403)
+            ? 'Firestore HTTP ' + fsRes.code + ' (Permission denied — run configureFirestoreAuthUser in Apps Script)'
+            : 'Firestore HTTP ' + fsRes.code;
+          if (!firstError) firstError = errDetail;
           logAction('ERROR', docId, '', 'Firestore PATCH failed (' + fsRes.code + '): ' + fsRes.body);
-          details.push({ status: 'ERROR', docId: docId, error: 'Firestore HTTP ' + fsRes.code });
+          details.push({ status: 'ERROR', docId: docId, error: errDetail });
           continue;
         }
 
@@ -1147,18 +1243,38 @@ function syncIndiaMartGmailLeads() {
           timestamp: leadPayload.timestamp
         });
 
+        processedState.set[msgId] = true;
+        processedState.list.push(msgId);
+        processedListChanged = true;
+
         synced++;
         logAction('GMAIL_SYNC', docId, '', 'Synced ' + leadPayload.customerName + ' (' + leadPayload.contact + ') - ' + leadPayload.product);
         details.push({ status: 'SYNCED', docId: docId, customerName: leadPayload.customerName, contact: leadPayload.contact, product: leadPayload.product });
       }
 
       // Only label the thread if all lead writes succeeded so failed writes retry automatically
-      if (!threadHasWriteError) {
+      if (!threadHasWriteError && !alreadyLabeled) {
         thread.addLabel(label);
       }
     }
 
-    return { success: true, scanned: scanned, synced: synced, skipped: skipped, errors: errors, details: details };
+    if (processedListChanged) {
+      saveProcessedGmailMsgIds_(processedState.list);
+    }
+
+    const result = {
+      success: !(errors > 0 && synced === 0),
+      scanned: scanned,
+      synced: synced,
+      skipped: skipped,
+      errors: errors,
+      details: details
+    };
+    if (errors > 0 && firstError) {
+      result.lastError = firstError;
+      if (synced === 0) result.error = firstError;
+    }
+    return result;
   } catch (err) {
     logAction('GMAIL_SYNC_ERROR', 'syncIndiaMartGmailLeads', '', err.message);
     return { success: false, error: err.message };
@@ -1341,7 +1457,7 @@ function extractBuyerMobile_(text, sellerMobile) {
   if (!text) return '0000000000';
   const sellerLast10 = normalizeIndianMobile_(sellerMobile);
   // Match +91 / 91 / 0 prefixed or bare 10-digit Indian mobile numbers, allowing spaces or hyphens
-  const regex = /(?:\+?91[\s\-]?|0)?([6-9]\d{4}[\s\-]?\d{5}|[6-9]\d{2}[\s\-]?\d{3}[\s\-]?\d{4})\b/g;
+  const regex = /(?:^|[^0-9])(?:\+?91[\s\-]?|0)?([6-9]\d{4}[\s\-]?\d{5}|[6-9]\d{2}[\s\-]?\d{3}[\s\-]?\d{4})\b/g;
   let match;
   while ((match = regex.exec(text)) !== null) {
     const candidate = normalizeIndianMobile_(match[1]);
@@ -1542,9 +1658,11 @@ function matchCatalogProduct_(productName, catalogProducts) {
  * Load existing leads from Firestore REST API (primary) and Leads sheet (fallback/merge)
  * to support duplicate detection and collision-free IM<number> ID generation.
  */
-function loadExistingLeadsState_(ss, cfg) {
+function loadExistingLeadsState_(ss, cfg, authHeaders) {
   const byId = {};
   let nextIdNum = 1;
+  let firestoreError = '';
+  const headers = authHeaders || getFirestoreAuthHeaders_(cfg);
 
   const trackId = (id) => {
     const m = String(id || '').match(/^IM(\d+)$/);
@@ -1593,8 +1711,15 @@ function loadExistingLeadsState_(ss, cfg) {
       if (cfg.apiKey) url += '&key=' + encodeURIComponent(cfg.apiKey);
       if (pageToken) url += '&pageToken=' + encodeURIComponent(pageToken);
 
-      const res = UrlFetchApp.fetch(url, { method: 'get', headers: getFirestoreAuthHeaders_(cfg), muteHttpExceptions: true });
-      if (res.getResponseCode() < 200 || res.getResponseCode() >= 300) break;
+      const res = UrlFetchApp.fetch(url, { method: 'get', headers: headers, muteHttpExceptions: true });
+      const code = res.getResponseCode();
+      if (code < 200 || code >= 300) {
+        firestoreError = (code === 401 || code === 403)
+          ? 'Firestore read HTTP ' + code + ' (Permission denied — run configureFirestoreAuthUser in Apps Script)'
+          : 'Firestore read HTTP ' + code;
+        Logger.log('loadExistingLeadsState_ error: ' + firestoreError);
+        break;
+      }
 
       const json = JSON.parse(res.getContentText() || '{}');
       const docs = json.documents || [];
@@ -1614,14 +1739,16 @@ function loadExistingLeadsState_(ss, cfg) {
       });
       pageToken = json.nextPageToken || '';
       pages++;
-    } while (pageToken && pages < 10);
+    } while (pageToken && pages < 50);
   } catch (e) {
+    firestoreError = e.message;
     Logger.log('Firestore lead list fallback to sheet only: ' + e.message);
   }
 
   return {
     leads: Object.keys(byId).map(k => byId[k]),
-    nextIdNum: nextIdNum
+    nextIdNum: nextIdNum,
+    firestoreError: firestoreError
   };
 }
 
@@ -1655,7 +1782,7 @@ function findDuplicateLead_(existingLeads, newLead) {
 
 function toFirestoreValue_(val) {
   if (typeof val === 'string') return { stringValue: val };
-  if (typeof val === 'number') return { doubleValue: val };
+  if (typeof val === 'number') return { doubleValue: Number.isFinite(val) ? val : 0 };
   if (Array.isArray(val)) {
     return {
       arrayValue: {
@@ -1663,7 +1790,9 @@ function toFirestoreValue_(val) {
           const itemFields = {};
           Object.keys(item).forEach(k => {
             const v = item[k];
-            itemFields[k] = typeof v === 'number' ? { doubleValue: v } : { stringValue: String(v) };
+            itemFields[k] = typeof v === 'number'
+              ? { doubleValue: Number.isFinite(v) ? v : 0 }
+              : { stringValue: String(v === undefined || v === null ? '' : v) };
           });
           return { mapValue: { fields: itemFields } };
         })
@@ -1673,11 +1802,11 @@ function toFirestoreValue_(val) {
   return { stringValue: String(val === undefined || val === null ? '' : val) };
 }
 
-function pushLeadToFirestore_(cfg, leadPayload) {
+function pushLeadToFirestore_(cfg, leadPayload, authHeaders) {
   const patchFieldsList = [
     'id', 'date', 'customerName', 'contact', 'product', 'status',
     'followUpDate', 'orderValue', 'remarks', 'state', 'city',
-    'source', 'timestamp', 'productList', 'history'
+    'source', 'timestamp', 'productList', 'history', 'updatedAt'
   ];
 
   const firestoreFields = {};
@@ -1696,7 +1825,7 @@ function pushLeadToFirestore_(cfg, leadPayload) {
   const response = UrlFetchApp.fetch(patchUrl, {
     method: 'patch',
     contentType: 'application/json',
-    headers: getFirestoreAuthHeaders_(cfg),
+    headers: authHeaders || getFirestoreAuthHeaders_(cfg),
     payload: JSON.stringify({ name: patchDocName, fields: firestoreFields }),
     muteHttpExceptions: true
   });

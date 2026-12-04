@@ -135,9 +135,9 @@ export default function Settings() {
     setGmailSyncStatus(null);
     const res = await syncGmailLeadsNow({ silent: false, force: true, customUrl: targetUrl, customSecret: targetSecret });
     if (res?.error) {
-      setGmailSyncStatus({ type: 'error', message: res.error });
+      setGmailSyncStatus({ type: 'error', message: res.error, ...res });
     } else if (res) {
-      setGmailSyncStatus({ type: 'success', ...res });
+      setGmailSyncStatus({ type: res.errors > 0 ? 'warning' : 'success', ...res });
     }
   };
 
@@ -1056,20 +1056,22 @@ export default function Settings() {
           </div>
 
           {(() => {
-            const status = gmailSyncStatus || (lastGmailSync ? { type: lastGmailSync.error ? 'error' : 'success', message: lastGmailSync.error, ...lastGmailSync } : null);
+            const status = gmailSyncStatus || (lastGmailSync ? { type: lastGmailSync.error ? 'error' : (lastGmailSync.errors > 0 ? 'warning' : 'success'), message: lastGmailSync.error, ...lastGmailSync } : null);
             if (!status) return null;
+            const isOk = status.type === 'success';
+            const isWarn = status.type === 'warning';
             return (
               <div style={{
                 marginTop: '0.85rem',
                 padding: '0.65rem 0.9rem',
                 borderRadius: '0.5rem',
                 fontSize: '0.78rem',
-                background: status.type === 'success' ? 'rgba(16,185,129,0.1)' : 'rgba(239,68,68,0.1)',
-                border: `1px solid ${status.type === 'success' ? 'rgba(16,185,129,0.3)' : 'rgba(239,68,68,0.3)'}`,
-                color: status.type === 'success' ? '#34d399' : '#fca5a5'
+                background: isOk ? 'rgba(16,185,129,0.1)' : isWarn ? 'rgba(245,158,11,0.1)' : 'rgba(239,68,68,0.1)',
+                border: `1px solid ${isOk ? 'rgba(16,185,129,0.3)' : isWarn ? 'rgba(245,158,11,0.35)' : 'rgba(239,68,68,0.3)'}`,
+                color: isOk ? '#34d399' : isWarn ? '#fbbf24' : '#fca5a5'
               }}>
-                {status.type === 'success'
-                  ? `✅ Scanned: ${status.scanned || 0} · Synced: ${status.synced || 0} · Skipped: ${status.skipped || 0} · Errors: ${status.errors || 0}${status.timestamp ? ' · ' + new Date(status.timestamp).toLocaleTimeString() : ''}`
+                {isOk || isWarn
+                  ? `${isWarn ? '⚠️' : '✅'} Scanned: ${status.scanned || 0} · Synced: ${status.synced || 0} · Skipped: ${status.skipped || 0} · Errors: ${status.errors || 0}${status.lastError ? ' · ' + status.lastError : ''}${status.timestamp ? ' · ' + new Date(status.timestamp).toLocaleTimeString() : ''}`
                   : `❌ ${status.message}`}
               </div>
             );
@@ -1080,9 +1082,10 @@ export default function Settings() {
               <h4 style={{ margin: '0 0 0.5rem 0', fontSize: '0.82rem', color: '#10b981' }}>One-time Apps Script Setup:</h4>
               <ol style={{ fontSize: '0.76rem', color: 'var(--text-dim)', paddingLeft: '1.25rem', margin: 0, lineHeight: 1.65 }}>
                 <li>Open your Google Sheet → <strong>Extensions → Apps Script</strong>, paste the latest <code>google-apps-script.js</code>, and click <strong>Deploy → Manage deployments → Edit → New version → Deploy</strong>.</li>
-                <li>Your Firebase Project ID (<code>{activeConfig?.projectId || 'auto-detected'}</code>) and Seller Mobile sync <strong>automatically</strong> from this app into Apps Script whenever you open Settings, test the Google Sheets URL, push data, or click <em>Sync Gmail Leads Now</em>.</li>
-                <li>In Apps Script, select <code>testGmailParser</code> from the dropdown and click <strong>Run</strong> once to authorize <strong>Gmail</strong> + <strong>External Requests</strong> permissions.</li>
-                <li>Select <code>installGmailSyncTrigger</code> and click <strong>Run</strong> once to start the automatic 5-minute background sync.</li>
+                <li>Run <code>setupSheets</code> once in Apps Script and copy <code>CRM_API_SECRET</code> from the Execution Log into the <strong>Apps Script API Secret</strong> field in the Google Sheets card above, then click <strong>Test &amp; Save</strong>.</li>
+                <li>For unattended 5-minute background sync with Firestore Security Rules, run <code>configureFirestoreAuthUser('your-email', 'your-password')</code> once in Apps Script (use a Firebase Auth user without 2FA/TOTP if TOTP MFA is enabled on your main account).</li>
+                <li>Your Firebase Project ID (<code>{activeConfig?.projectId || 'auto-detected'}</code>) and Seller Mobile sync <strong>automatically</strong> from this app into Apps Script whenever you test the Google Sheets URL, push data, or click <em>Sync Gmail Leads Now</em>.</li>
+                <li>In Apps Script, select <code>testGmailParser</code> from the dropdown and click <strong>Run</strong> once to authorize <strong>Gmail</strong> + <strong>External Requests</strong> permissions, then select <code>installGmailSyncTrigger</code> and click <strong>Run</strong> once.</li>
               </ol>
             </div>
           )}

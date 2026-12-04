@@ -8,7 +8,7 @@ import {
   trustDeviceInMfa, touchTrustedDevice, fsRecordSecurityEvent,
   verifyAndConsumeBackupCode, gsRequestLoginOtp, gsVerifyLoginOtp, gsSendSecurityAlert,
   hasValidMfaTabSession, saveMfaTabSession,
-  hasValidMfaTrustedPass, saveMfaTrustedPass,
+  saveMfaTrustedPass,
   isBiometricEnrolledForDevice, syncLocalSecurityPrefs,
 } from '../services/mfaService';
 import { getOrCreateDeviceIdentity, verifyTotpCode } from '../utils/totp';
@@ -163,7 +163,6 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
         syncLocalSecurityPrefs(cfg, uid, device.deviceId);
 
         const trusted = isDeviceTrusted(cfg, device.deviceId);
-        const hasTrustedPass = hasValidMfaTrustedPass(uid, device.deviceId);
         const newDev = !trusted;
 
         const bioEnrolledHere = Boolean(
@@ -177,7 +176,7 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
         const canQuickUnlock = bioSupportedNow || hasPin;
 
         const reqEmail = Boolean(cfg.emailOtpEnabled && meta?.gsUrl && (newDev || cfg.requireOtpEveryLogin));
-        const reqTotp = Boolean(cfg.totpEnabled && cfg.totpSecret && (newDev || !hasTrustedPass || cfg.requireTotpEveryLogin));
+        const reqTotp = Boolean(cfg.totpEnabled && cfg.totpSecret && (newDev || cfg.requireTotpEveryLogin));
 
         setMfaConfig(cfg);
         setAppMeta(meta);
@@ -298,7 +297,7 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
 
   const finishVerification = async (methodsUsed) => {
     let latestCfg = mfaConfig;
-    if (isNewDevice && trustDevice && !mfaConfig?.requireOtpEveryLogin) {
+    if (trustDevice && !mfaConfig?.requireOtpEveryLogin) {
       const trustedDevices = await trustDeviceInMfa(mfaConfig, device);
       latestCfg = { ...mfaConfig, trustedDevices };
     } else if (!isNewDevice) {
@@ -732,7 +731,7 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
                 onChange={e => setTrustDevice(e.target.checked)}
                 style={{ width: 15, height: 15, accentColor: 'var(--primary)' }}
               />
-              <span>Trust this device for 30 days (keep signed in across app restarts)</span>
+              <span>Trust this device for 30 days (skip 2FA / Email OTP on this device)</span>
             </label>
           )}
 

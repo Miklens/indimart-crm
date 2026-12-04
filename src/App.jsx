@@ -484,7 +484,7 @@ export default function App() {
     const unsub = onAuthStateChanged((user) => {
       if (!user) {
         clearMfaTabSession();
-        purgeAllSensitiveBrowserCaches();
+        purgeAllSensitiveBrowserCaches({ preserveSessionAuth: true });
         setMfaVerified(false);
         setAuthUser(false);
       } else {

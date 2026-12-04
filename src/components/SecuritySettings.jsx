@@ -208,18 +208,21 @@ export default function SecuritySettings() {
       return;
     }
     const { plainCodes, hashedCodes } = await generateBackupCodes(8);
+    const trustedDevices = await trustDeviceInMfa(mfa, device);
     await fsSaveMfaConfig({
       totpEnabled: true,
       totpSecret: setupSecret,
+      requireTotpEveryLogin: false,
       backupCodeHashes: hashedCodes,
     });
-    const logs = await fsRecordSecurityEvent(mfa, {
+    const nextMfa = { ...mfa, totpEnabled: true, totpSecret: setupSecret, requireTotpEveryLogin: false, backupCodeHashes: hashedCodes, trustedDevices };
+    const logs = await fsRecordSecurityEvent(nextMfa, {
       type: '2FA_ENABLED',
       deviceId: device.deviceId,
       deviceLabel: device.label,
       detail: 'Authenticator App 2FA enabled',
     });
-    setMfa(prev => ({ ...prev, totpEnabled: true, totpSecret: setupSecret, backupCodeHashes: hashedCodes, securityLogs: logs }));
+    setMfa({ ...nextMfa, securityLogs: logs });
     setBackupCodes(plainCodes);
     setSetupSecret('');
     setQrDataUrl('');

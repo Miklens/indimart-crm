@@ -4,7 +4,7 @@ import {
   RefreshCw, LogOut, Lock, Fingerprint, Key
 } from 'lucide-react';
 import {
-  fsGetMfaConfig, fsGetAppMetaForAuth, isDeviceTrusted,
+  fsGetMfaConfig, fsSaveMfaConfig, fsGetAppMetaForAuth, isDeviceTrusted,
   trustDeviceInMfa, touchTrustedDevice, fsRecordSecurityEvent,
   verifyAndConsumeBackupCode, gsRequestLoginOtp, gsVerifyLoginOtp, gsSendSecurityAlert,
   hasValidMfaTabSession, saveMfaTabSession,
@@ -42,7 +42,9 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
   const [sendingOtp, setSendingOtp] = useState(false);
 
   const [totpInput, setTotpInput] = useState('');
-  const [useBackupMode, setUseBackupMode] = useState(false);
+  const [totpMode, setTotpMode] = useState('totp'); // 'totp' | 'backup' | 'recovery'
+  const [recoveryOtpInput, setRecoveryOtpInput] = useState('');
+  const [disableLostTotp, setDisableLostTotp] = useState(true);
   const [trustDevice, setTrustDevice] = useState(true);
 
   const [verifying, setVerifying] = useState(false);
@@ -337,8 +339,9 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
     try {
       const methodsUsed = [];
 
-      // Step 1: Verify Email OTP if required and not yet completed
-      if (needEmailOtp && !emailOtpDone) {
+      // Step 1: Verify Email OTP if required and not yet completed (skip separate check when recovery panel handles OTP)
+      const isRecoveryMode = needTotp && !totpDone && totpMode === 'recovery';
+      if (needEmailOtp && !emailOtpDone && !isRecoveryMode) {
         if (!/^\d{6}$/.test(otpInput.trim())) {
           setError('Enter the 6-digit Email OTP code.');
           setVerifying(false);
@@ -356,9 +359,55 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
         methodsUsed.push('Email OTP');
       }
 
-      // Step 2: Verify TOTP / Backup Code if required and not yet completed
+      // Step 2: Verify TOTP / Backup Code / Email Recovery if required and not yet completed
       if (needTotp && !totpDone) {
-        if (useBackupMode) {
+        if (totpMode === 'recovery') {
+          if (!appMeta?.gsUrl) {
+            setError('Email OTP Recovery requires a configured Google Apps Script URL. Recover via Firebase Console → Firestore → /security/mfa.');
+            setVerifying(false);
+            return;
+          }
+          const recOtp = (recoveryOtpInput || otpInput).trim();
+          if (!/^\d{6}$/.test(recOtp)) {
+            setError('Enter the 6-digit Email Recovery OTP sent to your email.');
+            setVerifying(false);
+            return;
+          }
+          await gsVerifyLoginOtp(appMeta.gsUrl, appMeta.gsApiSecret || '', {
+            alertEmail: mfaConfig.securityAlertEmail || userEmail,
+            otp: recOtp,
+            deviceId: device.deviceId,
+            deviceLabel: device.label,
+          });
+          setEmailOtpDone(true);
+
+          if (disableLostTotp) {
+            await fsSaveMfaConfig({
+              totpEnabled: false,
+              totpSecret: '',
+              requireTotpEveryLogin: false,
+              backupCodeHashes: [],
+            });
+            setMfaConfig(prev => ({
+              ...prev,
+              totpEnabled: false,
+              totpSecret: '',
+              requireTotpEveryLogin: false,
+              backupCodeHashes: [],
+            }));
+          }
+
+          gsSendSecurityAlert(appMeta.gsUrl, appMeta.gsApiSecret || '', {
+            alertEmail: mfaConfig.securityAlertEmail || userEmail,
+            deviceId: device.deviceId,
+            deviceLabel: device.label,
+            title: disableLostTotp ? '2FA Authenticator Disabled via Email Recovery' : '2FA Recovered via Email OTP',
+            method: disableLostTotp ? 'Email OTP Recovery (TOTP Reset)' : 'Email OTP Recovery',
+          }).catch(() => {});
+
+          setTotpDone(true);
+          methodsUsed.push(disableLostTotp ? 'Email OTP Recovery (2FA Reset)' : 'Email OTP Recovery');
+        } else if (totpMode === 'backup') {
           const res = await verifyAndConsumeBackupCode(mfaConfig, totpInput);
           if (!res.ok) {
             await registerFailure('Invalid 2FA backup code');
@@ -517,7 +566,7 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
 
         <form onSubmit={handleVerifySubmit} style={{ padding: '1.5rem 1.75rem 1.75rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           {/* Email OTP Section */}
-          {needEmailOtp && (
+          {needEmailOtp && !(needTotp && totpMode === 'recovery') && (
             <div style={{ background: 'rgba(59,130,246,0.06)', border: '1px solid rgba(59,130,246,0.25)', borderRadius: '0.75rem', padding: '0.9rem' }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
                 <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#60a5fa', display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -563,30 +612,114 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
 
           {/* TOTP Authenticator Section */}
           {needTotp && (
-            <div style={{ background: 'rgba(16,185,129,0.06)', border: '1px solid rgba(16,185,129,0.25)', borderRadius: '0.75rem', padding: '0.9rem' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
-                <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#34d399', display: 'flex', alignItems: 'center', gap: 6 }}>
-                  {useBackupMode ? <KeyRound size={14} /> : <Smartphone size={14} />}
-                  {useBackupMode ? 'Backup Recovery Code' : 'Authenticator App (2FA)'}
+            <div style={{ background: totpMode === 'recovery' ? 'rgba(245,158,11,0.06)' : 'rgba(16,185,129,0.06)', border: `1px solid ${totpMode === 'recovery' ? 'rgba(245,158,11,0.3)' : 'rgba(16,185,129,0.25)'}`, borderRadius: '0.75rem', padding: '0.9rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.5rem', gap: '0.4rem', flexWrap: 'wrap' }}>
+                <span style={{ fontSize: '0.78rem', fontWeight: 700, color: totpMode === 'recovery' ? '#fbbf24' : '#34d399', display: 'flex', alignItems: 'center', gap: 6 }}>
+                  {totpMode === 'backup' ? <KeyRound size={14} /> : totpMode === 'recovery' ? <Mail size={14} /> : <Smartphone size={14} />}
+                  {totpMode === 'backup'
+                    ? 'Backup Recovery Code'
+                    : totpMode === 'recovery'
+                      ? 'Lost Authenticator Recovery'
+                      : 'Authenticator App (2FA)'}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => { setUseBackupMode(b => !b); setTotpInput(''); setError(''); }}
-                  style={{ background: 'none', border: 'none', color: '#38bdf8', fontSize: '0.72rem', cursor: 'pointer', textDecoration: 'underline', padding: 0 }}
-                >
-                  {useBackupMode ? 'Use 6-digit app code' : 'Use backup code'}
-                </button>
+                <div style={{ display: 'flex', gap: '0.65rem', flexWrap: 'wrap' }}>
+                  {totpMode !== 'totp' && (
+                    <button
+                      type="button"
+                      onClick={() => { setTotpMode('totp'); setTotpInput(''); setError(''); }}
+                      style={{ background: 'none', border: 'none', color: '#38bdf8', fontSize: '0.72rem', cursor: 'pointer', textDecoration: 'underline', padding: 0 }}
+                    >
+                      Use app code
+                    </button>
+                  )}
+                  {totpMode !== 'backup' && (
+                    <button
+                      type="button"
+                      onClick={() => { setTotpMode('backup'); setTotpInput(''); setError(''); }}
+                      style={{ background: 'none', border: 'none', color: '#38bdf8', fontSize: '0.72rem', cursor: 'pointer', textDecoration: 'underline', padding: 0 }}
+                    >
+                      Use backup code
+                    </button>
+                  )}
+                  {totpMode !== 'recovery' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTotpMode('recovery');
+                        setError('');
+                        if (appMeta?.gsUrl && !otpSentTo && !sendingOtp && otpCooldown === 0) {
+                          sendEmailOtp(mfaConfig, appMeta, true);
+                        }
+                      }}
+                      style={{ background: 'none', border: 'none', color: '#fbbf24', fontSize: '0.72rem', cursor: 'pointer', textDecoration: 'underline', padding: 0 }}
+                    >
+                      Lost Authenticator?
+                    </button>
+                  )}
+                </div>
               </div>
-              <input
-                type="text"
-                inputMode={useBackupMode ? 'text' : 'numeric'}
-                maxLength={useBackupMode ? 9 : 6}
-                value={totpInput}
-                onChange={e => setTotpInput(useBackupMode ? e.target.value.toUpperCase() : e.target.value.replace(/\D/g, '').slice(0, 6))}
-                placeholder={useBackupMode ? 'XXXX-XXXX' : '6-digit Authenticator Code'}
-                style={{ width: '100%', fontFamily: 'monospace', fontSize: '1.05rem', letterSpacing: '0.2em', textAlign: 'center', fontWeight: 700 }}
-                autoFocus={!needEmailOtp}
-              />
+
+              {totpMode === 'recovery' ? (
+                appMeta?.gsUrl ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+                    <div style={{ fontSize: '0.74rem', color: 'var(--text-dim)', lineHeight: 1.45 }}>
+                      {sendingOtp
+                        ? 'Sending 6-digit recovery code to your verified email...'
+                        : otpSentTo
+                          ? <>Recovery code sent to <strong>{otpSentTo}</strong>. Enter it below to unlock CRM.</>
+                          : 'Send a 6-digit recovery OTP to your verified security email to regain access.'}
+                    </div>
+                    <div style={{ display: 'flex', gap: '0.5rem' }}>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={6}
+                        value={recoveryOtpInput}
+                        onChange={e => setRecoveryOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        placeholder="6-digit Email OTP"
+                        style={{ flex: 1, fontFamily: 'monospace', fontSize: '1.05rem', letterSpacing: '0.25em', textAlign: 'center', fontWeight: 700 }}
+                        autoFocus
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        disabled={sendingOtp || otpCooldown > 0}
+                        onClick={() => sendEmailOtp(mfaConfig, appMeta, true)}
+                        style={{ fontSize: '0.74rem', whiteSpace: 'nowrap' }}
+                      >
+                        <RefreshCw size={12} className={sendingOtp ? 'spin' : ''} />
+                        {otpCooldown > 0 ? ` ${otpCooldown}s` : (otpSentTo ? ' Resend' : ' Send OTP')}
+                      </button>
+                    </div>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.74rem', color: '#fcd34d', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={disableLostTotp}
+                        onChange={e => setDisableLostTotp(e.target.checked)}
+                        style={{ width: 14, height: 14, accentColor: '#f59e0b' }}
+                      />
+                      <span>Disable lost Authenticator 2FA so I can re-pair a new phone in Settings</span>
+                    </label>
+                  </div>
+                ) : (
+                  <div style={{ fontSize: '0.74rem', color: '#fca5a5', lineHeight: 1.5 }}>
+                    Google Apps Script URL is not configured, so Email Recovery OTP cannot be sent automatically.
+                    <br />
+                    To recover manually: open <strong>Firebase Console → Firestore Database → security → mfa</strong> and set <code>totpEnabled: false</code>.
+                  </div>
+                )
+              ) : (
+                <input
+                  type="text"
+                  inputMode={totpMode === 'backup' ? 'text' : 'numeric'}
+                  maxLength={totpMode === 'backup' ? 9 : 6}
+                  value={totpInput}
+                  onChange={e => setTotpInput(totpMode === 'backup' ? e.target.value.toUpperCase() : e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder={totpMode === 'backup' ? 'XXXX-XXXX' : '6-digit Authenticator Code'}
+                  style={{ width: '100%', fontFamily: 'monospace', fontSize: '1.05rem', letterSpacing: '0.2em', textAlign: 'center', fontWeight: 700 }}
+                  autoFocus={!needEmailOtp}
+                />
+              )}
             </div>
           )}
 

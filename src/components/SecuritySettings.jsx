@@ -34,6 +34,9 @@ export default function SecuritySettings() {
   const [backupCodes, setBackupCodes] = useState([]);
   const [disableCode, setDisableCode] = useState('');
   const [showDisablePrompt, setShowDisablePrompt] = useState(false);
+  const [disableEmailOtpSent, setDisableEmailOtpSent] = useState(false);
+  const [disableEmailOtp, setDisableEmailOtp] = useState('');
+  const [disableOtpBusy, setDisableOtpBusy] = useState(false);
 
   // Email OTP state
   const [alertEmail, setAlertEmail] = useState('');
@@ -230,18 +233,74 @@ export default function SecuritySettings() {
       showBanner('❌ Enter a valid 6-digit Authenticator code to disable 2FA.', 'error');
       return;
     }
-    await fsSaveMfaConfig({ totpEnabled: false, totpSecret: '', backupCodeHashes: [] });
+    await fsSaveMfaConfig({ totpEnabled: false, totpSecret: '', requireTotpEveryLogin: false, backupCodeHashes: [] });
     const logs = await fsRecordSecurityEvent(mfa, {
       type: '2FA_DISABLED',
       deviceId: device.deviceId,
       deviceLabel: device.label,
       detail: 'Authenticator App 2FA disabled',
     });
-    setMfa(prev => ({ ...prev, totpEnabled: false, totpSecret: '', backupCodeHashes: [], securityLogs: logs }));
+    setMfa(prev => ({ ...prev, totpEnabled: false, totpSecret: '', requireTotpEveryLogin: false, backupCodeHashes: [], securityLogs: logs }));
     setDisableCode('');
     setShowDisablePrompt(false);
+    setDisableEmailOtpSent(false);
+    setDisableEmailOtp('');
     setBackupCodes([]);
     showBanner('2FA Authenticator disabled.', 'info');
+  };
+
+  const handleSendDisableEmailOtp = async () => {
+    if (!gsUrl) {
+      showBanner('❌ Configure your Google Apps Script URL & API Secret above first.', 'error');
+      return;
+    }
+    setDisableOtpBusy(true);
+    try {
+      const targetEmail = (alertEmail || userEmail || '').trim();
+      const res = await gsRequestLoginOtp(gsUrl, gsApiSecret, {
+        alertEmail: targetEmail,
+        deviceId: device.deviceId,
+        deviceLabel: device.label,
+        reason: '2FA Authenticator Reset (Lost Phone)',
+      });
+      setDisableEmailOtpSent(true);
+      showBanner(`📧 Recovery OTP sent to ${res.sentTo || targetEmail}!`, 'success');
+    } catch (err) {
+      showBanner('❌ ' + err.message, 'error');
+    } finally {
+      setDisableOtpBusy(false);
+    }
+  };
+
+  const handleDisableTotpViaEmailOtp = async () => {
+    setDisableOtpBusy(true);
+    try {
+      const targetEmail = (alertEmail || userEmail || '').trim();
+      await gsVerifyLoginOtp(gsUrl, gsApiSecret, {
+        alertEmail: targetEmail,
+        otp: disableEmailOtp.trim(),
+        deviceId: device.deviceId,
+        deviceLabel: device.label,
+      });
+      await fsSaveMfaConfig({ totpEnabled: false, totpSecret: '', requireTotpEveryLogin: false, backupCodeHashes: [] });
+      const logs = await fsRecordSecurityEvent(mfa, {
+        type: '2FA_RESET_VIA_EMAIL',
+        deviceId: device.deviceId,
+        deviceLabel: device.label,
+        detail: 'Lost Authenticator 2FA disabled via Email OTP',
+      });
+      setMfa(prev => ({ ...prev, totpEnabled: false, totpSecret: '', requireTotpEveryLogin: false, backupCodeHashes: [], securityLogs: logs }));
+      setDisableCode('');
+      setDisableEmailOtp('');
+      setDisableEmailOtpSent(false);
+      setShowDisablePrompt(false);
+      setBackupCodes([]);
+      showBanner('✅ Old Authenticator removed! Tap "Enable 2FA" to pair your new phone.', 'success');
+    } catch (err) {
+      showBanner('❌ ' + err.message, 'error');
+    } finally {
+      setDisableOtpBusy(false);
+    }
   };
 
   const handleRegenerateBackupCodes = async () => {
@@ -579,30 +638,61 @@ export default function SecuritySettings() {
         )}
 
         {showDisablePrompt && (
-          <div style={{ marginTop: '0.75rem', padding: '0.75rem', background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: '0.5rem', display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
-            <span style={{ fontSize: '0.76rem', color: '#fca5a5' }}>Confirm with current 6-digit 2FA code:</span>
-            <input
-              value={disableCode}
-              onChange={e => setDisableCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-              placeholder="6-digit code"
-              maxLength={6}
-              style={{ width: 120, fontFamily: 'monospace', textAlign: 'center' }}
-            />
-            <button type="button" className="btn btn-danger" onClick={handleDisableTotp} disabled={disableCode.length !== 6}>Confirm Disable</button>
+          <div style={{ marginTop: '0.75rem', padding: '0.85rem', background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: '0.5rem', display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+            <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+              <span style={{ fontSize: '0.76rem', color: '#fca5a5' }}>Confirm with current 6-digit 2FA code:</span>
+              <input
+                value={disableCode}
+                onChange={e => setDisableCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                placeholder="6-digit code"
+                maxLength={6}
+                style={{ width: 120, fontFamily: 'monospace', textAlign: 'center' }}
+              />
+              <button type="button" className="btn btn-danger" onClick={handleDisableTotp} disabled={disableCode.length !== 6}>Confirm Disable</button>
+            </div>
+            {gsUrl && (
+              <div style={{ paddingTop: '0.55rem', borderTop: '1px solid rgba(255,255,255,0.08)', display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                <span style={{ fontSize: '0.74rem', color: '#fcd34d' }}>Lost your Authenticator phone?</span>
+                {!disableEmailOtpSent ? (
+                  <button type="button" className="btn btn-secondary" onClick={handleSendDisableEmailOtp} disabled={disableOtpBusy} style={{ fontSize: '0.74rem' }}>
+                    <Mail size={12} /> {disableOtpBusy ? 'Sending...' : 'Reset via Email OTP'}
+                  </button>
+                ) : (
+                  <>
+                    <input
+                      value={disableEmailOtp}
+                      onChange={e => setDisableEmailOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      placeholder="Email OTP"
+                      maxLength={6}
+                      style={{ width: 115, fontFamily: 'monospace', textAlign: 'center' }}
+                    />
+                    <button type="button" className="btn btn-danger" onClick={handleDisableTotpViaEmailOtp} disabled={disableOtpBusy || disableEmailOtp.length !== 6} style={{ fontSize: '0.74rem' }}>
+                      {disableOtpBusy ? 'Verifying...' : 'Verify & Reset 2FA'}
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
           </div>
         )}
 
         {mfa.totpEnabled && (
-          <label style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', fontSize: '0.78rem', cursor: 'pointer', color: 'var(--text-main)', marginTop: '0.65rem' }}>
-            <input
-              type="checkbox"
-              checked={Boolean(mfa.requireTotpEveryLogin)}
-              onChange={e => handleUpdateLockPolicy({ requireTotpEveryLogin: e.target.checked })}
-              style={{ width: 15, height: 15, accentColor: 'var(--primary)' }}
-            />
-            <Lock size={13} style={{ color: '#f59e0b' }} />
-            <span>Require 6-digit TOTP code on EVERY app launch (even on trusted devices)</span>
-          </label>
+          <div style={{ marginTop: '0.65rem', display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+            <div style={{ fontSize: '0.73rem', color: 'var(--text-dim)', display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
+              <span>🔑 Backup codes remaining: <strong style={{ color: (mfa.backupCodeHashes?.length || 0) > 0 ? '#10b981' : '#f59e0b' }}>{mfa.backupCodeHashes?.length || 0} / 8</strong></span>
+              <span>📧 Email OTP recovery if phone is lost: <strong style={{ color: gsUrl ? '#10b981' : '#f59e0b' }}>{gsUrl ? 'Ready' : 'Configure Apps Script URL above'}</strong></span>
+            </div>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', fontSize: '0.78rem', cursor: 'pointer', color: 'var(--text-main)' }}>
+              <input
+                type="checkbox"
+                checked={Boolean(mfa.requireTotpEveryLogin)}
+                onChange={e => handleUpdateLockPolicy({ requireTotpEveryLogin: e.target.checked })}
+                style={{ width: 15, height: 15, accentColor: 'var(--primary)' }}
+              />
+              <Lock size={13} style={{ color: '#f59e0b' }} />
+              <span>Require 6-digit TOTP code on EVERY app launch (even on trusted devices)</span>
+            </label>
+          </div>
         )}
 
         {backupCodes.length > 0 && (

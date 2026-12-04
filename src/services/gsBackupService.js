@@ -21,16 +21,31 @@ function assertValidGsUrl(gsUrl) {
   }
 }
 
-async function gsPost(gsUrl, payload) {
+const GS_REQUEST_TIMEOUT_MS = 45000;
+
+async function gsPost(gsUrl, payload, timeoutMs = GS_REQUEST_TIMEOUT_MS) {
   assertValidGsUrl(gsUrl);
-  const res = await fetch(gsUrl.trim(), {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) throw new Error('HTTP ' + res.status);
-  const data = await res.json();
-  if (!data.success) throw new Error(data.error || 'Apps Script request failed');
-  return data;
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    const res = await fetch(gsUrl.trim(), {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      redirect: 'follow',
+      signal: controller ? controller.signal : undefined,
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    if (!data.success) throw new Error(data.error || 'Apps Script request failed');
+    return data;
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      throw new Error('Request timed out — please check your connection and retry.', { cause: err });
+    }
+    throw err;
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
 }
 
 /**

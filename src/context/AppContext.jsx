@@ -212,7 +212,9 @@ export function AppProvider({ children, authUser }) {
   const unsubInvoicesRef = useRef(null);
   const unsubMetaRef = useRef(null);
   const gmailSyncInFlightRef = useRef(false);
+  const gmailSyncPromiseRef = useRef(null);
   const lastGmailAttemptRef = useRef(0);
+  const bannerTimerRef = useRef(null);
   const gsUrlRef = useRef(gsUrl);
   const gsApiSecretRef = useRef(gsApiSecret);
   const autoSyncRef = useRef(autoSyncEnabled);
@@ -233,7 +235,8 @@ export function AppProvider({ children, authUser }) {
 
   const showBanner = useCallback((msg, type = 'info') => {
     setSyncBanner({ msg, type });
-    setTimeout(() => setSyncBanner(null), 5000);
+    if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
+    bannerTimerRef.current = setTimeout(() => setSyncBanner(null), 5000);
   }, []);
 
   const updateSyncStatus = useCallback((status, text) => {
@@ -994,65 +997,98 @@ export function AppProvider({ children, authUser }) {
     }
 
     const now = Date.now();
-    if (gmailSyncInFlightRef.current) return null;
+    if (gmailSyncInFlightRef.current && gmailSyncPromiseRef.current) {
+      // If user explicitly tapped sync on mobile while a silent boot/resume sync is already running,
+      // wait for that in-flight sync and show its outcome instead of dropping the tap.
+      if (!force && silent) return null;
+      if (!silent) showBanner('📧 Syncing Gmail leads...', 'info');
+      const existingResult = await gmailSyncPromiseRef.current;
+      if (!silent && existingResult) {
+        if (existingResult.error) {
+          showBanner('❌ Gmail sync failed: ' + existingResult.error, 'error');
+        } else if (existingResult.synced > 0) {
+          showBanner(`✅ Synced ${existingResult.synced} new lead(s) from Gmail (${existingResult.skipped} duplicates skipped).`, 'success');
+        } else {
+          showBanner(`📧 Gmail checked — all caught up (${existingResult.scanned || 0} scanned, ${existingResult.skipped || 0} skipped, 0 new).`, 'success');
+        }
+      }
+      return existingResult;
+    }
     if (!force && now - lastGmailAttemptRef.current < 60000) return null;
 
     gmailSyncInFlightRef.current = true;
     lastGmailAttemptRef.current = now;
     setGmailSyncing(true);
-
-    try {
-      const fbCfg = getFirebaseConfig();
-      let idToken = '';
-      try {
-        const user = getCurrentUser();
-        if (user && typeof user.getIdToken === 'function') {
-          idToken = await user.getIdToken();
-        }
-      } catch { /* ignore */ }
-
-      const res = await gsTriggerGmailSync(targetUrl, {
-        projectId: fbCfg?.projectId || '',
-        apiKey: fbCfg?.apiKey || '',
-        sellerMobile: sellerMobileRef.current || '',
-        apiSecret: targetSecret,
-        idToken,
-      });
-      const summary = {
-        timestamp: Date.now(),
-        scanned: res.scanned || 0,
-        synced: res.synced || 0,
-        skipped: res.skipped || 0,
-        errors: res.errors || 0,
-        lastError: res.lastError || '',
-      };
-      setLastGmailSync(summary);
-
-      if (summary.synced > 0 && summary.errors > 0) {
-        showBanner(`⚠️ Synced ${summary.synced} lead(s), but ${summary.errors} failed: ${summary.lastError || 'check Apps Script SyncLog'}`, 'warning');
-      } else if (summary.synced > 0) {
-        showBanner(`✅ Synced ${summary.synced} new lead(s) from Gmail (${summary.skipped} duplicates skipped).`, 'success');
-      } else if (summary.errors > 0) {
-        const errMsg = summary.lastError || `${summary.errors} lead(s) failed to save`;
-        setLastGmailSync({ ...summary, error: errMsg });
-        if (!silent) {
-          showBanner(`❌ Gmail sync error: ${errMsg}`, 'error');
-        }
-      } else if (!silent) {
-        showBanner(`📧 Gmail checked — all caught up (${summary.scanned} scanned, ${summary.skipped} skipped, 0 new).`, 'success');
-      }
-      return summary;
-    } catch (err) {
-      const failSummary = { timestamp: Date.now(), error: err.message };
-      setLastGmailSync(failSummary);
-      if (!silent) {
-        showBanner('❌ Gmail sync failed: ' + err.message, 'error');
-      }
-      return failSummary;
-    } finally {
-      gmailSyncInFlightRef.current = false;
-      setGmailSyncing(false);
+    if (force && !silent) {
+      showBanner('📧 Checking Gmail for new leads...', 'info');
     }
+
+    const runPromise = (async () => {
+      try {
+        const fbCfg = getFirebaseConfig();
+        let idToken = '';
+        try {
+          const user = getCurrentUser();
+          if (user && typeof user.getIdToken === 'function') {
+            idToken = await user.getIdToken();
+          }
+        } catch { /* ignore */ }
+
+        const res = await gsTriggerGmailSync(targetUrl, {
+          projectId: fbCfg?.projectId || '',
+          apiKey: fbCfg?.apiKey || '',
+          sellerMobile: sellerMobileRef.current || '',
+          apiSecret: targetSecret,
+          idToken,
+        });
+        const summary = {
+          timestamp: Date.now(),
+          scanned: res.scanned || 0,
+          synced: res.synced || 0,
+          skipped: res.skipped || 0,
+          errors: res.errors || 0,
+          lastError: res.lastError || '',
+        };
+        setLastGmailSync(summary);
+
+        if (summary.synced > 0 && summary.errors > 0) {
+          showBanner(`⚠️ Synced ${summary.synced} lead(s), but ${summary.errors} failed: ${summary.lastError || 'check Apps Script SyncLog'}`, 'warning');
+        } else if (summary.synced > 0) {
+          showBanner(`✅ Synced ${summary.synced} new lead(s) from Gmail (${summary.skipped} duplicates skipped).`, 'success');
+        } else if (summary.errors > 0) {
+          const errMsg = summary.lastError || `${summary.errors} lead(s) failed to save`;
+          const errSummary = { ...summary, error: errMsg };
+          setLastGmailSync(errSummary);
+          if (!silent) {
+            showBanner(`❌ Gmail sync error: ${errMsg}`, 'error');
+          }
+          return errSummary;
+        } else if (!silent) {
+          showBanner(`📧 Gmail checked — all caught up (${summary.scanned} scanned, ${summary.skipped} skipped, 0 new).`, 'success');
+        }
+        return summary;
+      } catch (err) {
+        const msg = String(err?.message || 'Unknown error');
+        const isTransientNet = /failed to fetch|network|timed out|abort|load failed/i.test(msg);
+        if (isTransientNet && silent) {
+          // Allow rapid retry (10s) after mobile wake-up / transient radio reconnect failures
+          lastGmailAttemptRef.current = Date.now() - 50000;
+        }
+        const failSummary = { timestamp: Date.now(), error: msg };
+        setLastGmailSync(failSummary);
+        if (!silent) {
+          showBanner('❌ Gmail sync failed: ' + msg, 'error');
+        }
+        return failSummary;
+      } finally {
+        gmailSyncInFlightRef.current = false;
+        gmailSyncPromiseRef.current = null;
+        setGmailSyncing(false);
+      }
+    })();
+
+    gmailSyncPromiseRef.current = runPromise;
+    return runPromise;
   }, [gsUrl, gsApiSecret, showBanner]);
 
   const getNextInvoiceNumber = useCallback(async () => {
@@ -1263,16 +1299,28 @@ export function AppProvider({ children, authUser }) {
       syncGmailLeadsNow({ silent: true });
     }, 1200);
 
-    // Check when returning to tab or resuming mobile PWA (cooldown: 90s)
+    // Check when returning to tab, resuming mobile PWA, or regaining network connectivity
+    let resumeTimer = null;
     const handleVisibilityOrFocus = () => {
       if (document.visibilityState === 'visible') {
-        if (Date.now() - lastGmailAttemptRef.current >= 90000) {
-          syncGmailLeadsNow({ silent: true });
-        }
+        if (resumeTimer) clearTimeout(resumeTimer);
+        // Short 700ms settle delay gives mobile radios/DNS time to wake up after app resume
+        resumeTimer = setTimeout(() => {
+          if (Date.now() - lastGmailAttemptRef.current >= 90000) {
+            syncGmailLeadsNow({ silent: true });
+          }
+        }, 700);
       }
+    };
+    const handleOnline = () => {
+      if (resumeTimer) clearTimeout(resumeTimer);
+      resumeTimer = setTimeout(() => {
+        syncGmailLeadsNow({ silent: true });
+      }, 1000);
     };
     document.addEventListener('visibilitychange', handleVisibilityOrFocus);
     window.addEventListener('focus', handleVisibilityOrFocus);
+    window.addEventListener('online', handleOnline);
 
     // Keep fresh every 3 minutes while app stays open & visible
     const pollInterval = setInterval(() => {
@@ -1283,8 +1331,10 @@ export function AppProvider({ children, authUser }) {
 
     return () => {
       clearTimeout(bootTimer);
+      if (resumeTimer) clearTimeout(resumeTimer);
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
       window.removeEventListener('focus', handleVisibilityOrFocus);
+      window.removeEventListener('online', handleOnline);
       clearInterval(pollInterval);
     };
   }, [gsUrl, fbEnabled, authUser, syncGmailLeadsNow]);

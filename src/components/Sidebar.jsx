@@ -1,5 +1,5 @@
 import { useState, useRef } from 'react';
-import { LayoutDashboard, Users, ShoppingBag, Package, FileText, Repeat, ListChecks, MessageSquare, BarChart2, Settings, ChevronLeft, ChevronRight, Bell, Wifi, WifiOff, Loader, Upload, Download, Sun, Moon, Search, LogOut, X, FileSpreadsheet, Mail, RefreshCw } from 'lucide-react';
+import { LayoutDashboard, Users, ShoppingBag, Package, FileText, Repeat, ListChecks, MessageSquare, BarChart2, Settings, ChevronLeft, ChevronRight, Bell, Wifi, WifiOff, Loader, Upload, Download, Sun, Moon, Search, LogOut, X, FileSpreadsheet, Mail, RefreshCw, Lock } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { getCurrentUser } from '../firebase';
 import { DATA_CONFIG, normalizeDisplayDate } from '../utils/dataConfig';
@@ -19,7 +19,7 @@ const NAV_ITEMS = [
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
-export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onThemeToggle, onSignOut }) {
+export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onThemeToggle, onSignOut, onLock }) {
   const { currentSection, setCurrentSection, leads, isSyncing, addLead, showBanner, invoiceHistory, gsUrl, gmailSyncing, lastGmailSync, syncGmailLeadsNow } = useApp();
   const [collapsed, setCollapsed] = useState(false);
   const csvRef = useRef(null);
@@ -612,8 +612,30 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onTh
         </div>
       )}
 
-      {/* Logout button (always visible for immediate session lock & cache wipe) */}
-      <div style={{ padding: '0.5rem 0.85rem 0.85rem', borderTop: '1px solid var(--glass-border)' }}>
+      {/* Lock & Logout buttons */}
+      <div style={{ padding: '0.5rem 0.85rem 0.85rem', borderTop: '1px solid var(--glass-border)', display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+        {onLock && (
+          <button
+            onClick={() => onLock()}
+            title="Lock App (Fingerprint / PIN)"
+            style={{
+              display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem',
+              background: 'rgba(16,185,129,0.1)',
+              border: '1px solid rgba(16,185,129,0.25)',
+              borderRadius: '0.65rem',
+              cursor: 'pointer',
+              padding: '0.45rem',
+              width: '100%',
+              color: '#34d399',
+              fontSize: '0.76rem',
+              fontWeight: 700,
+              transition: 'all 0.2s'
+            }}
+          >
+            <Lock size={14} />
+            {!collapsed && <span>Lock App</span>}
+          </button>
+        )}
         <button
           onClick={() => onSignOut && onSignOut()}
           title="Sign Out & Wipe Session Cache"

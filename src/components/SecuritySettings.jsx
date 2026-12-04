@@ -1,16 +1,25 @@
 import { useState, useEffect } from 'react';
-import { Shield, ShieldCheck, Smartphone, Mail, Laptop, Trash2, KeyRound, Copy, RefreshCw, CheckCircle, AlertTriangle, Lock } from 'lucide-react';
+import {
+  Shield, ShieldCheck, Smartphone, Mail, Laptop, Trash2,
+  KeyRound, Copy, RefreshCw, CheckCircle, AlertTriangle, Lock, Fingerprint, Key
+} from 'lucide-react';
 import QRCode from 'qrcode';
 import { useApp } from '../context/AppContext';
 import { getCurrentUser } from '../firebase';
 import {
   fsGetMfaConfig, fsSaveMfaConfig, revokeTrustedDevice, revokeAllTrustedDevices,
   fsRecordSecurityEvent, gsRequestLoginOtp, gsVerifyLoginOtp, trustDeviceInMfa,
+  registerBiometricDeviceInMfa, removeBiometricDeviceInMfa,
+  isBiometricEnrolledForDevice, syncLocalSecurityPrefs,
 } from '../services/mfaService';
 import {
   generateTotpSecret, getOtpAuthUri, verifyTotpCode,
   generateBackupCodes, getOrCreateDeviceIdentity,
 } from '../utils/totp';
+import {
+  isBiometricSupported, getLocalBiometricCred, removeLocalBiometricCred,
+  registerBiometricCredential, hashQuickPin,
+} from '../utils/biometric';
 
 export default function SecuritySettings() {
   const { gsUrl, gsApiSecret, fbEnabled, showBanner } = useApp();
@@ -32,8 +41,21 @@ export default function SecuritySettings() {
   const [testOtpCode, setTestOtpCode] = useState('');
   const [testingEmailOtp, setTestingEmailOtp] = useState(false);
 
+  // Biometric & Quick PIN state
+  const [bioSupported, setBioSupported] = useState(false);
+  const [bioBusy, setBioBusy] = useState(false);
+  const [pinDraft, setPinDraft] = useState('');
+  const [pinConfirm, setPinConfirm] = useState('');
+  const [showPinForm, setShowPinForm] = useState(false);
+  const [pinBusy, setPinBusy] = useState(false);
+
   const user = getCurrentUser();
+  const uid = user?.uid || '';
   const userEmail = user?.email || '';
+
+  useEffect(() => {
+    isBiometricSupported().then(setBioSupported).catch(() => setBioSupported(false));
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -43,11 +65,129 @@ export default function SecuritySettings() {
         if (cancelled) return;
         setMfa(cfg);
         setAlertEmail(cfg.securityAlertEmail || userEmail);
+        syncLocalSecurityPrefs(cfg, uid, device.deviceId);
       })
       .catch(err => showBanner('Failed to load security settings: ' + err.message, 'error'))
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [fbEnabled, userEmail, showBanner]);
+  }, [fbEnabled, uid, userEmail, device.deviceId, showBanner]);
+
+  const handleEnableBiometric = async () => {
+    if (!uid) return;
+    setBioBusy(true);
+    try {
+      const cred = await registerBiometricCredential({
+        uid,
+        email: userEmail,
+        deviceId: device.deviceId,
+        deviceLabel: device.label,
+      });
+      const updatedDevices = await registerBiometricDeviceInMfa(mfa, cred);
+      const nextMfa = { ...mfa, biometricDevices: updatedDevices };
+      const logs = await fsRecordSecurityEvent(nextMfa, {
+        type: 'BIOMETRIC_ENABLED',
+        deviceId: device.deviceId,
+        deviceLabel: device.label,
+        detail: `Fingerprint / Face ID enrolled on ${device.label}`,
+      });
+      const finalMfa = { ...nextMfa, securityLogs: logs };
+      setMfa(finalMfa);
+      syncLocalSecurityPrefs(finalMfa, uid, device.deviceId);
+      showBanner('👆 Fingerprint / Biometric Unlock enabled on this device!', 'success');
+    } catch (err) {
+      showBanner('❌ ' + (err.message || 'Biometric setup failed.'), 'error');
+    } finally {
+      setBioBusy(false);
+    }
+  };
+
+  const handleDisableBiometric = async () => {
+    setBioBusy(true);
+    try {
+      removeLocalBiometricCred(uid, device.deviceId);
+      const updatedDevices = await removeBiometricDeviceInMfa(mfa, device.deviceId);
+      const nextMfa = { ...mfa, biometricDevices: updatedDevices };
+      const logs = await fsRecordSecurityEvent(nextMfa, {
+        type: 'BIOMETRIC_DISABLED',
+        deviceId: device.deviceId,
+        deviceLabel: device.label,
+        detail: `Fingerprint / Face ID removed from ${device.label}`,
+      });
+      const finalMfa = { ...nextMfa, securityLogs: logs };
+      setMfa(finalMfa);
+      syncLocalSecurityPrefs(finalMfa, uid, device.deviceId);
+      showBanner('Biometric unlock removed for this device.', 'info');
+    } catch (err) {
+      showBanner('❌ ' + err.message, 'error');
+    } finally {
+      setBioBusy(false);
+    }
+  };
+
+  const handleSaveQuickPin = async (e) => {
+    e.preventDefault();
+    if (!/^\d{4,8}$/.test(pinDraft)) {
+      showBanner('❌ Quick PIN must be 4 to 8 digits.', 'error');
+      return;
+    }
+    if (pinDraft !== pinConfirm) {
+      showBanner('❌ PINs do not match.', 'error');
+      return;
+    }
+    setPinBusy(true);
+    try {
+      const quickPinHash = await hashQuickPin(pinDraft);
+      await fsSaveMfaConfig({ quickPinHash });
+      const nextMfa = { ...mfa, quickPinHash };
+      const logs = await fsRecordSecurityEvent(nextMfa, {
+        type: 'QUICK_PIN_SET',
+        deviceId: device.deviceId,
+        deviceLabel: device.label,
+        detail: 'Quick App PIN configured',
+      });
+      const finalMfa = { ...nextMfa, securityLogs: logs };
+      setMfa(finalMfa);
+      syncLocalSecurityPrefs(finalMfa, uid, device.deviceId);
+      setPinDraft('');
+      setPinConfirm('');
+      setShowPinForm(false);
+      showBanner('🔐 Quick App PIN saved!', 'success');
+    } catch (err) {
+      showBanner('❌ ' + err.message, 'error');
+    } finally {
+      setPinBusy(false);
+    }
+  };
+
+  const handleRemoveQuickPin = async () => {
+    setPinBusy(true);
+    try {
+      await fsSaveMfaConfig({ quickPinHash: '' });
+      const nextMfa = { ...mfa, quickPinHash: '' };
+      const logs = await fsRecordSecurityEvent(nextMfa, {
+        type: 'QUICK_PIN_REMOVED',
+        deviceId: device.deviceId,
+        deviceLabel: device.label,
+        detail: 'Quick App PIN removed',
+      });
+      const finalMfa = { ...nextMfa, securityLogs: logs };
+      setMfa(finalMfa);
+      syncLocalSecurityPrefs(finalMfa, uid, device.deviceId);
+      showBanner('Quick App PIN removed.', 'info');
+    } catch (err) {
+      showBanner('❌ ' + err.message, 'error');
+    } finally {
+      setPinBusy(false);
+    }
+  };
+
+  const handleUpdateLockPolicy = async (patch) => {
+    await fsSaveMfaConfig(patch);
+    const finalMfa = { ...mfa, ...patch };
+    setMfa(finalMfa);
+    syncLocalSecurityPrefs(finalMfa, uid, device.deviceId);
+    showBanner('✅ Lock policy updated.', 'success');
+  };
 
   const startTotpSetup = async () => {
     const secret = generateTotpSecret();
@@ -250,20 +390,135 @@ export default function SecuritySettings() {
 
   const trustedDevices = Array.isArray(mfa.trustedDevices) ? mfa.trustedDevices : [];
   const securityLogs = Array.isArray(mfa.securityLogs) ? mfa.securityLogs : [];
+  const bioEnrolledHere = Boolean(
+    getLocalBiometricCred(uid, device.deviceId) &&
+    isBiometricEnrolledForDevice(mfa, device.deviceId)
+  );
+  const hasQuickPin = Boolean(mfa.quickPinHash);
+  const idleMinutes = typeof mfa.idleLockMinutes === 'number' ? mfa.idleLockMinutes : 30;
 
   return (
-    <div className="glass-card" style={{ gridColumn: '1 / -1', border: (mfa.totpEnabled || mfa.emailOtpEnabled) ? '1px solid rgba(16,185,129,0.35)' : '1px solid rgba(245,158,11,0.4)' }}>
+    <div className="glass-card" style={{ gridColumn: '1 / -1', border: (mfa.totpEnabled || mfa.emailOtpEnabled || bioEnrolledHere || hasQuickPin) ? '1px solid rgba(16,185,129,0.35)' : '1px solid rgba(245,158,11,0.4)' }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.75rem' }}>
         <h3 style={{ margin: 0, fontSize: '1rem', display: 'flex', alignItems: 'center', gap: 8 }}>
-          <ShieldCheck size={17} style={{ color: '#10b981' }} /> Account Security, 2FA &amp; New Device Protection
+          <ShieldCheck size={17} style={{ color: '#10b981' }} /> Account Security, Biometric Unlock &amp; 2FA
         </h3>
         <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+          <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '2px 8px', borderRadius: 999, background: bioEnrolledHere ? 'rgba(16,185,129,0.12)' : 'rgba(100,116,139,0.12)', color: bioEnrolledHere ? '#10b981' : '#94a3b8', border: `1px solid ${bioEnrolledHere ? 'rgba(16,185,129,0.3)' : 'rgba(100,116,139,0.3)'}` }}>
+            {bioEnrolledHere ? '● Biometric ON' : '○ Biometric OFF'}
+          </span>
           <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '2px 8px', borderRadius: 999, background: mfa.totpEnabled ? 'rgba(16,185,129,0.12)' : 'rgba(245,158,11,0.12)', color: mfa.totpEnabled ? '#10b981' : '#f59e0b', border: `1px solid ${mfa.totpEnabled ? 'rgba(16,185,129,0.3)' : 'rgba(245,158,11,0.3)'}` }}>
             {mfa.totpEnabled ? '● 2FA TOTP ON' : '○ 2FA TOTP OFF'}
           </span>
           <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '2px 8px', borderRadius: 999, background: mfa.emailOtpEnabled ? 'rgba(59,130,246,0.12)' : 'rgba(245,158,11,0.12)', color: mfa.emailOtpEnabled ? '#60a5fa' : '#f59e0b', border: `1px solid ${mfa.emailOtpEnabled ? 'rgba(59,130,246,0.3)' : 'rgba(245,158,11,0.3)'}` }}>
             {mfa.emailOtpEnabled ? '● Email OTP ON' : '○ Email OTP OFF'}
           </span>
+        </div>
+      </div>
+
+      {/* 0. Fingerprint / Biometric & Quick PIN Unlock */}
+      <div style={{ background: 'rgba(0,0,0,0.18)', border: '1px solid var(--glass-border)', borderRadius: '0.65rem', padding: '1rem', marginBottom: '1rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.6rem', marginBottom: '0.75rem' }}>
+          <div>
+            <div style={{ fontWeight: 700, fontSize: '0.88rem', display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Fingerprint size={16} style={{ color: '#10b981' }} /> Fingerprint / Biometric &amp; Quick Unlock
+            </div>
+            <div style={{ fontSize: '0.74rem', color: 'var(--text-dim)', marginTop: 2 }}>
+              Keep your session signed in when closing &amp; reopening the app on trusted devices, with optional 1-tap Fingerprint / Face ID / Quick PIN lock.
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+            {bioSupported && (
+              bioEnrolledHere ? (
+                <button type="button" className="btn btn-danger" onClick={handleDisableBiometric} disabled={bioBusy} style={{ fontSize: '0.75rem' }}>
+                  {bioBusy ? 'Removing...' : 'Disable Fingerprint'}
+                </button>
+              ) : (
+                <button type="button" className="btn btn-primary" onClick={handleEnableBiometric} disabled={bioBusy} style={{ fontSize: '0.75rem', background: 'linear-gradient(135deg,#10b981,#059669)', border: 'none' }}>
+                  <Fingerprint size={14} /> {bioBusy ? 'Registering...' : 'Enable Fingerprint / Face ID'}
+                </button>
+              )
+            )}
+            {hasQuickPin ? (
+              <>
+                <button type="button" className="btn btn-secondary" onClick={() => setShowPinForm(v => !v)} style={{ fontSize: '0.75rem' }}>
+                  <Key size={13} /> Change PIN
+                </button>
+                <button type="button" className="btn btn-danger" onClick={handleRemoveQuickPin} disabled={pinBusy} style={{ fontSize: '0.75rem' }}>
+                  Remove PIN
+                </button>
+              </>
+            ) : (
+              <button type="button" className="btn btn-secondary" onClick={() => setShowPinForm(v => !v)} style={{ fontSize: '0.75rem' }}>
+                <Key size={13} /> Set Quick PIN
+              </button>
+            )}
+          </div>
+        </div>
+
+        {!bioSupported && (
+          <div style={{ fontSize: '0.73rem', color: '#f59e0b', marginBottom: '0.6rem' }}>
+            ℹ️ Platform Biometric (Fingerprint/Face ID) is unavailable in this browser/WebView. Use <strong>Set Quick PIN</strong> for 1-second unlock on this device.
+          </div>
+        )}
+
+        {showPinForm && (
+          <form onSubmit={handleSaveQuickPin} style={{ marginBottom: '0.8rem', padding: '0.8rem', background: 'rgba(16,185,129,0.06)', border: '1px solid rgba(16,185,129,0.25)', borderRadius: '0.5rem', display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+            <input
+              type="password"
+              inputMode="numeric"
+              maxLength={8}
+              value={pinDraft}
+              onChange={e => setPinDraft(e.target.value.replace(/\D/g, '').slice(0, 8))}
+              placeholder="New PIN (4-8 digits)"
+              style={{ width: 155, fontFamily: 'monospace', textAlign: 'center' }}
+              required
+            />
+            <input
+              type="password"
+              inputMode="numeric"
+              maxLength={8}
+              value={pinConfirm}
+              onChange={e => setPinConfirm(e.target.value.replace(/\D/g, '').slice(0, 8))}
+              placeholder="Confirm PIN"
+              style={{ width: 145, fontFamily: 'monospace', textAlign: 'center' }}
+              required
+            />
+            <button type="submit" className="btn btn-primary" disabled={pinBusy || pinDraft.length < 4} style={{ fontSize: '0.76rem' }}>
+              {pinBusy ? 'Saving...' : 'Save PIN'}
+            </button>
+            <button type="button" className="btn btn-secondary" onClick={() => { setShowPinForm(false); setPinDraft(''); setPinConfirm(''); }} style={{ fontSize: '0.76rem' }}>
+              Cancel
+            </button>
+          </form>
+        )}
+
+        <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', alignItems: 'center', paddingTop: '0.35rem', borderTop: '1px solid rgba(255,255,255,0.06)' }}>
+          {(bioEnrolledHere || hasQuickPin) && (
+            <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.76rem', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={mfa.requireUnlockOnLaunch !== false}
+                onChange={e => handleUpdateLockPolicy({ requireUnlockOnLaunch: e.target.checked })}
+                style={{ width: 15, height: 15, accentColor: 'var(--primary)' }}
+              />
+              <span>Ask Fingerprint / PIN when reopening app</span>
+            </label>
+          )}
+          <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.76rem' }}>
+            <span style={{ color: 'var(--text-dim)' }}>Auto-lock after inactivity:</span>
+            <select
+              value={idleMinutes}
+              onChange={e => handleUpdateLockPolicy({ idleLockMinutes: Number(e.target.value) })}
+              style={{ width: 'auto', minWidth: 120, padding: '0.3rem 0.6rem', fontSize: '0.76rem' }}
+            >
+              <option value={0}>Never (Stay unlocked)</option>
+              <option value={15}>15 minutes</option>
+              <option value={30}>30 minutes</option>
+              <option value={60}>1 hour</option>
+              <option value={240}>4 hours</option>
+            </select>
+          </label>
         </div>
       </div>
 
@@ -275,7 +530,7 @@ export default function SecuritySettings() {
               <Smartphone size={15} style={{ color: '#10b981' }} /> Authenticator App 2FA (TOTP)
             </div>
             <div style={{ fontSize: '0.74rem', color: 'var(--text-dim)', marginTop: 2 }}>
-              Requires a 6-digit code from Google Authenticator, Authy, or Microsoft Authenticator on every sign-in.
+              Protects all new/untrusted devices with a 6-digit code from Google Authenticator, Authy, or Microsoft Authenticator.
             </div>
           </div>
           {!mfa.totpEnabled && !setupSecret && (
@@ -335,6 +590,19 @@ export default function SecuritySettings() {
             />
             <button type="button" className="btn btn-danger" onClick={handleDisableTotp} disabled={disableCode.length !== 6}>Confirm Disable</button>
           </div>
+        )}
+
+        {mfa.totpEnabled && (
+          <label style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', fontSize: '0.78rem', cursor: 'pointer', color: 'var(--text-main)', marginTop: '0.65rem' }}>
+            <input
+              type="checkbox"
+              checked={Boolean(mfa.requireTotpEveryLogin)}
+              onChange={e => handleUpdateLockPolicy({ requireTotpEveryLogin: e.target.checked })}
+              style={{ width: 15, height: 15, accentColor: 'var(--primary)' }}
+            />
+            <Lock size={13} style={{ color: '#f59e0b' }} />
+            <span>Require 6-digit TOTP code on EVERY app launch (even on trusted devices)</span>
+          </label>
         )}
 
         {backupCodes.length > 0 && (

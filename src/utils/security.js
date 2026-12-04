@@ -37,13 +37,31 @@ export async function purgeAllSensitiveBrowserCaches({ preserveSessionAuth = fal
       }
     }
 
-    // Remove any Firebase persistent auth / Firestore keys left in localStorage
+    // Remove sensitive CRM/Firestore keys from localStorage while preserving device identity,
+    // theme, and (when preserveSessionAuth=true) Firebase Auth + biometric enrollment + trusted-device pass.
+    const preservedOnLock = new Set([
+      'indimart_theme',
+      'indimart_device_id',
+      'indimart_biometric_creds',
+      'indimart_mfa_trusted_pass',
+      'indimart_security_prefs',
+    ]);
+    const preservedOnSignOut = new Set([
+      'indimart_theme',
+      'indimart_device_id',
+      'indimart_biometric_creds',
+    ]);
     try {
       const lsKeys = [];
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
-        if (k && (k.startsWith('firebase:') || k.startsWith('indimart_'))) {
-          if (k !== 'indimart_theme' && k !== 'indimart_device_id') lsKeys.push(k);
+        if (!k) continue;
+        if (preserveSessionAuth) {
+          if (k.startsWith('indimart_') && !preservedOnLock.has(k)) {
+            lsKeys.push(k);
+          }
+        } else if (k.startsWith('firebase:') || (k.startsWith('indimart_') && !preservedOnSignOut.has(k))) {
+          lsKeys.push(k);
         }
       }
       lsKeys.forEach(k => localStorage.removeItem(k));
@@ -57,7 +75,8 @@ export async function purgeAllSensitiveBrowserCaches({ preserveSessionAuth = fal
       } catch { /* ignore */ }
     }
 
-    // Purge Firestore / Firebase IndexedDB databases
+    // Purge Firestore IndexedDB caches (never cache CRM docs on disk);
+    // only delete Firebase Auth IndexedDB when explicitly signing out.
     if (typeof indexedDB !== 'undefined') {
       const deleteDb = (name) => new Promise((resolve) => {
         try {
@@ -70,15 +89,18 @@ export async function purgeAllSensitiveBrowserCaches({ preserveSessionAuth = fal
         }
       });
 
-      const knownDbs = ['firebaseLocalStorageDb', 'firebase-installations-database', 'firebase-heartbeat-database'];
+      const knownDbs = preserveSessionAuth
+        ? []
+        : ['firebaseLocalStorageDb', 'firebase-installations-database', 'firebase-heartbeat-database'];
       if (typeof indexedDB.databases === 'function') {
         try {
           const dbs = await indexedDB.databases();
           for (const db of dbs) {
-            if (db?.name && (db.name.startsWith('firestore/') || db.name.includes('firebase'))) {
-              if (!preserveSessionAuth || !db.name.includes('LocalStorage')) {
-                knownDbs.push(db.name);
-              }
+            if (!db?.name) continue;
+            if (db.name.startsWith('firestore/')) {
+              knownDbs.push(db.name);
+            } else if (!preserveSessionAuth && db.name.includes('firebase')) {
+              knownDbs.push(db.name);
             }
           }
         } catch { /* ignore */ }

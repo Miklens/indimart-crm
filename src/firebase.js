@@ -1,7 +1,7 @@
 import { initializeApp, getApps, deleteApp } from 'firebase/app';
 import { initializeFirestore, getFirestore, memoryLocalCache } from 'firebase/firestore';
 import {
-  getAuth, initializeAuth, browserSessionPersistence,
+  getAuth, initializeAuth, indexedDBLocalPersistence, browserLocalPersistence,
   signInWithEmailAndPassword, signOut as fbSignOut,
   onAuthStateChanged as fbOnAuthStateChanged,
   getMultiFactorResolver, TotpMultiFactorGenerator,
@@ -83,8 +83,8 @@ function initFirestoreMemoryOnly(app) {
 
 function initSessionAuth(app) {
   try {
-    // Session-only auth persistence: clears automatically when browser/tab closes, never persisted in IndexedDB
-    return initializeAuth(app, { persistence: browserSessionPersistence });
+    // Persistent Firebase Auth across app close/reopen; app-level security (Biometric/PIN/2FA) gates access on reopen
+    return initializeAuth(app, { persistence: [indexedDBLocalPersistence, browserLocalPersistence] });
   } catch {
     return getAuth(app);
   }

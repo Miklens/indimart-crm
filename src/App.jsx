@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { LayoutDashboard, Users, Bell, FileText, Menu, Sun, Moon, Search, ArrowLeft, Mail, RefreshCw, LogOut, WifiOff } from 'lucide-react';
+import { LayoutDashboard, Users, Bell, FileText, Menu, Sun, Moon, Search, ArrowLeft, Mail, RefreshCw, LogOut, WifiOff, Lock } from 'lucide-react';
 import { AppProvider, useApp } from './context/AppContext';
 import Sidebar from './components/Sidebar';
 import SyncBanner from './components/SyncBanner';
@@ -8,7 +8,7 @@ import Customer360 from './components/Customer360';
 import PwaInstallPrompt from './components/PwaInstallPrompt';
 import LoginPage from './pages/LoginPage';
 import TwoFactorGate from './components/TwoFactorGate';
-import { clearMfaTabSession } from './services/mfaService';
+import { clearMfaTabSession, clearMfaTrustedPass, getLocalSecurityPrefs } from './services/mfaService';
 import { getLocalSession, clearLocalSession, touchLocalSession } from './utils/localAuth';
 import { isFirebaseConfigured, onAuthStateChanged, initFirebaseIfConfigured, signOutUser } from './firebase';
 import { purgeAllSensitiveBrowserCaches } from './utils/security';
@@ -27,8 +27,6 @@ import Insights from './pages/Insights';
 import Settings from './pages/Settings';
 
 import { AppUIContext } from './context/AppUIContext';
-
-const IDLE_TIMEOUT_MS = 15 * 60 * 1000; // 15 minutes
 
 const PAGES = {
   dashboard: Dashboard,
@@ -66,7 +64,7 @@ const MOBILE_NAV = [
   { id: 'settings', label: 'More', icon: Menu },
 ];
 
-function AuthenticatedShell({ theme, onThemeToggle, onSignOut }) {
+function AuthenticatedShell({ theme, onThemeToggle, onSignOut, onLock }) {
   const { currentSection, setCurrentSection, leads, gsUrl, gmailSyncing, lastGmailSync, syncGmailLeadsNow, showBanner } = useApp();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -275,6 +273,7 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut }) {
         theme={theme}
         onThemeToggle={onThemeToggle}
         onSignOut={onSignOut}
+        onLock={onLock}
       />
 
       {drawerOpen && (
@@ -365,7 +364,12 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut }) {
             <button className="btn-icon" onClick={onThemeToggle} title="Toggle Dark/Light Mode">
               {theme === 'dark' ? <Sun size={18} /> : <Moon size={19} />}
             </button>
-            <button className="btn-icon" onClick={onSignOut} title="Sign Out & Lock" style={{ color: '#f87171' }}>
+            {onLock && (
+              <button className="btn-icon" onClick={onLock} title="Lock App (Fingerprint / PIN)" style={{ color: '#10b981' }}>
+                <Lock size={17} />
+              </button>
+            )}
+            <button className="btn-icon" onClick={onSignOut} title="Sign Out" style={{ color: '#f87171' }}>
               <LogOut size={17} />
             </button>
           </div>
@@ -436,6 +440,19 @@ export default function App() {
     return localSession || false;
   });
   const [mfaVerified, setMfaVerified] = useState(false);
+  const [lockReason, setLockReason] = useState('boot'); // 'boot' | 'idle' | 'manual'
+  const [securityPrefs, setSecurityPrefs] = useState(() => getLocalSecurityPrefs());
+  const lastActivityAtRef = useRef(0);
+
+  useEffect(() => {
+    lastActivityAtRef.current = Date.now();
+    const onPrefs = (e) => {
+      if (e?.detail) setSecurityPrefs(e.detail);
+      else setSecurityPrefs(getLocalSecurityPrefs());
+    };
+    window.addEventListener('app:security-prefs-updated', onPrefs);
+    return () => window.removeEventListener('app:security-prefs-updated', onPrefs);
+  }, []);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -480,30 +497,68 @@ export default function App() {
   const handleSignOut = useCallback(async () => {
     clearLocalSession();
     clearMfaTabSession();
+    clearMfaTrustedPass();
     setMfaVerified(false);
+    setLockReason('boot');
     await signOutUser();
     await purgeAllSensitiveBrowserCaches();
     setAuthUser(false);
   }, []);
 
-  // Auto-lock / sign-out after 15 minutes of inactivity
+  const handleLockNow = useCallback(() => {
+    clearMfaTabSession();
+    setLockReason('manual');
+    setMfaVerified(false);
+  }, []);
+
+  // Configurable inactivity auto-lock (triggers quick Fingerprint/PIN lock when configured,
+  // or signs out if idleLockMinutes > 0 without quick-unlock; 0 = stay unlocked).
   useEffect(() => {
-    if (!authUser) return;
-    let idleTimer = setTimeout(handleSignOut, IDLE_TIMEOUT_MS);
+    if (!authUser || !mfaVerified) return;
+    const idleMins = securityPrefs.idleLockMinutes;
+    if (!idleMins || idleMins <= 0) return;
+
+    const idleMs = idleMins * 60 * 1000;
+    lastActivityAtRef.current = Date.now();
+
+    const triggerIdleLock = () => {
+      if (securityPrefs.hasQuickUnlock) {
+        clearMfaTabSession();
+        setLockReason('idle');
+        setMfaVerified(false);
+      } else {
+        handleSignOut();
+      }
+    };
+
+    let idleTimer = setTimeout(triggerIdleLock, idleMs);
 
     const resetIdleTimer = () => {
+      lastActivityAtRef.current = Date.now();
       clearTimeout(idleTimer);
       if (!isFirebaseConfigured()) touchLocalSession();
-      idleTimer = setTimeout(handleSignOut, IDLE_TIMEOUT_MS);
+      idleTimer = setTimeout(triggerIdleLock, idleMs);
+    };
+
+    const handleVisibilityCheck = () => {
+      if (document.visibilityState === 'visible') {
+        if (Date.now() - lastActivityAtRef.current >= idleMs) {
+          triggerIdleLock();
+        } else {
+          resetIdleTimer();
+        }
+      }
     };
 
     const events = ['mousemove', 'keydown', 'pointerdown', 'touchstart', 'scroll'];
     events.forEach(evt => window.addEventListener(evt, resetIdleTimer, { passive: true }));
+    document.addEventListener('visibilitychange', handleVisibilityCheck);
     return () => {
       clearTimeout(idleTimer);
       events.forEach(evt => window.removeEventListener(evt, resetIdleTimer));
+      document.removeEventListener('visibilitychange', handleVisibilityCheck);
     };
-  }, [authUser, handleSignOut]);
+  }, [authUser, mfaVerified, securityPrefs.idleLockMinutes, securityPrefs.hasQuickUnlock, handleSignOut]);
 
   if (authUser === null) {
     return (
@@ -532,16 +587,27 @@ export default function App() {
     return (
       <TwoFactorGate
         authUser={authUser}
-        onVerified={() => setMfaVerified(true)}
+        lockReason={lockReason}
+        onVerified={() => {
+          lastActivityAtRef.current = Date.now();
+          setSecurityPrefs(getLocalSecurityPrefs());
+          setLockReason('boot');
+          setMfaVerified(true);
+        }}
         onSignOut={handleSignOut}
       />
     );
   }
 
-  // AppProvider is ONLY mounted after password + 2FA / New Device OTP verification succeed.
+  // AppProvider is ONLY mounted after password + Biometric / 2FA / New Device OTP verification succeed.
   return (
     <AppProvider authUser={authUser}>
-      <AuthenticatedShell theme={theme} onThemeToggle={toggleTheme} onSignOut={handleSignOut} />
+      <AuthenticatedShell
+        theme={theme}
+        onThemeToggle={toggleTheme}
+        onSignOut={handleSignOut}
+        onLock={securityPrefs.hasQuickUnlock ? handleLockNow : null}
+      />
     </AppProvider>
   );
 }

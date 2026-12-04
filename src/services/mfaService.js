@@ -7,9 +7,12 @@ import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { getDb, getCurrentUser } from '../firebase';
 import { isValidAppsScriptUrl } from '../utils/security';
 import { sha256Hex, normalizeBackupCode } from '../utils/totp';
+import { getLocalBiometricCred } from '../utils/biometric';
 
 const TRUST_TTL_DAYS = 30;
 const SS_MFA_PASS_KEY = 'indimart_mfa_tab_verified';
+const LS_TRUSTED_PASS_KEY = 'indimart_mfa_trusted_pass';
+const LS_SECURITY_PREFS_KEY = 'indimart_security_prefs';
 
 export function clearMfaTabSession() {
   try { sessionStorage.removeItem(SS_MFA_PASS_KEY); } catch { /* ignore */ }
@@ -31,13 +34,70 @@ export function saveMfaTabSession(uid, deviceId) {
   } catch { /* ignore */ }
 }
 
+export function saveMfaTrustedPass(uid, deviceId, ttlDays = TRUST_TTL_DAYS) {
+  try {
+    const now = Date.now();
+    localStorage.setItem(
+      LS_TRUSTED_PASS_KEY,
+      JSON.stringify({ uid, deviceId, issuedAt: now, expiresAt: now + ttlDays * 24 * 60 * 60 * 1000 })
+    );
+  } catch { /* ignore */ }
+}
+
+export function hasValidMfaTrustedPass(uid, deviceId) {
+  try {
+    const raw = JSON.parse(localStorage.getItem(LS_TRUSTED_PASS_KEY) || 'null');
+    if (!raw || raw.uid !== uid || raw.deviceId !== deviceId) return false;
+    return Boolean(raw.expiresAt && raw.expiresAt > Date.now());
+  } catch {
+    return false;
+  }
+}
+
+export function clearMfaTrustedPass() {
+  try { localStorage.removeItem(LS_TRUSTED_PASS_KEY); } catch { /* ignore */ }
+}
+
+export function getLocalSecurityPrefs() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(LS_SECURITY_PREFS_KEY) || 'null');
+    return {
+      idleLockMinutes: typeof raw?.idleLockMinutes === 'number' ? raw.idleLockMinutes : 30,
+      hasQuickUnlock: Boolean(raw?.hasQuickUnlock),
+    };
+  } catch {
+    return { idleLockMinutes: 30, hasQuickUnlock: false };
+  }
+}
+
+export function syncLocalSecurityPrefs(mfaConfig, uid, deviceId) {
+  try {
+    const hasBio = Boolean(
+      getLocalBiometricCred(uid, deviceId) &&
+      isBiometricEnrolledForDevice(mfaConfig, deviceId)
+    );
+    const hasPin = Boolean(mfaConfig?.quickPinHash);
+    const prefs = {
+      idleLockMinutes: typeof mfaConfig?.idleLockMinutes === 'number' ? mfaConfig.idleLockMinutes : 30,
+      hasQuickUnlock: hasBio || hasPin,
+    };
+    localStorage.setItem(LS_SECURITY_PREFS_KEY, JSON.stringify(prefs));
+    window.dispatchEvent(new CustomEvent('app:security-prefs-updated', { detail: prefs }));
+  } catch { /* ignore */ }
+}
+
 export const DEFAULT_MFA_CONFIG = {
   totpEnabled: false,
   totpSecret: '',
+  requireTotpEveryLogin: false,
   emailOtpEnabled: false,
   requireOtpEveryLogin: false,
   securityAlertEmail: '',
   trustedDevices: [],
+  biometricDevices: [],
+  quickPinHash: '',
+  requireUnlockOnLaunch: true,
+  idleLockMinutes: 30,
   backupCodeHashes: [],
   securityLogs: [],
 };
@@ -117,7 +177,38 @@ export async function revokeTrustedDevice(mfaConfig, targetDeviceId) {
   return updated;
 }
 
+export function isBiometricEnrolledForDevice(mfaConfig, deviceId) {
+  if (!mfaConfig || !deviceId) return false;
+  const list = Array.isArray(mfaConfig.biometricDevices) ? mfaConfig.biometricDevices : [];
+  return list.some(d => d.deviceId === deviceId);
+}
+
+export async function registerBiometricDeviceInMfa(mfaConfig, credRecord) {
+  const existing = Array.isArray(mfaConfig?.biometricDevices) ? mfaConfig.biometricDevices : [];
+  const filtered = existing.filter(d => d.deviceId !== credRecord.deviceId);
+  const updated = [
+    {
+      deviceId: credRecord.deviceId,
+      label: credRecord.deviceLabel,
+      credId: credRecord.credId,
+      registeredAt: credRecord.registeredAt,
+      lastUsedAt: credRecord.lastUsedAt,
+    },
+    ...filtered,
+  ].slice(0, 15);
+  await fsSaveMfaConfig({ biometricDevices: updated });
+  return updated;
+}
+
+export async function removeBiometricDeviceInMfa(mfaConfig, targetDeviceId) {
+  const existing = Array.isArray(mfaConfig?.biometricDevices) ? mfaConfig.biometricDevices : [];
+  const updated = existing.filter(d => d.deviceId !== targetDeviceId);
+  await fsSaveMfaConfig({ biometricDevices: updated });
+  return updated;
+}
+
 export async function revokeAllTrustedDevices() {
+  clearMfaTrustedPass();
   await fsSaveMfaConfig({ trustedDevices: [] });
   return [];
 }

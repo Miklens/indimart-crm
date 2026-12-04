@@ -1,20 +1,36 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { ShieldAlert, ShieldCheck, Smartphone, Mail, KeyRound, RefreshCw, LogOut, Lock } from 'lucide-react';
+import {
+  ShieldAlert, ShieldCheck, Smartphone, Mail, KeyRound,
+  RefreshCw, LogOut, Lock, Fingerprint, Key
+} from 'lucide-react';
 import {
   fsGetMfaConfig, fsGetAppMetaForAuth, isDeviceTrusted,
   trustDeviceInMfa, touchTrustedDevice, fsRecordSecurityEvent,
   verifyAndConsumeBackupCode, gsRequestLoginOtp, gsVerifyLoginOtp, gsSendSecurityAlert,
   hasValidMfaTabSession, saveMfaTabSession,
+  hasValidMfaTrustedPass, saveMfaTrustedPass,
+  isBiometricEnrolledForDevice, syncLocalSecurityPrefs,
 } from '../services/mfaService';
 import { getOrCreateDeviceIdentity, verifyTotpCode } from '../utils/totp';
+import {
+  isBiometricSupported, getLocalBiometricCred,
+  verifyBiometricCredential, verifyQuickPin,
+} from '../utils/biometric';
 
-export default function TwoFactorGate({ authUser, onVerified, onSignOut }) {
-  const [phase, setPhase] = useState('checking'); // checking | challenge | locked
+export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerified, onSignOut }) {
+  const [phase, setPhase] = useState('checking'); // checking | unlock | challenge | locked
   const [mfaConfig, setMfaConfig] = useState(null);
   const [appMeta, setAppMeta] = useState(null);
   const [device] = useState(() => getOrCreateDeviceIdentity());
   const [isNewDevice, setIsNewDevice] = useState(false);
 
+  // Biometric / Quick PIN unlock state
+  const [bioAvailable, setBioAvailable] = useState(false);
+  const [bioPrompting, setBioPrompting] = useState(false);
+  const [hasQuickPin, setHasQuickPin] = useState(false);
+  const [pinInput, setPinInput] = useState('');
+
+  // Full 2FA / Email OTP challenge state
   const [needEmailOtp, setNeedEmailOtp] = useState(false);
   const [needTotp, setNeedTotp] = useState(false);
   const [emailOtpDone, setEmailOtpDone] = useState(false);
@@ -34,6 +50,7 @@ export default function TwoFactorGate({ authUser, onVerified, onSignOut }) {
   const [failCount, setFailCount] = useState(0);
   const [lockSecs, setLockSecs] = useState(0);
   const otpAutoRequestedRef = useRef(false);
+  const bioAutoTriggeredRef = useRef(false);
 
   const uid = authUser?.uid || authUser?.username || 'local';
   const userEmail = authUser?.email || '';
@@ -49,14 +66,14 @@ export default function TwoFactorGate({ authUser, onVerified, onSignOut }) {
     const t = setInterval(() => {
       setLockSecs(s => {
         if (s <= 1) {
-          setPhase('challenge');
+          setPhase(bioAvailable || hasQuickPin ? 'unlock' : 'challenge');
           return 0;
         }
         return s - 1;
       });
     }, 1000);
     return () => clearInterval(t);
-  }, [lockSecs]);
+  }, [lockSecs, bioAvailable, hasQuickPin]);
 
   const sendEmailOtp = useCallback(async (cfg, meta, newDev) => {
     if (!meta?.gsUrl) {
@@ -81,6 +98,47 @@ export default function TwoFactorGate({ authUser, onVerified, onSignOut }) {
     }
   }, [device.deviceId, device.label, userEmail]);
 
+  const completeQuickUnlock = useCallback(async (cfg, methodLabel) => {
+    if (cfg) {
+      await touchTrustedDevice(cfg, device).catch(() => {});
+      await fsRecordSecurityEvent(cfg, {
+        type: 'QUICK_UNLOCK',
+        deviceId: device.deviceId,
+        deviceLabel: device.label,
+        detail: `${methodLabel} (${userEmail})`,
+      });
+    }
+    saveMfaTabSession(uid, device.deviceId);
+    saveMfaTrustedPass(uid, device.deviceId);
+    onVerified();
+  }, [device, uid, userEmail, onVerified]);
+
+  const handleBiometricUnlock = useCallback(async (cfgOverride = null) => {
+    const activeCfg = cfgOverride || mfaConfig;
+    if (bioPrompting || phase === 'locked') return;
+    setError('');
+    setBioPrompting(true);
+    try {
+      const enrolledIds = (activeCfg?.biometricDevices || [])
+        .filter(d => d.deviceId === device.deviceId)
+        .map(d => d.credId);
+      const res = await verifyBiometricCredential({
+        uid,
+        deviceId: device.deviceId,
+        fallbackCredIds: enrolledIds,
+      });
+      if (res.ok) {
+        await completeQuickUnlock(activeCfg, 'Biometric Fingerprint/Face ID');
+        return;
+      }
+      if (!res.cancelled) {
+        setError(res.error || 'Fingerprint verification failed.');
+      }
+    } finally {
+      setBioPrompting(false);
+    }
+  }, [mfaConfig, bioPrompting, phase, device.deviceId, uid, completeQuickUnlock]);
+
   useEffect(() => {
     let cancelled = false;
 
@@ -91,7 +149,7 @@ export default function TwoFactorGate({ authUser, onVerified, onSignOut }) {
         return;
       }
 
-      if (hasValidMfaTabSession(uid, device.deviceId)) {
+      if (lockReason === 'boot' && hasValidMfaTabSession(uid, device.deviceId)) {
         onVerified();
         return;
       }
@@ -100,51 +158,84 @@ export default function TwoFactorGate({ authUser, onVerified, onSignOut }) {
         const [cfg, meta] = await Promise.all([fsGetMfaConfig(), fsGetAppMetaForAuth()]);
         if (cancelled) return;
 
+        syncLocalSecurityPrefs(cfg, uid, device.deviceId);
+
         const trusted = isDeviceTrusted(cfg, device.deviceId);
+        const hasTrustedPass = hasValidMfaTrustedPass(uid, device.deviceId);
         const newDev = !trusted;
+
+        const bioEnrolledHere = Boolean(
+          getLocalBiometricCred(uid, device.deviceId) &&
+          isBiometricEnrolledForDevice(cfg, device.deviceId)
+        );
+        const bioSupportedNow = bioEnrolledHere ? await isBiometricSupported() : false;
+        if (cancelled) return;
+
+        const hasPin = Boolean(cfg.quickPinHash);
+        const canQuickUnlock = bioSupportedNow || hasPin;
+
         const reqEmail = Boolean(cfg.emailOtpEnabled && meta?.gsUrl && (newDev || cfg.requireOtpEveryLogin));
-        const reqTotp = Boolean(cfg.totpEnabled && cfg.totpSecret);
+        const reqTotp = Boolean(cfg.totpEnabled && cfg.totpSecret && (newDev || !hasTrustedPass || cfg.requireTotpEveryLogin));
 
         setMfaConfig(cfg);
         setAppMeta(meta);
         setIsNewDevice(newDev);
+        setBioAvailable(bioSupportedNow);
+        setHasQuickPin(hasPin);
         setNeedEmailOtp(reqEmail);
         setNeedTotp(reqTotp);
         setTrustDevice(!cfg.requireOtpEveryLogin);
 
-        if (!reqEmail && !reqTotp) {
-          // Even before 2FA is enabled, log & alert if this is a brand-new device when other devices exist
-          if (newDev) {
-            const hadPriorDevices = Array.isArray(cfg.trustedDevices) && cfg.trustedDevices.length > 0;
-            await trustDeviceInMfa(cfg, device);
-            await fsRecordSecurityEvent(cfg, {
-              type: hadPriorDevices ? 'NEW_DEVICE_LOGIN' : 'DEVICE_REGISTERED',
-              deviceId: device.deviceId,
-              deviceLabel: device.label,
-              detail: hadPriorDevices ? `New device signed in (${userEmail})` : `Initial device registered (${userEmail})`,
-            });
-            if (hadPriorDevices && meta?.gsUrl) {
-              gsSendSecurityAlert(meta.gsUrl, meta.gsApiSecret || '', {
-                alertEmail: cfg.securityAlertEmail || userEmail,
-                deviceId: device.deviceId,
-                deviceLabel: device.label,
-                title: 'New Device Signed Into Your CRM',
-                method: 'Password Only (Enable 2FA / Email OTP in Settings)',
-              }).catch(() => {});
-            }
-          } else {
-            await touchTrustedDevice(cfg, device);
+        // 1. Untrusted/new device OR explicit per-login 2FA/OTP policy -> full verification challenge
+        if (reqEmail || reqTotp) {
+          setPhase('challenge');
+          if (reqEmail && !otpAutoRequestedRef.current) {
+            otpAutoRequestedRef.current = true;
+            sendEmailOtp(cfg, meta, newDev);
           }
-          saveMfaTabSession(uid, device.deviceId);
-          onVerified();
           return;
         }
 
-        setPhase('challenge');
-        if (reqEmail && !otpAutoRequestedRef.current) {
-          otpAutoRequestedRef.current = true;
-          sendEmailOtp(cfg, meta, newDev);
+        // 2. Trusted device with Biometric / Quick PIN lock enabled -> fast 1-tap Fingerprint / PIN screen
+        const shouldPromptQuickUnlock =
+          canQuickUnlock && (lockReason !== 'boot' || cfg.requireUnlockOnLaunch !== false);
+        if (shouldPromptQuickUnlock) {
+          setPhase('unlock');
+          if (bioSupportedNow && !bioAutoTriggeredRef.current) {
+            bioAutoTriggeredRef.current = true;
+            setTimeout(() => {
+              if (!cancelled) handleBiometricUnlock(cfg);
+            }, 150);
+          }
+          return;
         }
+
+        // 3. Trusted device without launch-lock (or brand-new device with 2FA off) -> auto-trust & enter
+        if (newDev) {
+          const hadPriorDevices = Array.isArray(cfg.trustedDevices) && cfg.trustedDevices.length > 0;
+          await trustDeviceInMfa(cfg, device);
+          await fsRecordSecurityEvent(cfg, {
+            type: hadPriorDevices ? 'NEW_DEVICE_LOGIN' : 'DEVICE_REGISTERED',
+            deviceId: device.deviceId,
+            deviceLabel: device.label,
+            detail: hadPriorDevices ? `New device signed in (${userEmail})` : `Initial device registered (${userEmail})`,
+          });
+          if (hadPriorDevices && meta?.gsUrl) {
+            gsSendSecurityAlert(meta.gsUrl, meta.gsApiSecret || '', {
+              alertEmail: cfg.securityAlertEmail || userEmail,
+              deviceId: device.deviceId,
+              deviceLabel: device.label,
+              title: 'New Device Signed Into Your CRM',
+              method: 'Password Only (Enable Biometric / 2FA / Email OTP in Settings)',
+            }).catch(() => {});
+          }
+        } else {
+          await touchTrustedDevice(cfg, device);
+        }
+
+        saveMfaTabSession(uid, device.deviceId);
+        saveMfaTrustedPass(uid, device.deviceId);
+        onVerified();
       } catch (err) {
         if (!cancelled) {
           setError('Security check failed: ' + (err.message || 'Please retry.'));
@@ -155,7 +246,7 @@ export default function TwoFactorGate({ authUser, onVerified, onSignOut }) {
 
     evaluateSecurity();
     return () => { cancelled = true; };
-  }, [authUser, uid, userEmail, device, onVerified, sendEmailOtp]);
+  }, [authUser, uid, userEmail, device, lockReason, onVerified, sendEmailOtp, handleBiometricUnlock]);
 
   const registerFailure = async (reason) => {
     const nextFail = failCount + 1;
@@ -181,6 +272,25 @@ export default function TwoFactorGate({ authUser, onVerified, onSignOut }) {
           method: 'Blocked for 60s',
         }).catch(() => {});
       }
+    }
+  };
+
+  const handlePinUnlockSubmit = async (e) => {
+    e.preventDefault();
+    if (phase === 'locked' || verifying) return;
+    setError('');
+    setVerifying(true);
+    try {
+      const ok = await verifyQuickPin(pinInput, mfaConfig?.quickPinHash);
+      if (!ok) {
+        await registerFailure('Invalid Quick PIN');
+        setError('Incorrect Quick PIN. Try again.');
+        setPinInput('');
+        return;
+      }
+      await completeQuickUnlock(mfaConfig, 'Quick PIN');
+    } finally {
+      setVerifying(false);
     }
   };
 
@@ -212,6 +322,9 @@ export default function TwoFactorGate({ authUser, onVerified, onSignOut }) {
     }
 
     saveMfaTabSession(uid, device.deviceId);
+    if (trustDevice || !isNewDevice) {
+      saveMfaTrustedPass(uid, device.deviceId);
+    }
     onVerified();
   };
 
@@ -285,7 +398,100 @@ export default function TwoFactorGate({ authUser, onVerified, onSignOut }) {
       <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg-main)' }}>
         <div style={{ textAlign: 'center', color: 'var(--text-dim)', fontSize: '0.85rem' }}>
           <div style={{ width: 36, height: 36, border: '3px solid var(--glass-border)', borderTop: '3px solid #10b981', borderRadius: '50%', animation: 'spin 0.8s linear infinite', margin: '0 auto 1rem' }} />
-          Checking device trust &amp; 2FA policy...
+          Checking device trust &amp; security...
+        </div>
+      </div>
+    );
+  }
+
+  // ── Quick Biometric / PIN Unlock Screen (Trusted Device) ──
+  if (phase === 'unlock') {
+    return (
+      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg-main)', padding: '1rem' }}>
+        <div style={{ width: '100%', maxWidth: 420, background: 'var(--bg-card)', border: '1px solid var(--glass-border)', borderRadius: '1.25rem', overflow: 'hidden', boxShadow: '0 24px 64px rgba(0,0,0,0.45)' }}>
+          <div style={{ background: 'linear-gradient(135deg,#0f172a 0%,#064e3b 100%)', padding: '1.75rem 1.5rem 1.35rem', textAlign: 'center', borderBottom: '1px solid rgba(16,185,129,0.25)' }}>
+            <div style={{ width: 58, height: 58, borderRadius: '50%', background: 'linear-gradient(135deg,#10b981,#059669)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 0.75rem', boxShadow: '0 0 28px rgba(16,185,129,0.4)' }}>
+              {bioAvailable ? <Fingerprint size={30} color="#fff" /> : <Key size={26} color="#fff" />}
+            </div>
+            <h2 style={{ fontSize: '1.25rem', fontWeight: 800, margin: 0, color: '#f8fafc' }}>
+              CRM Locked
+            </h2>
+            <p style={{ color: '#cbd5e1', fontSize: '0.78rem', marginTop: 6, lineHeight: 1.4 }}>
+              Signed in as <strong>{userEmail || 'Admin'}</strong>
+              <br />
+              <span style={{ color: '#94a3b8', fontSize: '0.72rem' }}>
+                {lockReason === 'idle' ? 'Locked after inactivity' : 'Quick unlock required on open'}
+              </span>
+            </p>
+          </div>
+
+          <div style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            {bioAvailable && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => handleBiometricUnlock()}
+                disabled={bioPrompting}
+                style={{
+                  padding: '0.9rem 1rem',
+                  fontWeight: 700,
+                  fontSize: '0.95rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '0.6rem',
+                  background: 'linear-gradient(135deg,#10b981,#059669)',
+                  border: 'none',
+                }}
+              >
+                <Fingerprint size={20} />
+                {bioPrompting ? 'Waiting for Biometric...' : 'Unlock with Fingerprint / Face ID'}
+              </button>
+            )}
+
+            {hasQuickPin && (
+              <form onSubmit={handlePinUnlockSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                <div style={{ fontSize: '0.76rem', color: 'var(--text-dim)', textAlign: 'center' }}>
+                  {bioAvailable ? 'Or enter your Quick App PIN:' : 'Enter your Quick App PIN:'}
+                </div>
+                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={8}
+                    value={pinInput}
+                    onChange={e => { setPinInput(e.target.value.replace(/\D/g, '').slice(0, 8)); setError(''); }}
+                    placeholder="••••"
+                    autoFocus={!bioAvailable}
+                    style={{ flex: 1, fontFamily: 'monospace', fontSize: '1.15rem', letterSpacing: '0.35em', textAlign: 'center', fontWeight: 700 }}
+                  />
+                  <button
+                    type="submit"
+                    className="btn btn-secondary"
+                    disabled={verifying || pinInput.length < 4}
+                    style={{ fontWeight: 700, padding: '0 1.1rem' }}
+                  >
+                    {verifying ? '...' : 'Unlock'}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {error && (
+              <div style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: '0.5rem', padding: '0.6rem 0.85rem', fontSize: '0.8rem', color: '#f87171', textAlign: 'center' }}>
+                {error}
+              </div>
+            )}
+
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={onSignOut}
+              style={{ padding: '0.55rem', fontSize: '0.78rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, color: '#f87171' }}
+            >
+              <LogOut size={13} /> Sign Out &amp; Use Password
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -305,7 +511,7 @@ export default function TwoFactorGate({ authUser, onVerified, onSignOut }) {
           <p style={{ color: '#94a3b8', fontSize: '0.78rem', marginTop: 6, lineHeight: 1.4 }}>
             {isNewDevice
               ? `Unrecognized device detected: ${device.label}`
-              : `Confirm your identity to unlock CRM data`}
+              : 'Confirm your identity to unlock CRM data'}
           </p>
         </div>
 
@@ -385,7 +591,7 @@ export default function TwoFactorGate({ authUser, onVerified, onSignOut }) {
           )}
 
           {/* Trust Device option */}
-          {isNewDevice && !mfaConfig?.requireOtpEveryLogin && (
+          {!mfaConfig?.requireOtpEveryLogin && (
             <label style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', fontSize: '0.78rem', color: 'var(--text-dim)', cursor: 'pointer' }}>
               <input
                 type="checkbox"
@@ -393,7 +599,7 @@ export default function TwoFactorGate({ authUser, onVerified, onSignOut }) {
                 onChange={e => setTrustDevice(e.target.checked)}
                 style={{ width: 15, height: 15, accentColor: 'var(--primary)' }}
               />
-              <span>Trust this device for 30 days (skip Email OTP on future logins here)</span>
+              <span>Trust this device for 30 days (keep signed in across app restarts)</span>
             </label>
           )}
 

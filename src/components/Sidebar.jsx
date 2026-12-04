@@ -1,5 +1,5 @@
-import { useState, useRef } from 'react';
-import { LayoutDashboard, Users, ShoppingBag, Package, FileText, Repeat, ListChecks, MessageSquare, BarChart2, Settings, ChevronLeft, ChevronRight, Bell, Wifi, WifiOff, Loader, Upload, Download, Sun, Moon, Search, LogOut, X, FileSpreadsheet, Mail, RefreshCw, Lock } from 'lucide-react';
+import { useState, useRef, useEffect } from 'react';
+import { LayoutDashboard, Users, ShoppingBag, Package, FileText, Repeat, ListChecks, MessageSquare, BarChart2, Settings, ChevronLeft, ChevronRight, Bell, Upload, Sun, Moon, Search, LogOut, X, FileSpreadsheet, Mail, RefreshCw, Lock } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { getCurrentUser } from '../firebase';
 import { DATA_CONFIG, normalizeDisplayDate } from '../utils/dataConfig';
@@ -20,7 +20,13 @@ const NAV_ITEMS = [
 ];
 
 export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onThemeToggle, onSignOut, onLock }) {
-  const { currentSection, setCurrentSection, leads, isSyncing, addLead, showBanner, invoiceHistory, gsUrl, gmailSyncing, lastGmailSync, syncGmailLeadsNow } = useApp();
+  const { currentSection, setCurrentSection, leads, addLead, showBanner, invoiceHistory, gsUrl, gmailSyncing, lastGmailSync, syncGmailLeadsNow } = useApp();
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 60000);
+    return () => clearInterval(timer);
+  }, []);
   const [collapsed, setCollapsed] = useState(false);
   const csvRef = useRef(null);
 
@@ -40,7 +46,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onTh
     if (!lastGmailSync?.timestamp) return 'Auto';
     if (lastGmailSync.error) return 'Retry';
     if (lastGmailSync.synced > 0) return `+${lastGmailSync.synced} new`;
-    const mins = Math.floor((Date.now() - lastGmailSync.timestamp) / 60000);
+    const mins = Math.floor((nowMs - lastGmailSync.timestamp) / 60000);
     return mins < 1 ? 'Live' : `${mins}m ago`;
   };
 
@@ -467,7 +473,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onTh
               style={{
                 display: 'flex', alignItems: 'center', gap: '0.75rem',
                 width: '100%', padding: collapsed ? '0.75rem' : '0.65rem 0.85rem',
-                borderRadius: '0.75rem', border: 'none', cursor: 'pointer',
+                borderRadius: '0.75rem', cursor: 'pointer',
                 background: active ? 'linear-gradient(135deg, rgba(16,185,129,0.18), rgba(16,185,129,0.08))' : 'transparent',
                 color: active ? '#10b981' : 'var(--text-dim)',
                 fontWeight: active ? 700 : 500,

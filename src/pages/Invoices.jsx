@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Search, FileText, Trash2, Download, RefreshCw, Eye, Copy, Phone, MapPin, Calendar, CheckCircle, AlertCircle, MessageCircle } from 'lucide-react';
+import { Search, Trash2, Download, RefreshCw, Eye, Copy, MessageCircle } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
 import { getWhatsAppLink } from '../utils/dataConfig';

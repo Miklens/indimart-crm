@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { X, Plus, Trash2, Globe } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { DATA_CONFIG, COUNTRIES, detectCountry } from '../utils/dataConfig';

@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect, useMemo } from 'react';
-import { X, Printer, Save, Edit3, Download, Plus, Trash2 } from 'lucide-react';
+import { X, Printer, Save, Edit3, Download } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { numberToWords, formatDate } from '../utils/dataConfig';
 import { sanitizeSpreadsheetCell } from '../utils/security';
@@ -14,7 +14,6 @@ export default function InvoiceModal(props) {
   const {
     leadId: leadIdProp,
     lead: leadObjProp,
-    invoice: invoiceProp,
     editInvoice,
     duplicateFrom,
     isDuplicate: isDupProp,
@@ -23,7 +22,7 @@ export default function InvoiceModal(props) {
     onClose,
   } = props;
 
-  const { leads, invoiceHistory, products, companySettings: c, saveInvoiceToHistory, getNextInvoiceNumber, showBanner, updateLead } = useApp();
+  const { leads, invoiceHistory, products, companySettings: c, saveInvoiceToHistory, getNextInvoiceNumber, showBanner } = useApp();
 
   // ── Unified prop resolution (handles all calling patterns across Leads, Invoices, LeadDetails, Customer360) ──
   const isDuplicate = isDupProp || !!duplicateFrom;
@@ -141,7 +140,7 @@ export default function InvoiceModal(props) {
     }).filter(it => it.name?.trim() || it.price > 0);
 
     return mapped.length ? mapped : [{ name: '', qty: 1, price: 0, gst: '5', hsn: '', unit: 'Ltr' }];
-  }, [itemsFromProps, latest, lead, products]);
+  }, [itemsFromProps, activeVersion?.items, latest, lead, products]);
 
   // Editable items state
   const [rawItems, setRawItems] = useState(resolvedItems);
@@ -194,10 +193,6 @@ export default function InvoiceModal(props) {
   const [consigneeState, setConsigneeState] = useState(() => activeVersion?.consigneeState || latest?.consigneeState || inv?.consigneeState || buyerState || cust.state || '');
   const [consigneeMob, setConsigneeMob] = useState(() => activeVersion?.consigneeMob || latest?.consigneeMob || inv?.consigneeMob || buyerContact || cust.contact || '');
   const [consigneeGst, setConsigneeGst] = useState(() => activeVersion?.consigneeGst || latest?.consigneeGst || inv?.consigneeGst || buyerGst || cust.gst || '-');
-
-  const [selectedBillingLoc, setSelectedBillingLoc] = useState('');
-  const [selectedDeliveryLoc, setSelectedDeliveryLoc] = useState('');
-  const [showManageModal, setShowManageModal] = useState(false);
 
   // Company details
   const [compName, setCompName] = useState(() => activeVersion?.companyName || latest?.companyName || c.name || '');
@@ -446,7 +441,6 @@ export default function InvoiceModal(props) {
         return cl;
       };
       const m = (r1, c1, r2, c2) => ws.mergeCells(r1, c1, r2, c2);
-      const blueHeader = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD6EAF8' } };
       const greenFill  = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD5F5E3' } };
       const centerM    = { horizontal: 'center', vertical: 'middle', wrapText: true };
       const rightM     = { horizontal: 'right',  vertical: 'middle' };

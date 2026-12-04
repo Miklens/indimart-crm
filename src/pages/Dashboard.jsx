@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, useCallback } from 'react';
-import { Users, TrendingUp, AlertCircle, Truck, DollarSign, Zap, FileDown, Plus, FileText, ListChecks, ArrowUpRight, CheckCircle, Sparkles, Activity, Clock, ArrowRight } from 'lucide-react';
+import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import { Users, TrendingUp, AlertCircle, Truck, DollarSign, Zap, FileDown, FileText, ListChecks, ArrowUpRight, ArrowRight } from 'lucide-react';
 import { Chart, registerables } from 'chart.js';
 import { useApp } from '../context/AppContext';
-import { DATA_CONFIG, normalizeDisplayDate } from '../utils/dataConfig';
+import { DATA_CONFIG } from '../utils/dataConfig';
 
 Chart.register(...registerables);
 
@@ -36,17 +36,17 @@ export default function Dashboard() {
   const refCity = useRef(null);
   const refFunnel = useRef(null);
   const refTrend = useRef(null);
-  const canvasRefs = { dist: refDist, lost: refLost, product: refProduct, city: refCity, funnel: refFunnel, trend: refTrend };
+  const canvasRefs = useMemo(() => ({ dist: refDist, lost: refLost, product: refProduct, city: refCity, funnel: refFunnel, trend: refTrend }), []);
 
   const todayStr = new Date().toISOString().split('T')[0];
   const todayLeadsCount = leads.filter(l => l.date && l.date.startsWith(todayStr)).length;
   const todayFollowUpsCount = leads.filter(l => l.followUpDate === todayStr && !DATA_CONFIG.getDeadStatusLabels().includes(l.status)).length;
 
   // KPI calculations
-  const paidInvoices = invoiceHistory.filter(inv => {
+  const paidInvoices = useMemo(() => invoiceHistory.filter(inv => {
     const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
     return (parseFloat(latest.receivedAmount) || 0) > 0;
-  });
+  }), [invoiceHistory]);
   const confirmedRevenue = paidInvoices.reduce((sum, inv) => {
     const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
     return sum + (parseFloat(latest.totalAmount) || 0);
@@ -56,14 +56,14 @@ export default function Dashboard() {
     return sum + (parseFloat(latest.receivedAmount) || 0);
   }, 0);
   const pendingPaymentTotal = confirmedRevenue - totalReceived;
-  const billedLeadIds = new Set(
+  const billedLeadIds = useMemo(() => new Set(
     paidInvoices
       .map(inv => {
         const lead = DATA_CONFIG.getLeadForInvoice(inv, leads);
         return lead ? lead.id : null;
       })
       .filter(Boolean)
-  );
+  ), [paidInvoices, leads]);
   const paidOrderCount = paidInvoices.length;
   const projectedRevenue = leads
     .filter(l => !billedLeadIds.has(l.id) && !new Set([...DATA_CONFIG.getWonStatusLabels(), ...DATA_CONFIG.getLostStatusLabels()]).has(l.status))
@@ -74,7 +74,7 @@ export default function Dashboard() {
   }).length;
   const validLeads = leads.filter(l => !DATA_CONFIG.getLostStatusLabels().includes(l.status)).length;
   const conversionRate = validLeads ? ((billedLeadIds.size / validLeads) * 100).toFixed(0) : 0;
-  const contacted = leads.filter(l => DATA_CONFIG.getContactedStatusLabels().includes(l.status));
+  const contacted = useMemo(() => leads.filter(l => DATA_CONFIG.getContactedStatusLabels().includes(l.status)), [leads]);
   const contactRate = leads.length ? ((contacted.length / leads.length) * 100).toFixed(0) : 0;
 
   const kpis = [
@@ -224,7 +224,7 @@ export default function Dashboard() {
     }
 
     return () => { Object.values(chartsRef.current).forEach(c => c?.destroy()); };
-  }, [leads, invoiceHistory, products]);
+  }, [leads, invoiceHistory, products, paidInvoices, contacted, billedLeadIds, canvasRefs]);
 
   const exportPDF = useCallback(async () => {
     setExporting(true);

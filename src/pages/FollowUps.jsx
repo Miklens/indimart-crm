@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Calendar, AlertCircle, MessageCircle, CheckCircle, ChevronLeft, ChevronRight, Phone, Clock, Plus, RefreshCw } from 'lucide-react';
+import { Calendar, AlertCircle, MessageCircle, CheckCircle, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { DATA_CONFIG, normalizeDisplayDate, getWhatsAppLink } from '../utils/dataConfig';
 import { safeOpenExternalUrl } from '../utils/security';

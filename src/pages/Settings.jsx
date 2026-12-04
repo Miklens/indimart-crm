@@ -11,10 +11,21 @@ import { sanitizeSpreadsheetCell, isValidAppsScriptUrl } from '../utils/security
 
 export default function Settings() {
   const { companySettings, saveSettings, gsUrl, saveGsUrl, gsApiSecret, saveGsApiSecret, autoSyncEnabled, toggleAutoSync, testConnection, pullFromSheets, pushToSheets, fullSync, clearLocalCache, isSyncing, showBanner, leads, invoiceHistory, products, importCompleteData, messageTemplates, gmailSyncing, lastGmailSync, syncGmailLeadsNow } = useApp();
-  const [form, setForm] = useState({ ...companySettings });
+  const [formDraft, setFormDraft] = useState(null);
+  const form = { ...companySettings, ...(formDraft || {}) };
+  const setForm = (updater) => {
+    setFormDraft(prevDraft => {
+      const base = { ...companySettings, ...(prevDraft || {}) };
+      return typeof updater === 'function' ? updater(base) : updater;
+    });
+  };
   const [testingConn, setTestingConn] = useState(false);
-  const [localGsUrl, setLocalGsUrl] = useState(gsUrl);
-  const [localGsSecret, setLocalGsSecret] = useState(gsApiSecret || '');
+  const [localGsUrlDraft, setLocalGsUrlDraft] = useState(null);
+  const [localGsSecretDraft, setLocalGsSecretDraft] = useState(null);
+  const localGsUrl = localGsUrlDraft ?? (gsUrl || '');
+  const localGsSecret = localGsSecretDraft ?? (gsApiSecret || '');
+  const setLocalGsUrl = (val) => setLocalGsUrlDraft(val);
+  const setLocalGsSecret = (val) => setLocalGsSecretDraft(val);
   const [showGsSecret, setShowGsSecret] = useState(false);
   const sealRef = useRef(null);
   const importBackupRef = useRef(null);
@@ -28,14 +39,6 @@ export default function Settings() {
   const [fbSaving, setFbSaving] = useState(false);
   const [gmailSyncStatus, setGmailSyncStatus] = useState(null);
   const [showGmailSetup, setShowGmailSetup] = useState(false);
-
-  useEffect(() => {
-    setLocalGsUrl(gsUrl || '');
-  }, [gsUrl]);
-
-  useEffect(() => {
-    setLocalGsSecret(gsApiSecret || '');
-  }, [gsApiSecret]);
 
   const activeConfig = fbConfigured ? getFirebaseConfig() : null;
 
@@ -58,8 +61,9 @@ export default function Settings() {
       setFbConfigured(true);
       setShowFbForm(false);
       const targetGs = (localGsUrl || gsUrl || '').trim();
+      const targetSecret = (localGsSecret || gsApiSecret || '').trim();
       if (targetGs) {
-        gsSyncFirebaseConfig(targetGs, fbForm, companySettings.mobile || '').catch(() => {});
+        gsSyncFirebaseConfig(targetGs, fbForm, companySettings.mobile || '', targetSecret).catch(() => {});
       }
       showBanner('🔥 Firebase connected successfully!', 'success');
     } catch (e) {
@@ -78,6 +82,7 @@ export default function Settings() {
   const handleSettingsSubmit = (e) => {
     e.preventDefault();
     saveSettings(form);
+    setFormDraft(null);
     showBanner('✅ Settings saved!', 'success');
   };
 

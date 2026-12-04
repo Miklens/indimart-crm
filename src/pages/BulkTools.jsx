@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { MessageCircle, X, Upload, CheckCircle, Trash2, AlertTriangle, ShieldCheck, Layers, RefreshCw, FileText } from 'lucide-react';
+import { MessageCircle, X, AlertTriangle, ShieldCheck, Layers, RefreshCw } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { DATA_CONFIG, getWhatsAppLink } from '../utils/dataConfig';
 import { safeOpenExternalUrl } from '../utils/security';
-import { fsSetLead } from '../services/firestoreService';
+
+const nowTimestamp = () => Date.now();
 
 export default function BulkTools() {
   const { leads, messageTemplates, companySettings, updateLeadStatus, updateLead, deleteLead, showBanner, updateInvoiceField, invoiceHistory } = useApp();
@@ -97,11 +98,6 @@ export default function BulkTools() {
     showBanner(`🧹 Cleaned up ${staleAug30Leads.length} stale test leads!`, 'success');
   };
 
-  // Excel Recovery States
-  const [fileLeads, setFileLeads] = useState([]);
-  const [restoreStatus, setRestoreStatus] = useState('');
-  const [isRestoring, setIsRestoring] = useState(false);
-
   const [masterSelections, setMasterSelections] = useState({});
 
   // Group leads by normalized contact numbers to find duplicates
@@ -186,7 +182,7 @@ export default function BulkTools() {
       combinedHistory.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
       combinedHistory.push({
         status: masterLead.status,
-        timestamp: Date.now(),
+        timestamp: nowTimestamp(),
         note: `Merged duplicate leads: ${duplicates.map(d => d.id).join(', ')}`
       });
 
@@ -254,142 +250,6 @@ export default function BulkTools() {
     } finally {
       setIsMergingAll(false);
       setMergeProgress('');
-    }
-  };
-
-  const parseExcelDate = (val) => {
-    if (!val) return '';
-    if (val instanceof Date) {
-      const day = String(val.getDate()).padStart(2, '0');
-      const month = String(val.getMonth() + 1).padStart(2, '0');
-      const year = val.getFullYear();
-      return `${year}-${month}-${day}`;
-    }
-    const str = String(val).trim();
-    const dmyMatch = str.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
-    if (dmyMatch) {
-      const day = dmyMatch[1].padStart(2, '0');
-      const month = dmyMatch[2].padStart(2, '0');
-      const year = dmyMatch[3];
-      return `${year}-${month}-${day}`;
-    }
-    return str;
-  };
-
-  const handleExcelUpload = async (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    setRestoreStatus('Reading Excel file...');
-    try {
-      const ExcelJS = (await import('exceljs')).default;
-      const arrayBuffer = await file.arrayBuffer();
-      const workbook = new ExcelJS.Workbook();
-      await workbook.xlsx.load(arrayBuffer);
-      
-      const worksheet = workbook.worksheets.find(w => w.name === 'Leads') || workbook.worksheets[0];
-      if (!worksheet) {
-        setRestoreStatus('❌ Error: No worksheets found in Excel file');
-        return;
-      }
-
-      setRestoreStatus(`Parsing sheet "${worksheet.name}"...`);
-      
-      const parsedRows = [];
-      worksheet.eachRow({ includeEmpty: false }, (row, rowNumber) => {
-        if (rowNumber === 1) return;
-        const values = row.values;
-        if (!values || values.length < 3) return;
-        
-        parsedRows.push({
-          date: parseExcelDate(values[1]),
-          id: String(values[2] || '').trim(),
-          customerName: String(values[3] || '').trim(),
-          contact: normalizeContact(values[4]),
-          city: String(values[5] || '').trim(),
-          state: String(values[6] || '').trim(),
-          source: String(values[7] || 'IndiaMART Direct').trim(),
-          gstNo: String(values[8] || '').trim(),
-          productName: String(values[9] || '').trim(),
-          qty: parseFloat(values[10]) || 1,
-          unitPrice: parseFloat(values[11]) || 0,
-          subtotal: parseFloat(values[12]) || 0,
-          totalValue: parseFloat(values[13]) || 0,
-          status: String(values[14] || 'New Enquiry').trim(),
-          followUpDate: parseExcelDate(values[15]),
-          lostReason: String(values[16] || '').trim(),
-          remarks: String(values[17] || '').trim()
-        });
-      });
-
-      if (parsedRows.length === 0) {
-        setRestoreStatus('❌ Error: No lead rows found in the sheet');
-        return;
-      }
-
-      const groupedLeads = {};
-      parsedRows.forEach(row => {
-        if (!row.id) return;
-        if (!groupedLeads[row.id]) {
-          groupedLeads[row.id] = {
-            id: row.id,
-            date: row.date,
-            customerName: row.customerName,
-            contact: row.contact,
-            city: row.city,
-            state: row.state,
-            source: row.source,
-            gst: row.gstNo,
-            status: row.status,
-            followUpDate: row.followUpDate,
-            lostReason: row.lostReason,
-            remarks: row.remarks,
-            orderValue: 0,
-            timestamp: Date.now(),
-            productList: []
-          };
-        }
-        
-        groupedLeads[row.id].productList.push({
-          name: row.productName || 'IndiaMART Enquiry',
-          qty: row.qty,
-          price: row.unitPrice,
-          gst: '5',
-          hsn: ''
-        });
-        groupedLeads[row.id].orderValue += row.subtotal || (row.qty * row.unitPrice) || 0;
-      });
-
-      const finalLeads = Object.values(groupedLeads);
-      setFileLeads(finalLeads);
-      setRestoreStatus(`✔️ Successfully loaded ${finalLeads.length} leads from Excel file. Review the preview below and click "Restore Leads" to save.`);
-    } catch (err) {
-      console.error(err);
-      setRestoreStatus(`❌ Error parsing Excel: ${err.message}`);
-    }
-  };
-
-  const handleRestoreSubmit = async () => {
-    if (fileLeads.length === 0) return;
-    setIsRestoring(true);
-    setRestoreStatus(`Restoring ${fileLeads.length} leads to database...`);
-    try {
-      let successCount = 0;
-      for (const lead of fileLeads) {
-        await fsSetLead({
-          ...lead,
-          history: [{ status: lead.status, timestamp: Date.now(), note: 'Restored from Excel' }]
-        });
-        successCount++;
-        setRestoreStatus(`Restoring leads... (${successCount}/${fileLeads.length})`);
-      }
-      setRestoreStatus(`✅ Successfully restored ${successCount} leads into your database!`);
-      showBanner(`Restored ${successCount} leads from Excel backup!`, 'success');
-      setFileLeads([]);
-    } catch (err) {
-      console.error(err);
-      setRestoreStatus(`❌ Error writing to database: ${err.message}`);
-    } finally {
-      setIsRestoring(false);
     }
   };
 
@@ -778,7 +638,7 @@ export default function BulkTools() {
                 </select>
                 <textarea value={bulkMessage} onChange={e => setBulkMessage(e.target.value)} rows={5}
                   placeholder="Hi {{customer}}, your message here..." required
-                  style={{ width: '100%', background: 'rgba(255,255,255,0.05)', color: 'white', border: '1px solid var(--glass-border)', borderRadius: '0.5rem', padding: '0.75rem', resize: 'vertical', fontFamily: 'inherit' }} />
+                  style={{ width: '100%', background: 'var(--bg-input)', color: 'var(--text-main)', border: '1px solid var(--glass-border)', borderRadius: '0.5rem', padding: '0.75rem', resize: 'vertical', fontFamily: 'inherit' }} />
                 <div style={{ fontSize: '0.7rem', color: 'var(--text-dim)', marginTop: '0.5rem' }}>
                   💡 Use <code>{'{{customer}}'}</code>, <code>{'{{product}}'}</code>, <code>{'{{city}}'}</code>, <code>{'{{orderValue}}'}</code> as placeholders<br />
                   Recipients: <strong style={{ color: 'var(--primary)' }}>{selected.size} leads</strong>

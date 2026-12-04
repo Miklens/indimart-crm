@@ -1,5 +1,5 @@
-import { useState, useRef } from 'react';
-import { X, Phone, MapPin, TrendingUp, FileText, Clock, MessageCircle, Plus, Trash2, ChevronDown, ChevronUp, Globe } from 'lucide-react';
+import { useState } from 'react';
+import { X, Phone, MapPin, TrendingUp, FileText, Clock, MessageCircle, ChevronDown, ChevronUp } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { DATA_CONFIG, normalizeDisplayDate, detectCountry, getWhatsAppLink, normalizeContact } from '../utils/dataConfig';
 
@@ -31,12 +31,9 @@ function StatPill({ label, value, color = 'var(--primary)' }) {
 const PAY_COLOR = { Paid: '#10b981', Partial: '#f59e0b', Pending: '#ef4444' };
 
 export default function Customer360({ customer, onClose }) {
-  const { leads, invoiceHistory, updateLead, setCurrentSection } = useApp();
-  const [noteText, setNoteText] = useState('');
-  const [noteType, setNoteType] = useState('Call');
+  const { leads, invoiceHistory } = useApp();
   const [expandedLead, setExpandedLead] = useState(null);
   const [viewInvoice, setViewInvoice] = useState(null);
-  const noteInputRef = useRef(null);
 
   const custContact = normC(customer.contact);
   const custHasPhone = hasValidPhone(custContact);
@@ -77,35 +74,7 @@ export default function Customer360({ customer, onClose }) {
 
   const isVip = totalBilled >= 100000 || custInvoices.length >= 3;
 
-  const latestLead = custLeads.sort((a, b) => {
-    const timeA = a.date ? new Date(a.date).getTime() : 0;
-    const timeB = b.date ? new Date(b.date).getTime() : 0;
-    return timeB - timeA;
-  })[0];
-
   const countryInfo = detectCountry(`${customer.city || ''} ${customer.state || ''} ${customer.country || ''}`, customer.contact);
-
-  const addNote = () => {
-    if (!noteText.trim() || !latestLead) return;
-    const now = Date.now();
-    const note = { id: now, text: noteText.trim(), type: noteType, timestamp: now };
-    const notes = [...(latestLead.activityNotes || []), note];
-    updateLead(latestLead.id, { activityNotes: notes });
-    setNoteText('');
-    noteInputRef.current?.focus();
-  };
-
-  const deleteNote = (noteId) => {
-    if (!latestLead) return;
-    const notes = (latestLead.activityNotes || []).filter(n => n.id !== noteId);
-    updateLead(latestLead.id, { activityNotes: notes });
-  };
-
-  const allNotes = custLeads.flatMap(l => (l.activityNotes || []).map(n => ({ ...n, leadId: l.id }))).sort((a, b) => b.timestamp - a.timestamp);
-
-  const NOTE_TYPES = ['Call', 'WhatsApp', 'Visit', 'Email', 'Note'];
-  const NOTE_ICONS = { Call: '📞', WhatsApp: '💬', Visit: '🤝', Email: '📧', Note: '📝' };
-  const NOTE_COLOR = { Call: '#3b82f6', WhatsApp: '#10b981', Visit: '#f59e0b', Email: '#8b5cf6', Note: '#94a3b8' };
 
   return (
     <div className="modal-overlay" onClick={onClose}>

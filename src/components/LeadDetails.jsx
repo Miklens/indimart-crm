@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowLeft, Edit, RefreshCw, Truck, PackageCheck, FileText, MessageCircle, Eye, Globe } from 'lucide-react';
+import { ArrowLeft, Edit, RefreshCw, Truck, PackageCheck, FileText, MessageCircle, Eye } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { DATA_CONFIG, detectCountry, getWhatsAppLink } from '../utils/dataConfig';
 import { safeOpenExternalUrl } from '../utils/security';
@@ -7,6 +7,7 @@ import InvoiceModal from './InvoiceModal';
 import ProductPicker from './ProductPicker';
 
 const STATUS_OPTIONS = DATA_CONFIG.getSimpleStatusOptions();
+const nowTimestamp = () => Date.now();
 
 export default function LeadDetails({ leadId, onBack, onEdit }) {
   const { leads, invoiceHistory, updateLeadStatus, updateLead, addLead, showBanner } = useApp();
@@ -56,7 +57,7 @@ export default function LeadDetails({ leadId, onBack, onEdit }) {
       trackingId: '',
       materialReachedDate: '',
       remarks: `Reorder from ${lead.id}`,
-      history: [{ status: 'New Enquiry', timestamp: Date.now() }]
+      history: [{ status: 'New Enquiry', timestamp: nowTimestamp() }]
     });
     showBanner(`✅ Reorder enquiry created for ${lead.customerName}`, 'success');
     onBack();

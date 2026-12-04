@@ -1,8 +1,8 @@
 import { useState, useRef, useEffect } from 'react';
-import { Plus, Search, Eye, FileText, Edit3, Trash2, MessageCircle, Filter, Upload, FolderPlus, Link, X, LayoutGrid, List, Phone, MapPin, Calendar, CheckCircle } from 'lucide-react';
+import { Plus, Search, Eye, FileText, Edit3, Trash2, MessageCircle, Filter, Upload, FolderPlus, Link, X, LayoutGrid, List, Phone } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
-import { DATA_CONFIG, normalizeDisplayDate, getWhatsAppLink, detectCountry, normalizeContact } from '../utils/dataConfig';
+import { DATA_CONFIG, normalizeDisplayDate, getWhatsAppLink, normalizeContact } from '../utils/dataConfig';
 import { safeOpenExternalUrl } from '../utils/security';
 import LeadModal from '../components/LeadModal';
 import LeadDetails from '../components/LeadDetails';
@@ -754,6 +754,202 @@ export default function Leads() {
       {invoiceLead && (
         <InvoiceModal lead={invoiceLead} initialProducts={invoiceItems} onClose={() => { setInvoiceLead(null); setInvoiceItems(null); }} />
       )}
+      {quickAddProduct && (
+        <QuickProductModal
+          productName={quickAddProduct.name}
+          initialPrice={quickAddProduct.price}
+          initialHsn={quickAddProduct.hsn}
+          initialGst={quickAddProduct.gst}
+          companySettings={companySettings}
+          onClose={() => setQuickAddProduct(null)}
+          onSave={handleQuickAddSave}
+        />
+      )}
+      {linkProductContext && (
+        <LinkProductModal
+          context={linkProductContext}
+          products={products}
+          onClose={() => setLinkProductContext(null)}
+          onSave={handleLinkProductConfirm}
+        />
+      )}
+    </div>
+  );
+}
+
+const CATEGORIES = [
+  'Biofertilizers', 'Biopesticides', 'Biostimulants', 'Humic Acid',
+  'Fulvic Acids', 'Chemical Pesticides', 'Herbicides', 'Micronutrients', 'Macronutrients'
+];
+
+function QuickProductModal({ productName, initialPrice, initialHsn, initialGst, onClose, onSave, companySettings }) {
+  const [form, setForm] = useState({
+    name: productName || '',
+    price: initialPrice || '',
+    hsn: initialHsn || '',
+    gst: initialGst || '5',
+    category: ''
+  });
+  const [showCustomInput, setShowCustomInput] = useState(false);
+  const [customCategoryName, setCustomCategoryName] = useState('');
+
+  const allCategories = [
+    ...CATEGORIES,
+    ...(companySettings?.customCategories || [])
+  ];
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    const finalCategory = showCustomInput ? customCategoryName.trim() : form.category;
+    onSave({
+      ...form,
+      category: finalCategory,
+      price: parseFloat(form.price) || 0
+    }, showCustomInput ? finalCategory : null);
+  };
+
+  return (
+    <div className="modal-overlay" onClick={e => e.target === e.currentTarget && onClose()}>
+      <div className="modal-content" style={{ maxWidth: 400 }}>
+        <div className="modal-header">
+          <h2>Add to Product Catalog</h2>
+          <button className="btn-icon" onClick={onClose}><X size={18} /></button>
+        </div>
+        <form onSubmit={handleSubmit}>
+          <div className="form-group">
+            <label>Product Name</label>
+            <input value={form.name} disabled style={{ opacity: 0.7 }} />
+          </div>
+
+          <div className="form-group">
+            <label>Category / Group (Optional)</label>
+            <select
+              value={showCustomInput ? '__custom__' : form.category}
+              onChange={e => {
+                if (e.target.value === '__custom__') {
+                  setShowCustomInput(true);
+                  setForm(f => ({ ...f, category: '' }));
+                } else {
+                  setShowCustomInput(false);
+                  setForm(f => ({ ...f, category: e.target.value }));
+                }
+              }}
+            >
+              <option value="">Select category (optional)...</option>
+              {allCategories.map(c => <option key={c} value={c}>{c}</option>)}
+              <option value="__custom__" style={{ fontWeight: 'bold', color: 'var(--primary)' }}>+ Add Custom Category...</option>
+            </select>
+          </div>
+
+          {showCustomInput && (
+            <div className="form-group" style={{ marginTop: '0.5rem', padding: '0.5rem', background: 'rgba(0,0,0,0.15)', borderRadius: '0.4rem', border: '1px solid var(--glass-border)' }}>
+              <label style={{ fontSize: '0.72rem' }}>Custom Category Name</label>
+              <div style={{ display: 'flex', gap: '0.5rem' }}>
+                <input
+                  value={customCategoryName}
+                  onChange={e => setCustomCategoryName(e.target.value)}
+                  placeholder="e.g. Organic Soil"
+                  required
+                  style={{ flex: 1 }}
+                />
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => {
+                    setShowCustomInput(false);
+                    setCustomCategoryName('');
+                  }}
+                  style={{ padding: '0 0.75rem', fontSize: '0.75rem' }}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="form-row">
+            <div className="form-group"><label>Price (₹) (Optional)</label><input type="number" value={form.price} onChange={e => setForm(f => ({ ...f, price: e.target.value }))} min="0" step="any" /></div>
+            <div className="form-group"><label>HSN Code (Optional)</label><input value={form.hsn} onChange={e => setForm(f => ({ ...f, hsn: e.target.value }))} /></div>
+          </div>
+
+          <div className="form-group"><label>GST % (Optional)</label>
+            <select value={form.gst} onChange={e => setForm(f => ({ ...f, gst: e.target.value }))}>
+              {['0','5','12','18','28'].map(g => <option key={g} value={g}>{g}%</option>)}
+            </select>
+          </div>
+
+          <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end', marginTop: '1rem' }}>
+            <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
+            <button type="submit" className="btn btn-primary">Add Product</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+function LinkProductModal({ context, products, onClose, onSave }) {
+  const [search, setSearch] = useState('');
+  const filtered = products.filter(p =>
+    p.name?.toLowerCase().includes(search.toLowerCase()) ||
+    p.category?.toLowerCase().includes(search.toLowerCase())
+  );
+
+  return (
+    <div className="modal-overlay" onClick={e => e.target === e.currentTarget && onClose()}>
+      <div className="modal-content" style={{ maxWidth: 420 }}>
+        <div className="modal-header">
+          <h2>Map to Catalog Product</h2>
+          <button className="btn-icon" onClick={onClose}><X size={18} /></button>
+        </div>
+        <div style={{ padding: '0.25rem 0' }}>
+          <p style={{ fontSize: '0.8rem', color: 'var(--text-dim)', marginBottom: '0.75rem' }}>
+            Map enquiry product <strong>"{context.currentName}"</strong> to one of your catalog products below:
+          </p>
+          <div style={{ position: 'relative', marginBottom: '1rem' }}>
+            <Search size={14} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-dim)' }} />
+            <input
+              value={search}
+              onChange={e => setSearch(e.target.value)}
+              placeholder="Search catalog products..."
+              style={{ paddingLeft: '2rem', width: '100%', boxSizing: 'border-box' }}
+            />
+          </div>
+          <div style={{ maxHeight: 250, overflowY: 'auto', border: '1px solid var(--glass-border)', borderRadius: '0.4rem', background: 'var(--bg-input)' }}>
+            {filtered.length === 0 ? (
+              <div style={{ padding: '1rem', textAlign: 'center', color: 'var(--text-dim)', fontSize: '0.85rem' }}>No catalog products found.</div>
+            ) : (
+              filtered.map(p => (
+                <div
+                  key={p.id}
+                  onClick={() => onSave(context.leadId, context.itemIdx, p.name)}
+                  style={{
+                    padding: '0.65rem 0.75rem',
+                    cursor: 'pointer',
+                    borderBottom: '1px solid var(--glass-border)',
+                    transition: 'background 0.2s',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center'
+                  }}
+                  className="link-product-item"
+                  onMouseEnter={e => e.currentTarget.style.background = 'rgba(255,255,255,0.05)'}
+                  onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
+                >
+                  <div>
+                    <span style={{ fontWeight: 600, fontSize: '0.85rem', display: 'block' }}>{p.name}</span>
+                    {p.category && <span style={{ fontSize: '0.72rem', color: 'var(--text-dim)' }}>{p.category}</span>}
+                  </div>
+                  <span style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--primary)' }}>₹{p.price}</span>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '1rem' }}>
+          <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
+        </div>
+      </div>
     </div>
   );
 }

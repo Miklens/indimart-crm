@@ -787,7 +787,7 @@ function handleRequestLoginOtp_(body) {
   cache.put(cooldownKey, '1', 60); // 60s cooldown
 
   logAction('OTP_SENT', deviceId.slice(0, 12), '', 'Sent OTP to ' + recipient + ' (' + (body.deviceLabel || 'Unknown') + ')');
-  return { success: true, sentTo: recipient.replace(/(^.).*(@.*$)/, '$1***$2'), cooldownSecs: 60 };
+  return { success: true, sentTo: 'your registered email', cooldownSecs: 60 };
 }
 
 /**

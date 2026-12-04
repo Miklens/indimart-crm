@@ -11,7 +11,7 @@ import {
   hasValidMfaTabSession, clearMfaTabSession, saveMfaTabSession,
   saveMfaTrustedPass, clearMfaTrustedPass,
   isBiometricEnrolledForDevice, syncLocalSecurityPrefs,
-  maskEmailAddress, getMfaLockoutRemainingSeconds, recordMfaFailure, clearMfaFailures,
+  getMfaLockoutRemainingSeconds, recordMfaFailure, clearMfaFailures,
 } from '../services/mfaService';
 import { getOrCreateDeviceIdentity, verifyTotpCode } from '../utils/totp';
 import {
@@ -109,17 +109,17 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
 
     if (requireEmailConfirm) {
       if (!emailConfirmInput.trim()) {
-        setError(`Confirm your full security email (${maskEmailAddress(expectedEmail)}) before requesting an OTP.`);
+        setError('Enter your registered security email to continue.');
         return;
       }
       if (expectedEmail && emailConfirmInput.trim().toLowerCase() !== expectedEmail) {
-        setError(`Entered email does not match your registered security email (${maskEmailAddress(expectedEmail)}).`);
+        setError('The email address entered does not match our records.');
         return;
       }
     }
 
     if (humanAnswer.trim() !== humanChallenge.answer) {
-      setError(`Solve the security check (${humanChallenge.a} + ${humanChallenge.b}) before sending an email.`);
+      setError(`Please solve the verification check (${humanChallenge.a} + ${humanChallenge.b}).`);
       setHumanChallenge(generateHumanChallenge());
       setHumanAnswer('');
       return;
@@ -136,7 +136,7 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
           ? 'Lost Authenticator Recovery Verification'
           : (newDev ? 'New Device Sign-In Verification' : 'Email 2FA Login Verification'),
       });
-      setOtpSentTo(res.sentTo || maskEmailAddress(expectedEmail));
+      setOtpSentTo('your registered email');
       setOtpCooldown(res.cooldownSecs || 60);
       setHumanChallenge(generateHumanChallenge());
       setHumanAnswer('');
@@ -435,7 +435,7 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
       // Step 1: Verify Email OTP if required (skip separate check when recovery handles OTP)
       if (needEmailOtp && !emailOtpDone && !isRecoveryMode) {
         if (!otpSentTo) {
-          setError('Click "Verify & Send Security OTP" first to receive your 6-digit email code.');
+          setError('Verify your security email and click "Send Code" first.');
           setVerifying(false);
           return;
         }
@@ -465,7 +465,7 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
             return;
           }
           if (!otpSentTo) {
-            setError('Complete the email confirmation & security check above, then click "Send Recovery OTP".');
+            setError('Verify your security email and click "Send Code" to receive a recovery code.');
             setVerifying(false);
             return;
           }
@@ -699,22 +699,23 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem', marginBottom: '0.65rem' }}>
         {requireConfirm && (
           <div>
-            <label style={{ display: 'block', fontSize: '0.71rem', color: 'var(--text-dim)', marginBottom: 4 }}>
-              Confirm security email ({maskEmailAddress(expectedSecurityEmail)}):
+            <label style={{ display: 'block', fontSize: '0.72rem', color: 'var(--text-dim)', marginBottom: 4 }}>
+              Registered Security Email
             </label>
             <input
               type="email"
               value={emailConfirmInput}
               onChange={e => { setEmailConfirmInput(e.target.value); setError(''); }}
-              placeholder="Enter full registered security email"
-              style={{ width: '100%', fontSize: '0.8rem', boxSizing: 'border-box' }}
+              placeholder="Enter registered security email"
+              autoComplete="off"
+              style={{ width: '100%', fontSize: '0.84rem', boxSizing: 'border-box' }}
             />
           </div>
         )}
 
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
           <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#93c5fd', background: 'rgba(15,23,42,0.55)', padding: '0.45rem 0.65rem', borderRadius: '0.4rem', border: '1px solid var(--glass-border)' }}>
-            Check: {humanChallenge.a} + {humanChallenge.b} = ?
+            Verify: {humanChallenge.a} + {humanChallenge.b} = ?
           </div>
           <input
             type="text"
@@ -723,14 +724,14 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
             value={humanAnswer}
             onChange={e => { setHumanAnswer(e.target.value.replace(/\D/g, '').slice(0, 3)); setError(''); }}
             placeholder="Answer"
-            style={{ width: 82, textAlign: 'center', fontFamily: 'monospace', fontWeight: 700, fontSize: '0.85rem' }}
+            style={{ width: 80, textAlign: 'center', fontFamily: 'monospace', fontWeight: 700, fontSize: '0.85rem' }}
           />
           <button
             type="button"
             className="btn btn-secondary"
             disabled={sendingOtp || otpCooldown > 0 || phase === 'locked'}
             onClick={() => requestEmailOtp(mfaConfig, appMeta, isNewDevice, reasonLabel)}
-            style={{ fontSize: '0.74rem', marginLeft: 'auto', whiteSpace: 'nowrap' }}
+            style={{ fontSize: '0.75rem', marginLeft: 'auto', whiteSpace: 'nowrap' }}
           >
             <RefreshCw size={12} className={sendingOtp ? 'spin' : ''} />
             {sendingOtp
@@ -738,8 +739,8 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
               : otpCooldown > 0
                 ? ` Wait ${otpCooldown}s`
                 : otpSentTo
-                  ? ' Resend OTP'
-                  : ' Verify & Send OTP'}
+                  ? ' Resend Code'
+                  : ' Send Code'}
           </button>
         </div>
       </div>
@@ -759,8 +760,8 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
           </h2>
           <p style={{ color: '#94a3b8', fontSize: '0.78rem', marginTop: 6, lineHeight: 1.4 }}>
             {isNewDevice
-              ? `Unrecognized device detected: ${device.label}`
-              : 'Confirm your identity to unlock CRM data'}
+              ? `Unrecognized device: ${device.label}`
+              : 'Verify your identity to access CRM'}
           </p>
         </div>
 
@@ -770,7 +771,7 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
             <div style={{ background: 'rgba(59,130,246,0.06)', border: '1px solid rgba(59,130,246,0.25)', borderRadius: '0.75rem', padding: '0.9rem' }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
                 <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#60a5fa', display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <Mail size={14} /> Email OTP Verification
+                  <Mail size={14} /> Email Verification
                 </span>
                 {emailOtpDone && <span style={{ fontSize: '0.7rem', color: '#10b981', fontWeight: 700 }}>✓ Verified</span>}
               </div>
@@ -778,8 +779,8 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
                 <>
                   <div style={{ fontSize: '0.73rem', color: 'var(--text-dim)', marginBottom: '0.55rem', lineHeight: 1.45 }}>
                     {otpSentTo
-                      ? <>6-digit security code sent to <strong>{otpSentTo}</strong>.</>
-                      : 'No email is sent automatically. Complete the check below to request a code.'}
+                      ? 'A 6-digit verification code has been sent to your registered email.'
+                      : 'Confirm your security email to receive a 6-digit verification code.'}
                   </div>
                   {(!otpSentTo || otpCooldown === 0) && renderEmailDispatchGuard('login')}
                   <input
@@ -788,8 +789,8 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
                     maxLength={6}
                     value={otpInput}
                     onChange={e => setOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                    placeholder="Enter 6-digit Email OTP"
-                    style={{ width: '100%', boxSizing: 'border-box', fontFamily: 'monospace', fontSize: '1.05rem', letterSpacing: '0.25em', textAlign: 'center', fontWeight: 700 }}
+                    placeholder="6-digit Email OTP"
+                    style={{ width: '100%', boxSizing: 'border-box', fontFamily: otpInput ? 'monospace' : 'inherit', fontSize: otpInput ? '1.05rem' : '0.88rem', letterSpacing: otpInput ? '0.25em' : 'normal', textAlign: 'center', fontWeight: otpInput ? 700 : 500 }}
                   />
                 </>
               )}
@@ -805,7 +806,7 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
                   {totpMode === 'backup'
                     ? 'Backup Recovery Code'
                     : totpMode === 'recovery'
-                      ? 'Lost Authenticator Recovery'
+                      ? 'Account Recovery'
                       : 'Authenticator App (2FA)'}
                 </span>
                 <div style={{ display: 'flex', gap: '0.65rem', flexWrap: 'wrap' }}>
@@ -844,8 +845,8 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
                     <div style={{ fontSize: '0.73rem', color: 'var(--text-dim)', lineHeight: 1.45 }}>
                       {otpSentTo
-                        ? <>Recovery code sent to <strong>{otpSentTo}</strong>. Enter it below to unlock CRM.</>
-                        : 'Confirm your registered security email and pass the check below to request a recovery code (never sent automatically).'}
+                        ? 'A 6-digit recovery code has been sent to your registered email.'
+                        : 'Verify your registered email to receive a 6-digit recovery code.'}
                     </div>
                     {(!otpSentTo || otpCooldown === 0) && renderEmailDispatchGuard('recovery')}
                     <input
@@ -854,8 +855,8 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
                       maxLength={6}
                       value={recoveryOtpInput}
                       onChange={e => setRecoveryOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                      placeholder="Enter 6-digit Recovery Email OTP"
-                      style={{ width: '100%', boxSizing: 'border-box', fontFamily: 'monospace', fontSize: '1.05rem', letterSpacing: '0.25em', textAlign: 'center', fontWeight: 700 }}
+                      placeholder="6-digit Recovery OTP"
+                      style={{ width: '100%', boxSizing: 'border-box', fontFamily: recoveryOtpInput ? 'monospace' : 'inherit', fontSize: recoveryOtpInput ? '1.05rem' : '0.88rem', letterSpacing: recoveryOtpInput ? '0.25em' : 'normal', textAlign: 'center', fontWeight: recoveryOtpInput ? 700 : 500 }}
                     />
                     <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.74rem', color: '#fcd34d', cursor: 'pointer' }}>
                       <input
@@ -864,14 +865,12 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
                         onChange={e => setDisableLostTotp(e.target.checked)}
                         style={{ width: 14, height: 14, accentColor: '#f59e0b' }}
                       />
-                      <span>Disable lost Authenticator 2FA so I can re-pair a new phone in Settings</span>
+                      <span>Reset lost Authenticator app after verification</span>
                     </label>
                   </div>
                 ) : (
                   <div style={{ fontSize: '0.74rem', color: '#fca5a5', lineHeight: 1.5 }}>
-                    Google Apps Script URL is not configured, so Email Recovery OTP cannot be sent automatically.
-                    <br />
-                    To recover manually: open <strong>Firebase Console → Firestore Database → security → mfa</strong> and set <code>totpEnabled: false</code>.
+                    Email recovery is unavailable because Google Apps Script is not configured.
                   </div>
                 )
               ) : (
@@ -882,7 +881,7 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
                   value={totpInput}
                   onChange={e => setTotpInput(totpMode === 'backup' ? e.target.value.toUpperCase() : e.target.value.replace(/\D/g, '').slice(0, 6))}
                   placeholder={totpMode === 'backup' ? 'XXXX-XXXX' : '6-digit Authenticator Code'}
-                  style={{ width: '100%', boxSizing: 'border-box', fontFamily: 'monospace', fontSize: '1.05rem', letterSpacing: '0.2em', textAlign: 'center', fontWeight: 700 }}
+                  style={{ width: '100%', boxSizing: 'border-box', fontFamily: totpInput ? 'monospace' : 'inherit', fontSize: totpInput ? '1.05rem' : '0.88rem', letterSpacing: totpInput ? '0.2em' : 'normal', textAlign: 'center', fontWeight: totpInput ? 700 : 500 }}
                   autoFocus={!needEmailOtp}
                 />
               )}

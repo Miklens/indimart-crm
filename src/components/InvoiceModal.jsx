@@ -1,8 +1,10 @@
 import { useState, useCallback, useEffect, useMemo } from 'react';
-import { X, Printer, Save, Edit3, Download } from 'lucide-react';
+import { X, Printer, Save, Edit3, Download, FileDown } from 'lucide-react';
+import ExcelJS from 'exceljs';
 import { useApp } from '../context/AppContext';
 import { numberToWords, formatDate } from '../utils/dataConfig';
 import { sanitizeSpreadsheetCell } from '../utils/security';
+import { downloadBlobFile, exportElementToPdf } from '../utils/exportReports';
 
 const CE = ({ id, style, children, onBlur }) => (
   <span id={id} contentEditable suppressContentEditableWarning onBlur={onBlur} style={{ outline: 'none', whiteSpace: 'pre-wrap', ...style }}>
@@ -355,6 +357,22 @@ export default function InvoiceModal(props) {
     }
   }, [saving, invNo, invDate, buyerName, buyerContact, buyerGst, buyerCity, buyerState, cust, targetLeadId, rawItems, grandTotal, freight, roundOff, isDuplicate, activeVersion, consigneeName, consigneeAddr, consigneeState, consigneeMob, consigneeGst, compName, compAddress, compGst, compMobile, compEmail, compBankName, compAccNo, compBranch, compIfsc, compVat, compCst, compPan, deliveryNote, paymentTerms, supplierRef, otherRef, buyerOrderNo, buyerOrderDate, despatchedThrough, destination, termsOfDelivery, saveInvoiceToHistory, showBanner, allVersions.length]);
 
+  const handleDownloadPdf = async () => {
+    const src = document.getElementById('printRoot');
+    if (!src) return;
+    try {
+      const safeFile = String(invNo || 'Invoice').replace(/[/\\?%*:|"<>]/g, '_');
+      await exportElementToPdf(src, {
+        filename: `Invoice_${safeFile}.pdf`,
+        backgroundColor: '#ffffff',
+        orientation: 'portrait',
+      });
+      showBanner(`📄 Invoice_${safeFile}.pdf downloaded!`, 'success');
+    } catch (e) {
+      showBanner('❌ PDF export failed: ' + (e?.message || 'Unknown error'), 'error');
+    }
+  };
+
   const handlePrint = () => {
     const alreadySaved = invoiceHistory.some(i => i.invoiceNumber === invNo);
     if (!alreadySaved || isDirty) saveVersion();
@@ -363,7 +381,11 @@ export default function InvoiceModal(props) {
     if (!src) return;
 
     const win = window.open('', '_blank', 'width=900,height=700');
-    if (!win) { alert('Allow popups for this site to print.'); return; }
+    if (!win) {
+      // Mobile / WebView popup blocked -> fall back seamlessly to direct PDF download
+      handleDownloadPdf();
+      return;
+    }
 
     const doc = win.document;
     doc.open();
@@ -401,15 +423,16 @@ export default function InvoiceModal(props) {
     doc.body.appendChild(imported);
 
     win.focus();
+    win.onafterprint = () => {
+      try { win.close(); } catch { /* ignore */ }
+    };
     setTimeout(() => {
       win.print();
-      setTimeout(() => win.close(), 1200);
     }, 450);
   };
 
   const handleExcelExport = async () => {
     try {
-      const ExcelJS = (await import('exceljs')).default;
       const wb = new ExcelJS.Workbook();
       wb.creator = compName || 'IndiaMART CRM';
       wb.created = new Date();
@@ -479,13 +502,15 @@ export default function InvoiceModal(props) {
       setCell(row, 8, grandTotal, boldF, rightM, greenFill, bord.border);
 
       const buf = await wb.xlsx.writeBuffer();
-      const url = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `Invoice_${invNo}.xlsx`;
-      a.click();
-      URL.revokeObjectURL(url);
-    } catch(e) { alert('Excel export failed: ' + e.message); }
+      const safeFile = String(invNo || 'Invoice').replace(/[/\\?%*:|"<>]/g, '_');
+      downloadBlobFile(
+        new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+        `Invoice_${safeFile}.xlsx`
+      );
+      showBanner(`📊 Invoice_${safeFile}.xlsx exported!`, 'success');
+    } catch (e) {
+      showBanner('❌ Excel export failed: ' + (e?.message || 'Unknown error'), 'error');
+    }
   };
 
   const thStyle = { border: 'none', borderRight: '1px solid #000', borderBottom: '1px solid #000', padding: '3px 4px', textAlign: 'center', fontWeight: 'bold', background: '#fff', fontSize: '7.5pt', color: '#000' };
@@ -809,6 +834,7 @@ export default function InvoiceModal(props) {
             <Save size={14} />{saving ? ' Saving...' : savedToast ? ' ✓ Saved!' : ' Save Version'}
           </button>
           <button className="btn btn-secondary" onClick={handleExcelExport}><Download size={14} /> Excel</button>
+          <button className="btn btn-secondary" onClick={handleDownloadPdf}><FileDown size={14} /> PDF</button>
           <button className="btn btn-primary" onClick={handlePrint}><Printer size={14} /> Print / PDF</button>
           <button className="btn-icon" onClick={onClose}><X size={18} /></button>
         </div>

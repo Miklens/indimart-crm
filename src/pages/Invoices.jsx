@@ -4,6 +4,7 @@ import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
 import { getWhatsAppLink } from '../utils/dataConfig';
 import { sanitizeSpreadsheetCell, safeOpenExternalUrl } from '../utils/security';
+import { downloadBlobFile } from '../utils/exportReports';
 import InvoiceModal from '../components/InvoiceModal';
 import LeadDetails from '../components/LeadDetails';
 
@@ -85,9 +86,7 @@ export default function Invoices() {
     });
     const csv = [header, ...rows].map(row => row.map(v => `"${String(sanitizeSpreadsheetCell(v)).replace(/"/g, '""')}"`).join(',')).join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a'); a.href = url; a.download = `invoices_${new Date().toISOString().slice(0,10)}.csv`; a.click();
-    URL.revokeObjectURL(url);
+    downloadBlobFile(blob, `invoices_${new Date().toISOString().slice(0, 10)}.csv`);
   };
 
   const payColor = (ps) => ps === 'Paid' ? '#10b981' : ps === 'Partial' ? '#f59e0b' : '#ef4444';

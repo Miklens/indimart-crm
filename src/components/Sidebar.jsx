@@ -2,8 +2,32 @@ import { useState, useRef, useEffect } from 'react';
 import { LayoutDashboard, Users, ShoppingBag, Package, FileText, Repeat, ListChecks, MessageSquare, BarChart2, Settings, ChevronLeft, ChevronRight, Bell, Upload, Sun, Moon, Search, LogOut, X, FileSpreadsheet, Mail, RefreshCw, Lock } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { getCurrentUser } from '../firebase';
-import { DATA_CONFIG, normalizeDisplayDate } from '../utils/dataConfig';
-import { sanitizeSpreadsheetCell } from '../utils/security';
+import { DATA_CONFIG } from '../utils/dataConfig';
+import { exportExecutiveExcel } from '../utils/exportReports';
+
+function parseCsvLine(line) {
+  const out = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === ',' && !inQuotes) {
+      out.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  out.push(cur.trim());
+  return out;
+}
 
 const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -60,13 +84,18 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onTh
     }
     const reader = new FileReader();
     reader.onload = (ev) => {
-      const lines = ev.target.result.split('\n').filter(Boolean);
-      const headers = lines[0].split(',').map(h => h.replace(/"/g, '').trim().toLowerCase());
+      const lines = String(ev.target?.result || '').split(/\r?\n/).filter(Boolean);
+      if (lines.length < 2) {
+        showBanner('⚠️ CSV file has no data rows.', 'info');
+        e.target.value = '';
+        return;
+      }
+      const headers = parseCsvLine(lines[0]).map(h => h.toLowerCase());
       let imported = 0;
       lines.slice(1).forEach(line => {
-        const vals = line.split(',').map(v => v.replace(/"/g, '').trim());
+        const vals = parseCsvLine(line);
         const row = {};
-        headers.forEach((h, i) => row[h] = vals[i] || '');
+        headers.forEach((h, i) => { row[h] = vals[i] || ''; });
         if (!row.customername && !row['customer name']) return;
         addLead({
           customerName: row.customername || row['customer name'] || '',
@@ -93,298 +122,15 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onTh
   // ── Executive Excel Export Engine ──────────────────────────────────────────
   const handleExportCSV = async () => {
     try {
-      const ExcelJS = (await import('exceljs')).default;
-      const wb = new ExcelJS.Workbook();
-
-      const cleanCityName = (rawCity, rawState) => {
-        if (!rawCity) return 'Other';
-        let city = rawCity.trim();
-        if (city.includes(',')) {
-          const parts = city.split(',').map(p => p.trim());
-          const cleanParts = parts.filter(p => {
-            const lower = p.toLowerCase();
-            return lower !== 'india' && !/^\d{6}$/.test(lower) && !lower.startsWith('india -') && !/^\d+$/.test(lower);
-          });
-          if (cleanParts.length > 0) {
-            const stateLower = (rawState || '').toLowerCase();
-            const lastPart = cleanParts[cleanParts.length - 1];
-            const lastPartLower = lastPart.toLowerCase();
-            const indianStates = [
-              'andhra pradesh', 'arunachal pradesh', 'assam', 'bihar', 'chhattisgarh', 'goa', 'gujarat',
-              'haryana', 'himachal pradesh', 'jharkhand', 'karnataka', 'kerala', 'madhya pradesh',
-              'maharashtra', 'manipur', 'meghalaya', 'mizoram', 'nagaland', 'odisha', 'punjab',
-              'rajasthan', 'sikkim', 'tamil nadu', 'telangana', 'tripura', 'uttar pradesh',
-              'uttarakhand', 'west bengal', 'delhi'
-            ];
-            if (indianStates.includes(lastPartLower) || lastPartLower === stateLower) {
-              city = cleanParts[cleanParts.length - 2] || lastPart;
-            } else {
-              city = lastPart;
-            }
-          }
-        }
-        return city.split(' ').map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ');
-      };
-
-      // ── 1. Dashboard Sheet ────────────────────────────────────────────────
-      const ds = wb.addWorksheet('Dashboard');
-      ds.getColumn(1).width = 32;
-      ds.getColumn(2).width = 22;
-      ds.getColumn(3).width = 22;
-      ds.getColumn(4).width = 11;
-      ds.getColumn(5).width = 11;
-
-      const dsCenter = { horizontal: 'center', vertical: 'middle', wrapText: true };
-      const dsLeft   = { horizontal: 'left',   vertical: 'middle', wrapText: true };
-      const dsThin   = { style: 'thin' };
-      const dsBord   = { top: dsThin, left: dsThin, bottom: dsThin, right: dsThin };
-      const greenFill  = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF10B981' } };
-      const purpleFill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF8B5CF6' } };
-      const amberFill  = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF59E0B' } };
-      const darkFill   = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E293B' } };
-      const whiteBold  = { color: { argb: 'FFFFFFFF' }, bold: true, size: 11 };
-
-      const dsSection = (label, fill) => {
-        const r = ds.addRow([label, '', '', '', '']);
-        ds.mergeCells(r.number, 1, r.number, 5);
-        r.getCell(1).fill = fill; r.getCell(1).font = whiteBold;
-        r.getCell(1).alignment = dsCenter; r.getCell(1).border = dsBord;
-        r.height = 22;
-      };
-      const dsColHead = (c1, c2, c3) => {
-        const r = ds.addRow([c1, c2, c3, '', '']);
-        ds.mergeCells(r.number, 4, r.number, 5);
-        [1,2,3].forEach(col => {
-          r.getCell(col).font = { bold: true, color: { argb: 'FFFFFFFF' } };
-          r.getCell(col).fill = darkFill; r.getCell(col).alignment = dsCenter; r.getCell(col).border = dsBord;
-        });
-      };
-      const dsDataRow = (c1, c2, c3, extraFn) => {
-        const r = ds.addRow([c1, c2, c3, '', '']);
-        ds.mergeCells(r.number, 4, r.number, 5);
-        r.getCell(1).alignment = dsLeft; r.getCell(2).alignment = dsCenter; r.getCell(3).alignment = dsCenter;
-        r.eachCell(c => { c.border = dsBord; });
-        if (extraFn) extraFn(r);
-        return r;
-      };
-
-      // Title
-      const titleR = ds.addRow([`IndiaMART CRM — Executive Report  |  ${new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}`, '', '', '', '']);
-      ds.mergeCells(titleR.number, 1, titleR.number, 5);
-      titleR.getCell(1).font = { bold: true, size: 14, color: { argb: 'FFFFFFFF' } };
-      titleR.getCell(1).fill = darkFill; titleR.getCell(1).alignment = dsCenter; titleR.height = 28;
-
-      const dsPaidInv = (invoiceHistory || []).filter(inv => { const v = inv.versions?.length ? inv.versions[inv.versions.length-1] : inv; return (parseFloat(v.receivedAmount)||0) > 0; });
-      const dsConfirmedRev = dsPaidInv.reduce((s, inv) => { const v = inv.versions?.length ? inv.versions[inv.versions.length-1] : inv; return s + (parseFloat(v.totalAmount)||0); }, 0);
-      const dsTotalReceived = dsPaidInv.reduce((s, inv) => { const v = inv.versions?.length ? inv.versions[inv.versions.length-1] : inv; return s + (parseFloat(v.receivedAmount)||0); }, 0);
-      const dsBilledIds = new Set(dsPaidInv.map(inv => inv.leadId).filter(Boolean));
-      const dsValidLeads = leads.filter(l => !DATA_CONFIG.getLostStatusLabels().includes(l.status)).length;
-      const dsConvRate = dsValidLeads ? ((dsBilledIds.size / dsValidLeads) * 100).toFixed(1) : '0';
-      const dsPending = Math.max(0, dsConfirmedRev - dsTotalReceived);
-      const dsInTransit = (invoiceHistory || []).filter(inv => { const v = inv.versions?.length ? inv.versions[inv.versions.length-1] : inv; return v.deliveryStatus === 'Material Dispatched'; }).length;
-      const dsWonAll = DATA_CONFIG.getWonStatusLabels();
-      const dsProjectedRev = leads.filter(l => !dsBilledIds.has(l.id) && !['Lost', 'Not Responding', 'Not Interested', 'Won'].includes(DATA_CONFIG.getSimpleStatusLabel(l.status))).reduce((s,l) => s+(l.orderValue||0), 0);
-
-      dsSection('📊  KEY PERFORMANCE INDICATORS', greenFill);
-      dsColHead('KPI Metric', 'Value', 'Notes / Context');
-      [
-        ['Pipeline Enquiries',    leads.length,      'Total Inbound Leads',                            false],
-        ['Actual Sales (Billed)', dsConfirmedRev,    `From ${dsPaidInv.length} paid orders`,           true],
-        ['Outstanding Payments',  dsPending,         `Collected: ₹${dsTotalReceived.toLocaleString('en-IN')}`, true],
-        ['In-Transit Orders',     dsInTransit,       'Active Material Dispatches',                     false],
-        ['Projected Revenue',     dsProjectedRev,    'Unbilled Enquiries',                             true],
-        ['Conversion Rate',       `${dsConvRate}%`,  `${dsBilledIds.size} Billed / ${dsValidLeads} Valid`, false],
-      ].forEach(([kpi, val, note, isCurrency]) => {
-        dsDataRow(kpi, val, note, r => {
-          r.getCell(1).font = { bold: true };
-          r.getCell(2).font = { bold: true, size: 12, color: { argb: 'FF10B981' } };
-          r.getCell(3).font = { size: 10, color: { argb: 'FF64748B' } };
-          if (isCurrency) r.getCell(2).numFmt = '"₹"#,##0';
-        });
+      await exportExecutiveExcel({
+        leads,
+        invoiceHistory,
+        reportTitle: 'IndiaMART CRM — Executive Report',
+        filename: `IndiaMART_Executive_Report_${new Date().toISOString().slice(0, 10)}.xlsx`,
       });
-      ds.addRow([]);
-
-      // Top Products
-      dsSection('🏆  TOP PRODUCTS BY REVENUE', purpleFill);
-      dsColHead('Product', 'Revenue (₹)', 'Share %');
-      const dsProdRev = {};
-      if (dsPaidInv.length) {
-        dsPaidInv.forEach(inv => {
-          const v = inv.versions?.length ? inv.versions[inv.versions.length-1] : inv;
-          (v.items||[]).forEach(p => { if (!p.name) return; dsProdRev[p.name] = (dsProdRev[p.name]||0)+((parseFloat(p.price)||0)*(parseFloat(p.qty)||1)); });
-        });
-      } else {
-        leads.filter(l => dsWonAll.includes(l.status)).forEach(l => {
-          (l.productList||[{name:l.product,price:l.orderValue,qty:1}]).forEach(p => { if (!p.name) return; dsProdRev[p.name] = (dsProdRev[p.name]||0)+((parseFloat(p.price)||0)*(parseFloat(p.qty)||1)); });
-        });
-      }
-      const dsTopProds = Object.entries(dsProdRev).sort((a,b)=>b[1]-a[1]).slice(0,10);
-      const dsTotalProdRev = dsTopProds.reduce((s,[,v])=>s+v, 0);
-      dsTopProds.forEach(([name,rev],i) => {
-        dsDataRow(`${i+1}. ${name}`, rev, dsTotalProdRev ? `${((rev/dsTotalProdRev)*100).toFixed(1)}%` : '0%', r => {
-          r.getCell(2).numFmt = '"₹"#,##0';
-          if (i===0) r.eachCell(c => { c.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FFFEF3C7'}}; c.font={bold:true,color:{argb:'FF92400E'}}; });
-        });
-      });
-      ds.addRow([]);
-
-      // City Revenue
-      dsSection('🗺️  CITY-WISE REVENUE', amberFill);
-      dsColHead('City', 'Revenue (₹)', 'Share %');
-      const dsCityRev = {};
-      if (dsPaidInv.length) {
-        dsPaidInv.forEach(inv => {
-          const v = inv.versions?.length ? inv.versions[inv.versions.length-1] : inv;
-          const city = cleanCityName(inv.customerCity || inv.city, inv.customerState || inv.state);
-          dsCityRev[city] = (dsCityRev[city]||0) + (parseFloat(v.totalAmount)||0);
-        });
-      } else {
-        leads.filter(l => dsWonAll.includes(l.status)).forEach(l => {
-          const city = cleanCityName(l.city, l.state);
-          dsCityRev[city] = (dsCityRev[city]||0) + (parseFloat(l.orderValue)||0);
-        });
-      }
-      const dsTopCities = Object.entries(dsCityRev).sort((a,b)=>b[1]-a[1]).slice(0,10);
-      const dsTotalCityRev = dsTopCities.reduce((s,[,v])=>s+v, 0);
-      dsTopCities.forEach(([city,rev]) => {
-        dsDataRow(city, rev, dsTotalCityRev ? `${((rev/dsTotalCityRev)*100).toFixed(1)}%` : '0%', r => { r.getCell(2).numFmt = '"₹"#,##0'; });
-      });
-
-      // ── 2. Leads Sheet ────────────────────────────────────────────────────
-      const ws = wb.addWorksheet('Leads');
-      ws.columns = [
-        { header: 'Date', width: 15 },
-        { header: 'Lead ID', width: 12 },
-        { header: 'Customer Name', width: 25 },
-        { header: 'Mobile Number', width: 18 },
-        { header: 'City', width: 15 },
-        { header: 'State', width: 15 },
-        { header: 'Source', width: 18 },
-        { header: 'GST No.', width: 18 },
-        { header: 'Product Name', width: 30 },
-        { header: 'Qty', width: 8 },
-        { header: 'Unit Price', width: 12 },
-        { header: 'Subtotal', width: 12 },
-        { header: 'Total Value', width: 15 },
-        { header: 'Remarks', width: 35 },
-      ];
-      const headerRow = ws.getRow(1);
-      headerRow.height = 30;
-      headerRow.eachCell(cell => {
-        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF10B981' } };
-        cell.font = { color: { argb: 'FFFFFFFF' }, bold: true, size: 12 };
-        cell.alignment = { vertical: 'middle', horizontal: 'center' };
-      });
-
-      let currentRow = 2;
-      leads.forEach(l => {
-        const productList = l.productList && l.productList.length
-          ? l.productList
-          : [{ name: l.product, qty: 1, price: l.orderValue }];
-        const rowCount = productList.length;
-
-        productList.forEach((p, idx) => {
-          const rowData = [
-            idx === 0 ? normalizeDisplayDate(l.date) : '',
-            idx === 0 ? sanitizeSpreadsheetCell(l.id) : '',
-            idx === 0 ? sanitizeSpreadsheetCell(l.customerName) : '',
-            idx === 0 ? sanitizeSpreadsheetCell(l.contact) : '',
-            idx === 0 ? sanitizeSpreadsheetCell(cleanCityName(l.city, l.state)) : '',
-            idx === 0 ? sanitizeSpreadsheetCell(l.state) : '',
-            idx === 0 ? sanitizeSpreadsheetCell(l.source || '') : '',
-            idx === 0 ? sanitizeSpreadsheetCell(l.gst || '') : '',
-            sanitizeSpreadsheetCell(p.name || ''),
-            parseFloat(p.qty) || 0,
-            parseFloat(p.price) || 0,
-            (parseFloat(p.price) || 0) * (parseFloat(p.qty) || 0),
-            idx === 0 ? (parseFloat(l.orderValue) || 0) : '',
-            idx === 0 ? sanitizeSpreadsheetCell(l.remarks || '') : '',
-          ];
-
-          const row = ws.addRow(rowData);
-          row.getCell(11).numFmt = '"₹"#,##0';
-          row.getCell(12).numFmt = '"₹"#,##0';
-          row.getCell(13).numFmt = '"₹"#,##0';
-        });
-
-        if (rowCount > 1) {
-          const mergeCols = [1, 2, 3, 4, 5, 6, 7, 8, 13, 14];
-          mergeCols.forEach(col => {
-            ws.mergeCells(currentRow, col, currentRow + rowCount - 1, col);
-          });
-        }
-        currentRow += rowCount;
-      });
-
-      // ── 3. Summary Sheet ──────────────────────────────────────────────────
-      const ss = wb.addWorksheet('Summary');
-      ss.addRow(['Metric', 'Value', 'Percentage']);
-      ss.getRow(1).eachCell(cell => {
-        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF3B82F6' } };
-        cell.font = { color: { argb: 'FFFFFFFF' }, bold: true, size: 12 };
-        cell.alignment = { vertical: 'middle', horizontal: 'center' };
-      });
-      ss.addRow(['Total Leads', leads.length, '100%']);
-      ss.addRow(['Total Value', leads.reduce((s, l) => s + (l.orderValue || 0), 0), '-']);
-      ss.getRow(3).getCell(2).numFmt = '"₹"#,##0';
-      ss.addRow(['Converted / Billed', dsBilledIds.size, `${dsConvRate}% of Valid`]);
-      ss.getColumn(1).width = 25;
-      ss.getColumn(2).width = 18;
-      ss.getColumn(3).width = 18;
-
-      // ── 4. Invoices Sheet ─────────────────────────────────────────────────
-      if (invoiceHistory?.length) {
-        const is = wb.addWorksheet('Invoices');
-        is.columns = [
-          { header: 'Invoice No.', width: 20 },
-          { header: 'Date', width: 15 },
-          { header: 'Customer', width: 25 },
-          { header: 'Contact', width: 18 },
-          { header: 'City', width: 15 },
-          { header: 'State', width: 15 },
-          { header: 'Amount (₹)', width: 15 },
-          { header: 'Received (₹)', width: 15 },
-          { header: 'Payment Status', width: 15 },
-          { header: 'Delivery Status', width: 18 },
-        ];
-        const invHeader = is.getRow(1);
-        invHeader.height = 30;
-        invHeader.eachCell(cell => {
-          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF8B5CF6' } };
-          cell.font = { color: { argb: 'FFFFFFFF' }, bold: true, size: 12 };
-          cell.alignment = { vertical: 'middle', horizontal: 'center' };
-        });
-        invoiceHistory.forEach(inv => {
-          const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
-          const row = is.addRow([
-            sanitizeSpreadsheetCell(inv.invoiceNumber),
-            sanitizeSpreadsheetCell(latest.invoiceDate),
-            sanitizeSpreadsheetCell(inv.customerName),
-            sanitizeSpreadsheetCell(inv.customerContact),
-            sanitizeSpreadsheetCell(cleanCityName(inv.customerCity || inv.city, inv.customerState || inv.state)),
-            sanitizeSpreadsheetCell(inv.customerState),
-            parseFloat(latest.totalAmount) || 0,
-            parseFloat(latest.receivedAmount) || 0,
-            sanitizeSpreadsheetCell(latest.paymentStatus || 'Pending'),
-            sanitizeSpreadsheetCell(latest.deliveryStatus || '-'),
-          ]);
-          row.getCell(7).numFmt = '"₹"#,##0';
-          row.getCell(8).numFmt = '"₹"#,##0';
-        });
-      }
-
-      // ── 5. Download ───────────────────────────────────────────────────────
-      const buf = await wb.xlsx.writeBuffer();
-      const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `IndiaMART_Executive_Report_${new Date().toISOString().slice(0, 10)}.xlsx`;
-      a.click();
-      URL.revokeObjectURL(url);
       showBanner('📊 Professional Excel Report exported successfully!', 'success');
     } catch (err) {
-      showBanner('❌ Export failed: ' + err.message, 'error');
+      showBanner('❌ Export failed: ' + (err?.message || 'Unknown error'), 'error');
     }
   };
 

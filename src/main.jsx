@@ -3,6 +3,14 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.jsx'
 
+// Auto-recover cleanly if an open tab hits a superseded deployment chunk hash
+if (typeof window !== 'undefined') {
+  window.addEventListener('vite:preloadError', (event) => {
+    event.preventDefault();
+    window.location.reload();
+  });
+}
+
 // Register zero-cache PWA service worker on web (not inside Capacitor native bridge)
 if (
   typeof window !== 'undefined' &&

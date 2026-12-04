@@ -3,6 +3,7 @@ import { Users, TrendingUp, AlertCircle, Truck, DollarSign, Zap, FileDown, FileT
 import { Chart, registerables } from 'chart.js';
 import { useApp } from '../context/AppContext';
 import { DATA_CONFIG } from '../utils/dataConfig';
+import { exportElementToPdf } from '../utils/exportReports';
 
 Chart.register(...registerables);
 
@@ -25,7 +26,7 @@ const ChartCard = ({ title, canvasRef, height = 220, hasData = true }) => (
 );
 
 export default function Dashboard() {
-  const { leads, invoiceHistory, setCurrentSection, products } = useApp();
+  const { leads, invoiceHistory, setCurrentSection, products, showBanner } = useApp();
   const [monthlyCost, setMonthlyCost] = useState(50000);
   const dashboardRef = useRef(null);
   const [exporting, setExporting] = useState(false);
@@ -229,22 +230,17 @@ export default function Dashboard() {
   const exportPDF = useCallback(async () => {
     setExporting(true);
     try {
-      const html2pdf = (await import('html2pdf.js')).default;
-      const el = dashboardRef.current;
-      await html2pdf().set({
-        margin: [8, 8, 8, 8],
+      await exportElementToPdf(dashboardRef.current, {
         filename: `IndiaMART_Dashboard_${new Date().toISOString().split('T')[0]}.pdf`,
-        image: { type: 'jpeg', quality: 0.97 },
-        html2canvas: { scale: 2, useCORS: true, backgroundColor: '#070d18' },
-        jsPDF: { unit: 'mm', format: 'a4', orientation: 'landscape' },
-        pagebreak: { mode: ['avoid-all', 'css'] },
-      }).from(el).save();
+        orientation: 'landscape',
+      });
+      showBanner('📄 Dashboard PDF exported successfully!', 'success');
     } catch (e) {
-      alert('PDF export failed: ' + e.message);
+      showBanner('❌ PDF export failed: ' + (e?.message || 'Unknown error'), 'error');
     } finally {
       setExporting(false);
     }
-  }, []);
+  }, [showBanner]);
 
   return (
     <div className="page-section" ref={dashboardRef}>

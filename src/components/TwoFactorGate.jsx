@@ -568,8 +568,8 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
 
   if (phase === 'checking') {
     return (
-      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg-main)' }}>
-        <div style={{ textAlign: 'center', color: 'var(--text-dim)', fontSize: '0.85rem' }}>
+      <div style={{ height: '100dvh', width: '100%', overflowY: 'auto', WebkitOverflowScrolling: 'touch', display: 'flex', alignItems: 'flex-start', justifyContent: 'center', background: 'var(--bg-main)', padding: '1rem', boxSizing: 'border-box' }}>
+        <div style={{ margin: 'auto', textAlign: 'center', color: 'var(--text-dim)', fontSize: '0.85rem' }}>
           <div style={{ width: 36, height: 36, border: '3px solid var(--glass-border)', borderTop: '3px solid #10b981', borderRadius: '50%', animation: 'spin 0.8s linear infinite', margin: '0 auto 1rem' }} />
           Checking device trust &amp; security...
         </div>
@@ -579,8 +579,8 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
 
   if (phase === 'denied') {
     return (
-      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg-main)', padding: '1rem' }}>
-        <div style={{ width: '100%', maxWidth: 420, background: 'var(--bg-card)', border: '1px solid rgba(239,68,68,0.45)', borderRadius: '1.25rem', overflow: 'hidden', boxShadow: '0 24px 64px rgba(0,0,0,0.45)' }}>
+      <div style={{ height: '100dvh', width: '100%', overflowY: 'auto', WebkitOverflowScrolling: 'touch', display: 'flex', alignItems: 'flex-start', justifyContent: 'center', background: 'var(--bg-main)', padding: 'calc(1rem + env(safe-area-inset-top)) 1rem calc(1.5rem + env(safe-area-inset-bottom))', boxSizing: 'border-box' }}>
+        <div style={{ width: '100%', maxWidth: 420, margin: 'auto', background: 'var(--bg-card)', border: '1px solid rgba(239,68,68,0.45)', borderRadius: '1.25rem', overflow: 'hidden', boxShadow: '0 24px 64px rgba(0,0,0,0.45)' }}>
           <div style={{ background: 'linear-gradient(135deg,#450a0a 0%,#7f1d1d 100%)', padding: '1.75rem', textAlign: 'center' }}>
             <div style={{ width: 56, height: 56, borderRadius: '50%', background: '#ef4444', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 0.75rem' }}>
               <Ban size={28} color="#fff" />
@@ -603,8 +603,8 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
   // ── Quick Biometric / PIN Unlock Screen (Trusted Device) ──
   if (phase === 'unlock') {
     return (
-      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg-main)', padding: '1rem' }}>
-        <div style={{ width: '100%', maxWidth: 420, background: 'var(--bg-card)', border: '1px solid var(--glass-border)', borderRadius: '1.25rem', overflow: 'hidden', boxShadow: '0 24px 64px rgba(0,0,0,0.45)' }}>
+      <div style={{ height: '100dvh', width: '100%', overflowY: 'auto', WebkitOverflowScrolling: 'touch', display: 'flex', alignItems: 'flex-start', justifyContent: 'center', background: 'var(--bg-main)', padding: 'calc(1rem + env(safe-area-inset-top)) 1rem calc(1.5rem + env(safe-area-inset-bottom))', boxSizing: 'border-box' }}>
+        <div style={{ width: '100%', maxWidth: 420, margin: 'auto', background: 'var(--bg-card)', border: '1px solid var(--glass-border)', borderRadius: '1.25rem', overflow: 'hidden', boxShadow: '0 24px 64px rgba(0,0,0,0.45)' }}>
           <div style={{ background: 'linear-gradient(135deg,#0f172a 0%,#064e3b 100%)', padding: '1.75rem 1.5rem 1.35rem', textAlign: 'center', borderBottom: '1px solid rgba(16,185,129,0.25)' }}>
             <div style={{ width: 58, height: 58, borderRadius: '50%', background: 'linear-gradient(135deg,#10b981,#059669)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 0.75rem', boxShadow: '0 0 28px rgba(16,185,129,0.4)' }}>
               {bioAvailable ? <Fingerprint size={30} color="#fff" /> : <Key size={26} color="#fff" />}
@@ -748,8 +748,8 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
   };
 
   return (
-    <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg-main)', padding: '1rem' }}>
-      <div style={{ width: '100%', maxWidth: 450, background: 'var(--bg-card)', border: '1px solid var(--glass-border)', borderRadius: '1.25rem', overflow: 'hidden', boxShadow: '0 24px 64px rgba(0,0,0,0.45)' }}>
+    <div style={{ height: '100dvh', width: '100%', overflowY: 'auto', WebkitOverflowScrolling: 'touch', display: 'flex', alignItems: 'flex-start', justifyContent: 'center', background: 'var(--bg-main)', padding: 'calc(1rem + env(safe-area-inset-top)) 1rem calc(1.5rem + env(safe-area-inset-bottom))', boxSizing: 'border-box' }}>
+      <div style={{ width: '100%', maxWidth: 450, margin: 'auto', background: 'var(--bg-card)', border: '1px solid var(--glass-border)', borderRadius: '1.25rem', overflow: 'hidden', boxShadow: '0 24px 64px rgba(0,0,0,0.45)' }}>
 
         <div style={{ background: 'linear-gradient(135deg,#0f172a 0%,#1e293b 100%)', padding: '1.75rem 1.75rem 1.35rem', textAlign: 'center', borderBottom: '1px solid rgba(16,185,129,0.2)' }}>
           <div style={{ width: 54, height: 54, borderRadius: '50%', background: isNewDevice ? 'linear-gradient(135deg,#f59e0b,#ef4444)' : 'linear-gradient(135deg,#10b981,#059669)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 0.75rem', boxShadow: '0 0 24px rgba(16,185,129,0.3)' }}>

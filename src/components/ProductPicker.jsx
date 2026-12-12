@@ -108,7 +108,7 @@ export default function ProductPicker({ lead, onConfirm, onClose }) {
           {newRow !== null && (
             <div style={{ background: 'rgba(59,130,246,0.06)', border: '1px dashed rgba(59,130,246,0.4)', borderRadius: '0.5rem', padding: '0.75rem', marginTop: '0.25rem' }}>
               <div style={{ fontSize: '0.72rem', color: '#3b82f6', fontWeight: 600, marginBottom: '0.5rem', textTransform: 'uppercase', letterSpacing: '0.05em' }}>New Product</div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 70px 80px 60px', gap: '0.4rem', marginBottom: '0.4rem' }}>
+              <div className="picker-new-row">
                 <div>
                   <input
                     list="picker-prod-list"
@@ -154,12 +154,12 @@ export default function ProductPicker({ lead, onConfirm, onClose }) {
           )}
         </div>
 
-        <div style={{ padding: '1rem 1.5rem', borderTop: '1px solid var(--glass-border)', display: 'flex', gap: '0.75rem', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div style={{ display: 'flex', gap: '0.5rem' }}>
-            <button className="btn btn-secondary" onClick={() => selectAll(true)} style={{ fontSize: '0.78rem' }}>Select All</button>
-            <button className="btn btn-secondary" onClick={() => selectAll(false)} style={{ fontSize: '0.78rem' }}>Clear All</button>
+        <div style={{ padding: '0.85rem 1.1rem', borderTop: '1px solid var(--glass-border)', display: 'flex', gap: '0.6rem', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+            <button className="btn btn-secondary" onClick={() => selectAll(true)} style={{ fontSize: '0.78rem', padding: '0.5rem 0.85rem' }}>Select All</button>
+            <button className="btn btn-secondary" onClick={() => selectAll(false)} style={{ fontSize: '0.78rem', padding: '0.5rem 0.85rem' }}>Clear All</button>
           </div>
-          <button className="btn btn-primary" onClick={handleConfirm} disabled={selected.size === 0}>
+          <button className="btn btn-primary" onClick={handleConfirm} disabled={selected.size === 0} style={{ flex: '1 1 auto', justifyContent: 'center' }}>
             Generate Invoice ({selected.size}) →
           </button>
         </div>

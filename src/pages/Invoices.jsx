@@ -5,6 +5,7 @@ import { useAppUI } from '../context/AppUIContext';
 import { getWhatsAppLink } from '../utils/dataConfig';
 import { sanitizeSpreadsheetCell, safeOpenExternalUrl } from '../utils/security';
 import { downloadBlobFile } from '../utils/exportReports';
+import { useModalBackHistory } from '../hooks/useModalBackHistory';
 import InvoiceModal from '../components/InvoiceModal';
 import LeadDetails from '../components/LeadDetails';
 
@@ -12,6 +13,7 @@ export default function Invoices() {
   const { invoiceHistory, updateInvoiceField, updateInvoicePayment, deleteInvoice, deleteInvoiceVersion, showBanner } = useApp();
   const { openCustomer360, pendingInvoiceNo, clearPendingInvoiceNo } = useAppUI();
   const [search, setSearch] = useState('');
+  const [payFilter, setPayFilter] = useState('all');
   const [viewInvoice, setViewInvoice] = useState(null);
   const [duplicateInvoice, setDuplicateInvoice] = useState(null);
   const [viewLeadId, setViewLeadId] = useState(null);
@@ -30,15 +32,19 @@ export default function Invoices() {
     };
   }, [viewInvoice, pendingInvoiceNo, invoiceHistory]);
 
+  const restoreModalHistory = useModalBackHistory(Boolean(activeViewInvoice || duplicateInvoice || viewLeadId));
+
   // ── System Back Button / Gesture Navigation Listener ──
   useEffect(() => {
     const handleBack = (e) => {
       if (activeViewInvoice) {
         setViewInvoice(null);
         clearPendingInvoiceNo();
+        if (duplicateInvoice || viewLeadId) restoreModalHistory();
         e.preventDefault();
       } else if (duplicateInvoice) {
         setDuplicateInvoice(null);
+        if (viewLeadId) restoreModalHistory();
         e.preventDefault();
       } else if (viewLeadId) {
         setViewLeadId(null);
@@ -47,7 +53,7 @@ export default function Invoices() {
     };
     window.addEventListener('app:system-back', handleBack);
     return () => window.removeEventListener('app:system-back', handleBack);
-  }, [activeViewInvoice, clearPendingInvoiceNo, duplicateInvoice, viewLeadId]);
+  }, [activeViewInvoice, clearPendingInvoiceNo, duplicateInvoice, viewLeadId, restoreModalHistory]);
 
   const toggleVersions = (invNo) => setExpandedVersions(prev => {
     const next = new Set(prev);
@@ -60,14 +66,27 @@ export default function Invoices() {
     return m ? parseInt(m[1]) : 0;
   };
 
+  const payCounts = invoiceHistory.reduce((acc, inv) => {
+    const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
+    const ps = latest.paymentStatus || 'Pending';
+    acc.all++;
+    if (ps === 'Paid') acc.Paid++;
+    else if (ps === 'Partial') acc.Partial++;
+    else acc.Pending++;
+    return acc;
+  }, { all: 0, Pending: 0, Partial: 0, Paid: 0 });
+
   const filtered = invoiceHistory
     .filter(inv => {
+      const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
+      const ps = latest.paymentStatus || 'Pending';
+      if (payFilter !== 'all' && ps !== payFilter) return false;
       if (!search) return true;
       const s = search.toLowerCase();
       const name = (inv.customerName || '').toLowerCase();
       const contact = inv.customerContact || inv.contact || '';
       const city = (inv.customerCity || inv.city || '').toLowerCase();
-      return inv.invoiceNumber.toLowerCase().includes(s) || name.includes(s) || contact.includes(s) || city.includes(s);
+      return inv.invoiceNumber.toLowerCase().includes(s) || name.includes(s) || contact.includes(s) || city.includes(s) || ps.toLowerCase().includes(s);
     })
     .sort((a, b) => {
       const nd = getInvNum(b) - getInvNum(a);
@@ -108,14 +127,44 @@ export default function Invoices() {
           <div style={{ fontSize: '0.78rem', color: 'var(--text-dim)', marginTop: 2 }}>{invoiceHistory.length} invoice{invoiceHistory.length !== 1 ? 's' : ''} total</div>
         </div>
         <div style={{ display: 'flex', gap: '0.5rem' }}>
-          <button className="btn btn-secondary" onClick={() => { setSearch(''); setVisibleCount(50); }}><RefreshCw size={14} /> Refresh</button>
+          <button className="btn btn-secondary" onClick={() => { setSearch(''); setPayFilter('all'); setVisibleCount(50); }}><RefreshCw size={14} /> Refresh</button>
           <button className="btn btn-secondary" onClick={exportCSV}><Download size={14} /> Export CSV</button>
         </div>
       </div>
 
+      <div className="tabs" style={{ marginBottom: '0.85rem' }}>
+        {[
+          { id: 'all', label: 'All' },
+          { id: 'Pending', label: 'Pending' },
+          { id: 'Partial', label: 'Partial' },
+          { id: 'Paid', label: 'Paid' },
+        ].map(t => (
+          <button
+            key={t.id}
+            className={`tab-btn ${payFilter === t.id ? 'active' : ''}`}
+            onClick={() => { setPayFilter(t.id); setVisibleCount(50); }}
+          >
+            {t.label}
+            {payCounts[t.id] > 0 && (
+              <span style={{
+                marginLeft: 6,
+                background: payFilter === t.id ? 'rgba(255,255,255,0.25)' : 'var(--primary-light)',
+                color: payFilter === t.id ? '#fff' : 'var(--primary)',
+                borderRadius: 999,
+                padding: '1px 6px',
+                fontSize: '0.68rem',
+                fontWeight: 800,
+              }}>
+                {payCounts[t.id]}
+              </span>
+            )}
+          </button>
+        ))}
+      </div>
+
       <div style={{ marginBottom: '1.25rem', position: 'relative', maxWidth: 360 }}>
         <Search size={15} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-dim)' }} />
-        <input value={search} onChange={e => { setSearch(e.target.value); setVisibleCount(50); }} placeholder="Search invoice #, customer, phone..." style={{ paddingLeft: '2.25rem' }} />
+        <input value={search} onChange={e => { setSearch(e.target.value); setVisibleCount(50); }} placeholder="Search invoice #, customer, phone, status..." style={{ paddingLeft: '2.25rem' }} />
       </div>
 
       {/* ── MOBILE TOUCH CARDS (Invoices) ── */}

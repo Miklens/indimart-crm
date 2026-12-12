@@ -860,8 +860,8 @@ export default function InvoiceModal(props) {
     <div className="modal-overlay" onClick={e => e.target === e.currentTarget && onClose()}>
       <div className="modal-content fullscreen" style={{ background: '#1a2436', padding: 0 }}>
         {/* Toolbar */}
-        <div className="no-print" style={{ display: 'flex', gap: '0.65rem', padding: '0.65rem 1rem', borderBottom: '1px solid rgba(255,255,255,0.08)', alignItems: 'center', background: '#1a2436', position: 'sticky', top: 0, zIndex: 10, flexWrap: 'wrap' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flex: 1, minWidth: 200 }}>
+        <div className="no-print" style={{ display: 'flex', gap: '0.45rem', padding: '0.55rem 0.85rem', borderBottom: '1px solid rgba(255,255,255,0.08)', alignItems: 'center', background: '#1a2436', position: 'sticky', top: 0, zIndex: 10, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flex: 1, minWidth: 160 }}>
             <span style={{ fontWeight: 800, fontSize: '0.98rem', color: 'var(--primary)' }}>Invoice {invNo}</span>
             {allVersions.length > 1 && (
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', background: 'rgba(0,0,0,0.3)', padding: '2px 8px', borderRadius: '0.45rem', border: '1px solid var(--glass-border)' }}>
@@ -895,7 +895,10 @@ export default function InvoiceModal(props) {
           <button className="btn-icon" onClick={onClose}><X size={18} /></button>
         </div>
 
-        <div id="printRoot" style={{ padding: '1rem', overflow: 'auto', maxHeight: 'calc(95vh - 56px)', WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }}>
+        <div id="printRoot" style={{ padding: '0.75rem', overflow: 'auto', WebkitOverflowScrolling: 'touch', maxHeight: 'calc(92dvh - 64px)', WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }}>
+          <div className="no-print mobile-only" style={{ fontSize: '0.72rem', color: '#94a3b8', textAlign: 'center', marginBottom: '0.45rem' }}>
+            Swipe sideways to inspect full A4 sheet · Tap PDF to save clean A4 portrait
+          </div>
           {selectedVersionIdx < allVersions.length - 1 && (
             <div className="no-print" style={{ background: 'rgba(245, 158, 11, 0.15)', border: '1px solid rgba(245, 158, 11, 0.4)', color: '#f59e0b', padding: '0.5rem 0.85rem', borderRadius: '0.5rem', fontSize: '0.78rem', marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
               <span>⚠️ You are viewing historical version <strong>v{allVersions[selectedVersionIdx]?.version || selectedVersionIdx + 1}</strong>. Editing and saving will create a new version (v{allVersions.length + 1}).</span>

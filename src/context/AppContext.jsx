@@ -245,6 +245,11 @@ export function AppProvider({ children, authUser }) {
     bannerTimerRef.current = setTimeout(() => setSyncBanner(null), 5000);
   }, []);
 
+  const clearBanner = useCallback(() => {
+    if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
+    setSyncBanner(null);
+  }, []);
+
   const updateSyncStatus = useCallback((status, text) => {
     setSyncStatus({ status, text });
   }, []);
@@ -1399,7 +1404,7 @@ export function AppProvider({ children, authUser }) {
     saveSettings, saveGsUrl, saveGsApiSecret, toggleAutoSync, getNextInvoiceNumber,
     testConnection, pushToSheets, clearLocalCache,
     importCompleteData, syncGmailLeadsNow,
-    showBanner,
+    showBanner, clearBanner,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

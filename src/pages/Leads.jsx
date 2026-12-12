@@ -5,6 +5,7 @@ import { useAppUI } from '../context/AppUIContext';
 import { DATA_CONFIG, normalizeDisplayDate, getWhatsAppLink, getTelLink, normalizeContact, PRODUCT_CATEGORIES } from '../utils/dataConfig';
 import { findDuplicateLeadInList } from '../utils/deduplication';
 import { safeOpenExternalUrl } from '../utils/security';
+import { useModalBackHistory } from '../hooks/useModalBackHistory';
 import LeadModal from '../components/LeadModal';
 import LeadDetails from '../components/LeadDetails';
 import ProductPicker from '../components/ProductPicker';
@@ -32,27 +33,42 @@ export default function Leads() {
   const [linkProductContext, setLinkProductContext] = useState(null);
   const csvRef = useRef(null);
 
+  const restoreModalHistory = useModalBackHistory(
+    Boolean(pickerLead || invoiceLead || showModal || activeDetailsLeadId || quickAddProduct || linkProductContext)
+  );
+
   // ── System Back Button / Gesture Navigation Listener ──
   useEffect(() => {
     const handleBack = (e) => {
-      if (activeDetailsLeadId) {
-        setDetailsLeadId(null);
-        clearPendingLeadId();
+      if (quickAddProduct) {
+        setQuickAddProduct(null);
+        if (linkProductContext || pickerLead || invoiceLead || showModal || activeDetailsLeadId) restoreModalHistory();
         e.preventDefault();
-      } else if (showModal) {
-        setShowModal(false);
-        e.preventDefault();
-      } else if (invoiceLead) {
-        setInvoiceLead(null);
+      } else if (linkProductContext) {
+        setLinkProductContext(null);
+        if (pickerLead || invoiceLead || showModal || activeDetailsLeadId) restoreModalHistory();
         e.preventDefault();
       } else if (pickerLead) {
         setPickerLead(null);
+        if (activeDetailsLeadId || showModal || invoiceLead) restoreModalHistory();
+        e.preventDefault();
+      } else if (invoiceLead) {
+        setInvoiceLead(null);
+        if (activeDetailsLeadId || showModal) restoreModalHistory();
+        e.preventDefault();
+      } else if (showModal) {
+        setShowModal(false);
+        if (activeDetailsLeadId) restoreModalHistory();
+        e.preventDefault();
+      } else if (activeDetailsLeadId) {
+        setDetailsLeadId(null);
+        clearPendingLeadId();
         e.preventDefault();
       }
     };
     window.addEventListener('app:system-back', handleBack);
     return () => window.removeEventListener('app:system-back', handleBack);
-  }, [activeDetailsLeadId, clearPendingLeadId, showModal, invoiceLead, pickerLead]);
+  }, [activeDetailsLeadId, clearPendingLeadId, showModal, invoiceLead, pickerLead, quickAddProduct, linkProductContext, restoreModalHistory]);
 
   const getAvatarColor = (name) => {
     const colors = [
@@ -352,7 +368,7 @@ export default function Leads() {
             ))}
           </select>
         </div>
-        <select className="desktop-only" value={sourceFilter} onChange={e => { setSourceFilter(e.target.value); setVisibleCount(50); }} style={{ minWidth: 130 }}>
+        <select value={sourceFilter} onChange={e => { setSourceFilter(e.target.value); setVisibleCount(50); }} style={{ minWidth: 130, flex: '0 1 auto' }}>
           <option value="all">All Sources</option>
           {DATA_CONFIG.sources.map(s => <option key={s}>{s}</option>)}
         </select>
@@ -451,7 +467,7 @@ export default function Leads() {
                 </div>
                 {lead.contact && (
                   <div style={{ fontSize: '0.74rem', color: 'var(--text-dim)', marginTop: 4, display: 'flex', alignItems: 'center', gap: 4 }}>
-                    <Phone size={11} /> <span>+91 {lead.contact}</span>
+                    <Phone size={11} /> <span>{/^[6-9]\d{9}$/.test(String(lead.contact).trim()) ? `+91 ${lead.contact}` : lead.contact}</span>
                   </div>
                 )}
               </div>

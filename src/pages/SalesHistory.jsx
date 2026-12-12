@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { RefreshCw, Search } from 'lucide-react';
+import { RefreshCw, Search, Phone } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { normalizeContact } from '../utils/dataConfig';
+import { normalizeContact, getTelLink } from '../utils/dataConfig';
 
 const nowTimestamp = () => Date.now();
 
@@ -117,19 +117,28 @@ export default function SalesHistory() {
           return (
             <div key={c.key} className="glass-card">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.75rem' }}>
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                    <h3 style={{ fontSize: '1.1rem' }}>{c.name}</h3>
+                <div style={{ minWidth: 0, flex: '1 1 200px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', flexWrap: 'wrap' }}>
+                    <h3 style={{ fontSize: '1.08rem', wordBreak: 'break-word' }}>{c.name}</h3>
                     {isVip && <span style={{ background: 'rgba(245,158,11,0.15)', color: '#f59e0b', border: '1px solid rgba(245,158,11,0.3)', padding: '2px 8px', borderRadius: 999, fontSize: '0.68rem', fontWeight: 700 }}>⭐ VIP</span>}
                   </div>
-                  <div style={{ fontSize: '0.8rem', color: 'var(--text-dim)', marginTop: 4 }}>📞 {c.contact} · {c.totalOrders} order{c.totalOrders !== 1 ? 's' : ''}</div>
+                  <div style={{ fontSize: '0.8rem', color: 'var(--text-dim)', marginTop: 4, display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                    {getTelLink(c.contact) ? (
+                      <a href={getTelLink(c.contact)} style={{ color: 'var(--primary)', fontWeight: 600, textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <Phone size={12} /> {c.contact}
+                      </a>
+                    ) : (
+                      <span>📞 {c.contact}</span>
+                    )}
+                    <span>· {c.totalOrders} order{c.totalOrders !== 1 ? 's' : ''}</span>
+                  </div>
                 </div>
-                <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '0.5rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap', marginLeft: 'auto' }}>
                   <div>
                     <div style={{ fontSize: '0.68rem', color: 'var(--text-dim)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>Lifetime Value</div>
-                    <div style={{ fontSize: '1.6rem', fontWeight: 800, color: isVip ? '#f59e0b' : 'var(--primary)' }}>₹{c.totalValue.toLocaleString()}</div>
+                    <div style={{ fontSize: '1.45rem', fontWeight: 800, color: isVip ? '#f59e0b' : 'var(--primary)' }}>₹{c.totalValue.toLocaleString()}</div>
                   </div>
-                  <button className="btn btn-secondary" style={{ fontSize: '0.72rem', padding: '4px 10px' }} onClick={() => handleReorder(c.contact, c.name)}>
+                  <button className="btn btn-secondary" style={{ fontSize: '0.75rem', padding: '0.45rem 0.85rem' }} onClick={() => handleReorder(c.contact, c.name)}>
                     <RefreshCw size={12} /> Reorder
                   </button>
                 </div>

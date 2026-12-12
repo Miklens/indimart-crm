@@ -13,6 +13,7 @@ import { getLocalSession, clearLocalSession, touchLocalSession } from './utils/l
 import { isFirebaseConfigured, onAuthStateChanged, initFirebaseIfConfigured, signOutUser } from './firebase';
 import { purgeAllSensitiveBrowserCaches } from './utils/security';
 import { DATA_CONFIG } from './utils/dataConfig';
+import { consumeIgnoredPop } from './hooks/useModalBackHistory';
 
 import Dashboard from './pages/Dashboard';
 import Leads from './pages/Leads';
@@ -108,6 +109,7 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut, onLock }) {
     }
 
     const handlePopState = (e) => {
+      if (consumeIgnoredPop()) return;
       if (customer360Ref.current) {
         setCustomer360(null);
         return;
@@ -357,18 +359,18 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut, onLock }) {
               </button>
             )}
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, overflow: 'hidden' }}>
               {isHome ? (
                 <>
                   <div style={{
-                    width: 28, height: 28, borderRadius: '7px',
+                    width: 26, height: 26, borderRadius: '7px',
                     background: 'linear-gradient(135deg, #00d09c, #059669)',
                     display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    fontSize: '0.75rem', fontWeight: 800, color: '#fff',
+                    fontSize: '0.72rem', fontWeight: 800, color: '#fff',
                     boxShadow: '0 2px 8px rgba(16,185,129,0.4)',
                     flexShrink: 0
                   }}>IM</div>
-                  <span style={{ fontWeight: 800, fontSize: '0.96rem', letterSpacing: '-0.02em', color: 'var(--text-main)' }}>IndiaMART CRM</span>
+                  <span style={{ fontWeight: 800, fontSize: '0.9rem', letterSpacing: '-0.02em', color: 'var(--text-main)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>IndiaMART CRM</span>
                 </>
               ) : (
                 <div style={{ fontWeight: 800, fontSize: '1.02rem', color: 'var(--text-main)', letterSpacing: '-0.01em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
@@ -378,7 +380,7 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut, onLock }) {
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '2px', flexShrink: 0 }}>
             <button
               className="btn-icon"
               onClick={() => {

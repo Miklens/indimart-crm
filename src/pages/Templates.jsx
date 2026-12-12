@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Plus, Edit3, Trash2, X, MessageCircle } from 'lucide-react';
+import { Plus, Edit3, Trash2, X, MessageCircle, Copy } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { getWhatsAppLink } from '../utils/dataConfig';
 import { safeOpenExternalUrl } from '../utils/security';
@@ -100,11 +100,22 @@ export default function Templates() {
                 )}
               </div>
               <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+                <button
+                  className="btn-icon"
+                  style={{ color: '#38bdf8' }}
+                  title="Copy Template Text"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(tpl.content || tpl.message || '');
+                    showBanner('📋 Template text copied!', 'success');
+                  }}
+                >
+                  <Copy size={14} />
+                </button>
                 <button className="btn-icon" style={{ color: 'var(--primary)' }} onClick={() => setEditTpl(tpl)}><Edit3 size={14} /></button>
                 <button className="btn-icon" style={{ color: '#ef4444' }} onClick={() => { if (window.confirm('Delete template?')) { deleteTemplate(tpl.id); showBanner('Template deleted.', 'info'); } }}><Trash2 size={14} /></button>
               </div>
             </div>
-            <div style={{ background: 'rgba(0,0,0,0.2)', borderRadius: '0.5rem', padding: '0.75rem', fontSize: '0.8rem', color: 'var(--text-dim)', whiteSpace: 'pre-wrap', flex: 1, maxHeight: 120, overflow: 'hidden' }}>{tpl.content || tpl.message}</div>
+            <div style={{ background: 'var(--bg-input)', border: '1px solid var(--glass-border)', borderRadius: '0.5rem', padding: '0.75rem', fontSize: '0.8rem', color: 'var(--text-dim)', whiteSpace: 'pre-wrap', flex: 1, maxHeight: 120, overflow: 'hidden' }}>{tpl.content || tpl.message}</div>
             <button className="btn btn-secondary" style={{ width: '100%' }} onClick={() => { setSendModal({ tpl }); setSelectedLead(''); }}><MessageCircle size={14} /> Send via WhatsApp</button>
           </div>
         ))}
@@ -127,7 +138,7 @@ export default function Templates() {
             </div>
             <div className="form-group">
               <label>Message Preview</label>
-              <div style={{ background: 'rgba(0,0,0,0.2)', border: '1px solid var(--glass-border)', borderRadius: '0.5rem', padding: '0.75rem', fontSize: '0.82rem', whiteSpace: 'pre-wrap', minHeight: 100, color: 'var(--text-main)' }}>{preview}</div>
+              <div style={{ background: 'var(--bg-input)', border: '1px solid var(--glass-border)', borderRadius: '0.5rem', padding: '0.75rem', fontSize: '0.82rem', whiteSpace: 'pre-wrap', minHeight: 100, color: 'var(--text-main)' }}>{preview}</div>
             </div>
             <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end' }}>
               <button className="btn btn-secondary" onClick={() => setSendModal(null)}>Cancel</button>

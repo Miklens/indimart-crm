@@ -1,0 +1,65 @@
+import { useEffect, useRef } from 'react';
+
+let nextToken = 1;
+let ignorePopCount = 0;
+
+/**
+ * Consume synthetic back pops triggered when a modal closes from the UI
+ * instead of hardware Back, preventing double-back navigation.
+ */
+export function consumeIgnoredPop() {
+  if (ignorePopCount > 0) {
+    ignorePopCount -= 1;
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Push a browser history entry while a modal/overlay is open so Android
+ * Back pops the modal instead of changing tabs or exiting the PWA.
+ */
+export function useModalBackHistory(isOpen) {
+  const tokenRef = useRef(null);
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+
+    const token = `modal-${nextToken++}`;
+    tokenRef.current = token;
+    try {
+      const curState =
+        window.history.state && typeof window.history.state === 'object'
+          ? window.history.state
+          : { section: 'dashboard' };
+      window.history.pushState({ ...curState, overlayModal: token }, '');
+    } catch { /* ignore in restricted history contexts */ }
+
+    return () => {
+      const pushedToken = tokenRef.current;
+      tokenRef.current = null;
+      try {
+        if (pushedToken && window.history.state?.overlayModal === pushedToken) {
+          ignorePopCount += 1;
+          window.history.back();
+        }
+      } catch { /* ignore */ }
+    };
+  }, [isOpen]);
+
+  const restoreOverlayHistory = () => {
+    const token = tokenRef.current;
+    if (!token) return;
+    try {
+      const curState =
+        window.history.state && typeof window.history.state === 'object'
+          ? window.history.state
+          : { section: 'dashboard' };
+      if (curState.overlayModal !== token) {
+        window.history.pushState({ ...curState, overlayModal: token }, '');
+      }
+    } catch { /* ignore */ }
+  };
+
+  return restoreOverlayHistory;
+}

@@ -161,18 +161,33 @@ export default function LeadDetails({ leadId, onBack, onEdit }) {
             </div>
             <div>
               <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)', marginBottom: 3 }}>Transaction ID</div>
-              <input value={lead.transactionId || ''} onChange={e => updateLead(leadId, { transactionId: e.target.value })}
-                className="table-inline-input" placeholder="Txn / UTR No." style={{ width: '100%' }} />
+              <input
+                key={`${leadId}-txn-${lead.transactionId || ''}`}
+                defaultValue={lead.transactionId || ''}
+                onBlur={e => { if (e.target.value !== (lead.transactionId || '')) updateLead(leadId, { transactionId: e.target.value }); }}
+                onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+                className="table-inline-input" placeholder="Txn / UTR No." style={{ width: '100%' }}
+              />
             </div>
             <div>
               <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)', marginBottom: 3 }}>Courier / Method</div>
-              <input value={lead.dispatchMethod || ''} onChange={e => updateLead(leadId, { dispatchMethod: e.target.value })}
-                className="table-inline-input" placeholder="e.g. DTDC" style={{ width: '100%' }} />
+              <input
+                key={`${leadId}-dm-${lead.dispatchMethod || ''}`}
+                defaultValue={lead.dispatchMethod || ''}
+                onBlur={e => { if (e.target.value !== (lead.dispatchMethod || '')) updateLead(leadId, { dispatchMethod: e.target.value }); }}
+                onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+                className="table-inline-input" placeholder="e.g. DTDC" style={{ width: '100%' }}
+              />
             </div>
             <div>
               <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)', marginBottom: 3 }}>Tracking / AWB #</div>
-              <input value={lead.trackingId || ''} onChange={e => updateLead(leadId, { trackingId: e.target.value })}
-                className="table-inline-input" placeholder="AWB number" style={{ width: '100%', fontFamily: 'monospace' }} />
+              <input
+                key={`${leadId}-tid-${lead.trackingId || ''}`}
+                defaultValue={lead.trackingId || ''}
+                onBlur={e => { if (e.target.value !== (lead.trackingId || '')) updateLead(leadId, { trackingId: e.target.value }); }}
+                onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+                className="table-inline-input" placeholder="AWB number" style={{ width: '100%', fontFamily: 'monospace' }}
+              />
             </div>
             <div>
               <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)', marginBottom: 3 }}>Dispatch Date</div>
@@ -195,8 +210,17 @@ export default function LeadDetails({ leadId, onBack, onEdit }) {
             </div>
             <div>
               <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)', marginBottom: 3 }}>Received Amount (₹)</div>
-              <input type="number" value={lead.paymentReceivedAmount || ''} onChange={e => updateLead(leadId, { paymentReceivedAmount: parseFloat(e.target.value) || 0 })}
-                className="table-inline-input" placeholder="0" style={{ width: '100%' }} />
+              <input
+                type="number"
+                key={`${leadId}-amt-${lead.paymentReceivedAmount || 0}`}
+                defaultValue={lead.paymentReceivedAmount || ''}
+                onBlur={e => {
+                  const val = parseFloat(e.target.value) || 0;
+                  if (val !== (lead.paymentReceivedAmount || 0)) updateLead(leadId, { paymentReceivedAmount: val });
+                }}
+                onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+                className="table-inline-input" placeholder="0" style={{ width: '100%' }}
+              />
             </div>
             <div>
               <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)', marginBottom: 3 }}>Follow-up Date</div>
@@ -207,8 +231,13 @@ export default function LeadDetails({ leadId, onBack, onEdit }) {
           <div style={{ marginTop: '0.75rem' }}>
             <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)', marginBottom: 3 }}>Customer Feedback / Rating</div>
             <div style={{ display: 'flex', gap: '0.5rem' }}>
-              <input value={lead.customerFeedback || ''} onChange={e => updateLead(leadId, { customerFeedback: e.target.value })}
-                className="table-inline-input" placeholder="Customer feedback..." style={{ flex: 1 }} />
+              <input
+                key={`${leadId}-fb-${lead.customerFeedback || ''}`}
+                defaultValue={lead.customerFeedback || ''}
+                onBlur={e => { if (e.target.value !== (lead.customerFeedback || '')) updateLead(leadId, { customerFeedback: e.target.value }); }}
+                onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+                className="table-inline-input" placeholder="Customer feedback..." style={{ flex: 1 }}
+              />
               <select value={lead.customerRating || ''} onChange={e => updateLead(leadId, { customerRating: e.target.value })}
                 className="table-inline-select" style={{ width: 100 }}>
                 <option value="">Rating</option>

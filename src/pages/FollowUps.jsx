@@ -394,53 +394,60 @@ export default function FollowUps() {
             </div>
           </div>
 
-          <div className="calendar-weekdays">
-            {weekDays.map(wd => (
-              <div key={wd}>{wd}</div>
-            ))}
+          <div className="mobile-only" style={{ fontSize: '0.7rem', color: 'var(--text-dim)', marginBottom: '0.5rem' }}>
+            Swipe sideways to view full week · Tap any task to edit or reschedule
           </div>
+          <div className="calendar-scroll-wrap">
+            <div className="calendar-sheet">
+              <div className="calendar-weekdays">
+                {weekDays.map(wd => (
+                  <div key={wd}>{wd}</div>
+                ))}
+              </div>
 
-          <div className="calendar-grid">
-            {days.map(({ date, isCurrentMonth }, idx) => {
-              const dayStr = formatDateString(date);
-              const dayTasks = allTasks.filter(t => t.followUpDate === dayStr);
-              const isToday = dayStr === today;
-              const isDragOver = dragOverDay === dayStr;
+              <div className="calendar-grid">
+                {days.map(({ date, isCurrentMonth }, idx) => {
+                  const dayStr = formatDateString(date);
+                  const dayTasks = allTasks.filter(t => t.followUpDate === dayStr);
+                  const isToday = dayStr === today;
+                  const isDragOver = dragOverDay === dayStr;
 
-              return (
-                <div
-                  key={`${dayStr}-${idx}`}
-                  className={`calendar-day ${!isCurrentMonth ? 'outside-month' : ''} ${isToday ? 'today-day' : ''} ${isDragOver ? 'drag-over' : ''}`}
-                  onDragOver={(e) => handleDragOver(e, dayStr)}
-                  onDragLeave={handleDragLeave}
-                  onDrop={(e) => handleDrop(e, dayStr)}
-                >
-                  <div className="calendar-day-number">{date.getDate()}</div>
-                  <div className="calendar-day-tasks">
-                    {dayTasks.map(task => {
-                      const statusColor = DATA_CONFIG.getStatusColor(task.status);
-                      return (
-                        <div
-                          key={task.id}
-                          draggable
-                          onDragStart={(e) => handleDragStart(e, task.id)}
-                          onClick={() => setEditId(task.id)}
-                          className="calendar-task-badge"
-                          style={{
-                            backgroundColor: `${statusColor}14`,
-                            color: statusColor,
-                            borderColor: `${statusColor}33`,
-                          }}
-                          title={`${task.customerName} - ${task.product} (${task.status})`}
-                        >
-                          {task.customerName}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })}
+                  return (
+                    <div
+                      key={`${dayStr}-${idx}`}
+                      className={`calendar-day ${!isCurrentMonth ? 'outside-month' : ''} ${isToday ? 'today-day' : ''} ${isDragOver ? 'drag-over' : ''}`}
+                      onDragOver={(e) => handleDragOver(e, dayStr)}
+                      onDragLeave={handleDragLeave}
+                      onDrop={(e) => handleDrop(e, dayStr)}
+                    >
+                      <div className="calendar-day-number">{date.getDate()}</div>
+                      <div className="calendar-day-tasks">
+                        {dayTasks.map(task => {
+                          const statusColor = DATA_CONFIG.getStatusColor(task.status);
+                          return (
+                            <div
+                              key={task.id}
+                              draggable
+                              onDragStart={(e) => handleDragStart(e, task.id)}
+                              onClick={() => setEditId(task.id)}
+                              className="calendar-task-badge"
+                              style={{
+                                backgroundColor: `${statusColor}14`,
+                                color: statusColor,
+                                borderColor: `${statusColor}33`,
+                              }}
+                              title={`${task.customerName} - ${task.product} (${task.status})`}
+                            >
+                              {task.customerName}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         </div>
       )}

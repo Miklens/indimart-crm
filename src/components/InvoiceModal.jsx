@@ -366,6 +366,37 @@ export default function InvoiceModal(props) {
         filename: `Invoice_${safeFile}.pdf`,
         backgroundColor: '#ffffff',
         orientation: 'portrait',
+        margin: [6, 6, 6, 6],
+        html2canvasOptions: {
+          width: 748,
+          windowWidth: 748,
+          scrollX: 0,
+          scrollY: 0,
+          onclone: (clonedDoc) => {
+            const root = clonedDoc.getElementById('printRoot');
+            if (root) {
+              root.style.width = '748px';
+              root.style.maxWidth = '748px';
+              root.style.margin = '0';
+              root.style.padding = '0';
+              root.style.maxHeight = 'none';
+              root.style.overflow = 'visible';
+              root.style.background = '#ffffff';
+              root.querySelectorAll('.no-print').forEach(el => el.remove());
+              const pages = root.querySelectorAll('#invoiceContent, #invoiceContentPage2');
+              pages.forEach((pg, idx) => {
+                pg.style.width = '100%';
+                pg.style.maxWidth = '748px';
+                pg.style.minHeight = 'auto';
+                pg.style.margin = '0';
+                pg.style.padding = '12px 14px';
+                pg.style.boxShadow = 'none';
+                pg.style.boxSizing = 'border-box';
+                pg.style.pageBreakAfter = idx < pages.length - 1 ? 'always' : 'auto';
+              });
+            }
+          },
+        },
       });
       showBanner(`📄 Invoice_${safeFile}.pdf downloaded!`, 'success');
     } catch (e) {
@@ -396,30 +427,55 @@ export default function InvoiceModal(props) {
     const styleEl = doc.createElement('style');
     styleEl.textContent = `
       *, *::before, *::after { box-sizing: border-box; }
-      html, body { margin: 0; padding: 0; background: #fff; color: #000;
-        font-family: Arial, Helvetica, sans-serif; font-size: 10pt; }
+      html, body {
+        margin: 0 !important; padding: 0 !important; width: 100% !important;
+        background: #fff !important; color: #000 !important;
+        font-family: Arial, Helvetica, sans-serif; font-size: 9.5pt;
+      }
       .no-print { display: none !important; }
-      #printRoot { padding: 0; }
+      #printRoot {
+        margin: 0 !important; padding: 0 !important; width: 100% !important;
+        max-height: none !important; overflow: visible !important;
+        background: #fff !important;
+      }
       table { border-collapse: collapse; width: 100%; }
-      td, th { padding: 3px 5px; }
+      td, th { padding: 3px 5px; word-break: break-word; }
       #invoiceContent, #invoiceContentPage2 {
-        width: 210mm; margin: 0 auto; background: #fff !important;
-        box-shadow: none !important; color: #000 !important;
+        width: 100% !important; max-width: 198mm !important;
+        min-height: 0 !important; height: auto !important;
+        margin: 0 auto !important; padding: 4mm !important;
+        background: #fff !important; box-shadow: none !important; color: #000 !important;
         -webkit-print-color-adjust: exact !important;
         print-color-adjust: exact !important;
       }
       #invoiceContent *, #invoiceContentPage2 * { color: #000 !important; }
       .grand-total-row { background: #f8fafc !important; font-weight: bold; }
-      @page { margin: 8mm; size: A4; }
+      @page { margin: 6mm; size: A4 portrait; }
       @media print {
-        #invoiceContent, #invoiceContentPage2 { margin: 0 !important; }
+        html, body { margin: 0 !important; padding: 0 !important; width: 100% !important; }
+        #printRoot { margin: 0 !important; padding: 0 !important; width: 100% !important; }
+        #invoiceContent, #invoiceContentPage2 {
+          width: 100% !important; max-width: 198mm !important;
+          margin: 0 !important; padding: 3mm !important;
+        }
         [contenteditable] { cursor: default !important; border: none !important; outline: none !important; }
       }
     `;
     doc.head.appendChild(styleEl);
 
     const imported = doc.importNode(src, true);
-    imported.querySelectorAll('script, iframe, object, embed').forEach(el => el.remove());
+    imported.querySelectorAll('script, iframe, object, embed, .no-print').forEach(el => el.remove());
+    imported.style.cssText = 'margin:0;padding:0;width:100%;max-height:none;overflow:visible;background:#fff;';
+    const pages = imported.querySelectorAll('#invoiceContent, #invoiceContentPage2');
+    pages.forEach((pg, idx) => {
+      pg.style.width = '100%';
+      pg.style.maxWidth = '198mm';
+      pg.style.minHeight = '0';
+      pg.style.margin = '0 auto';
+      pg.style.padding = '4mm';
+      pg.style.boxShadow = 'none';
+      pg.style.pageBreakAfter = idx < pages.length - 1 ? 'always' : 'auto';
+    });
     doc.body.appendChild(imported);
 
     win.focus();
@@ -522,7 +578,7 @@ export default function InvoiceModal(props) {
       id={pageNum === 1 ? 'invoiceContent' : 'invoiceContentPage2'}
       contentEditable={editMode ? 'true' : undefined}
       suppressContentEditableWarning
-      style={{ width: '210mm', minHeight: '297mm', padding: '10mm 12mm', background: 'white', margin: '2rem auto', color: 'black', fontFamily: 'Arial, sans-serif', boxShadow: editMode ? '0 0 0 3px #f59e0b, 0 10px 30px rgba(0,0,0,0.2)' : '0 10px 30px rgba(0,0,0,0.2)', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', fontSize: '8.5pt', pageBreakAfter: 'always' }}
+      style={{ width: '210mm', minHeight: '297mm', padding: '10mm 12mm', background: 'white', margin: '2rem auto', color: 'black', fontFamily: 'Arial, sans-serif', boxShadow: editMode ? '0 0 0 3px #f59e0b, 0 10px 30px rgba(0,0,0,0.2)' : '0 10px 30px rgba(0,0,0,0.2)', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', fontSize: '8.5pt', pageBreakAfter: pageNum < totalPages ? 'always' : 'auto' }}
     >
       <style>{`
         [contenteditable='true']:focus { background: rgba(255,255,100,0.35) !important; outline: 1px dashed #f59e0b; }
@@ -839,7 +895,7 @@ export default function InvoiceModal(props) {
           <button className="btn-icon" onClick={onClose}><X size={18} /></button>
         </div>
 
-        <div id="printRoot" style={{ padding: '1rem', overflowY: 'auto', maxHeight: 'calc(95vh - 56px)', WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }}>
+        <div id="printRoot" style={{ padding: '1rem', overflow: 'auto', maxHeight: 'calc(95vh - 56px)', WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }}>
           {selectedVersionIdx < allVersions.length - 1 && (
             <div className="no-print" style={{ background: 'rgba(245, 158, 11, 0.15)', border: '1px solid rgba(245, 158, 11, 0.4)', color: '#f59e0b', padding: '0.5rem 0.85rem', borderRadius: '0.5rem', fontSize: '0.78rem', marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
               <span>⚠️ You are viewing historical version <strong>v{allVersions[selectedVersionIdx]?.version || selectedVersionIdx + 1}</strong>. Editing and saving will create a new version (v{allVersions.length + 1}).</span>

@@ -29,6 +29,8 @@ export async function exportElementToPdf(element, {
   filename = `IndiaMART_Export_${new Date().toISOString().split('T')[0]}.pdf`,
   backgroundColor,
   orientation = 'landscape',
+  margin = [8, 8, 8, 8],
+  html2canvasOptions = {},
 } = {}) {
   if (!element) {
     throw new Error('Nothing to export.');
@@ -36,10 +38,10 @@ export async function exportElementToPdf(element, {
   const activeTheme = document.documentElement.getAttribute('data-theme') || 'dark';
   const resolvedBg = backgroundColor || (activeTheme === 'light' ? '#f8fafc' : '#070d18');
   await html2pdf().set({
-    margin: [8, 8, 8, 8],
+    margin,
     filename,
     image: { type: 'jpeg', quality: 0.96 },
-    html2canvas: { scale: 2, useCORS: true, backgroundColor: resolvedBg },
+    html2canvas: { scale: 2, useCORS: true, backgroundColor: resolvedBg, ...html2canvasOptions },
     jsPDF: { unit: 'mm', format: 'a4', orientation },
     pagebreak: { mode: ['avoid-all', 'css'] },
   }).from(element).save();

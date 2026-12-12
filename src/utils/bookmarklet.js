@@ -50,7 +50,26 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
     
     var oldPanel = document.getElementById('indimart-sync-panel');
     if (oldPanel) { oldPanel.remove(); }
-    
+
+    function isLeadManagerPage() {
+      var host = String(window.location.hostname || '').toLowerCase();
+      var path = String(window.location.pathname || '').toLowerCase();
+      var title = String(document.title || '').toLowerCase();
+      if (host.indexOf('seller.indiamart.com') === -1) return false;
+      var blockedPaths = ['/bltxn', '/buylead', '/buyleads', '/consumed', '/product', '/invoice', '/companyprofile', '/settings', '/dashboard', '/catalog', '/tender'];
+      for (var bp = 0; bp < blockedPaths.length; bp++) {
+        if (path.indexOf(blockedPaths[bp]) !== -1) return false;
+      }
+      var isMsgUrl = path.indexOf('/messagecentre') !== -1 || path.indexOf('/messages') !== -1 || path.indexOf('/leadmanager') !== -1;
+      if (!isMsgUrl && (title.indexOf('buylead') !== -1 || title.indexOf('buy lead') !== -1)) return false;
+      return isMsgUrl;
+    }
+
+    if (!isLeadManagerPage()) {
+      alert('Sync is only enabled on the IndiaMART Lead Manager tab (seller.indiamart.com/messagecentre). Please open Lead Manager first.');
+      return;
+    }
+
     var panel = document.createElement('div');
     panel.id = 'indimart-sync-panel';
     panel.style.cssText = 'position:fixed; top:24px; right:24px; width:380px; z-index:9999999; background:rgba(15,23,42,0.96); color:#f8fafc; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; border:1px solid #334155; border-radius:14px; box-shadow:0 25px 50px -12px rgba(0,0,0,0.6), 0 0 0 1px rgba(255,255,255,0.05); padding:18px; box-sizing:border-box; backdrop-filter:blur(16px); user-select:none;';
@@ -174,9 +193,34 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
     document.getElementById('preset-7d').onclick = function() { startInput.value = past7Str; endInput.value = todayStr; };
     document.getElementById('preset-30d').onclick = function() { startInput.value = past30Str; endInput.value = todayStr; };
     document.getElementById('preset-all').onclick = function() { startInput.value = ''; endInput.value = todayStr; };
-    document.getElementById('close-sync-panel').onclick = function() { panel.remove(); };
+
+    var routeGuardTimer = setInterval(function() {
+      if (!document.getElementById('indimart-sync-panel')) {
+        clearInterval(routeGuardTimer);
+        return;
+      }
+      var scanBtn = document.getElementById('start-sync-btn');
+      if (!scanBtn) return;
+      if (!isLeadManagerPage()) {
+        if (!scanBtn.disabled) {
+          scanBtn.disabled = true;
+          scanBtn.style.opacity = '0.5';
+          scanBtn.innerHTML = '<span>⚠️</span> Switch to Lead Manager Tab to Sync';
+        }
+      } else if (scanBtn.innerText.indexOf('Switch to Lead Manager') !== -1) {
+        scanBtn.disabled = false;
+        scanBtn.style.opacity = '1';
+        scanBtn.innerHTML = '<span>⚡</span> Scan & Sync Leads';
+      }
+    }, 800);
+
+    document.getElementById('close-sync-panel').onclick = function() {
+      clearInterval(routeGuardTimer);
+      panel.remove();
+    };
 
     function findContactCards() {
+      if (!isLeadManagerPage()) return [];
       var selectorGroups = [
         '.lftcntctnew',
         '.lftcntct',
@@ -499,12 +543,20 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
     };
 
     document.getElementById('start-sync-btn').onclick = async function() {
+      var statusDiv = document.getElementById('sync-status');
+      if (!isLeadManagerPage()) {
+        if (statusDiv) {
+          statusDiv.style.display = 'block';
+          statusDiv.innerHTML = '<span style="color:#ef4444; font-weight:700;">⛔ Scan blocked: You are not on the IndiaMART Lead Manager tab (/messagecentre).</span><br>';
+        }
+        return;
+      }
+
       var btn = document.getElementById('start-sync-btn');
       btn.disabled = true;
       btn.style.opacity = '0.7';
       btn.innerHTML = '<span>⏳</span> Scanning Leads...';
 
-      var statusDiv = document.getElementById('sync-status');
       var statsGrid = document.getElementById('sync-stats-grid');
       var progBarContainer = document.getElementById('sync-progress-bar-container');
       var progBar = document.getElementById('sync-progress-bar');
@@ -551,10 +603,19 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
       var reachedDateLimit = false;
 
       while (scrollAttempts < 500 && !reachedDateLimit) {
+        if (!isLeadManagerPage()) {
+          if (statusDiv) { statusDiv.innerHTML += '<span style="color:#ef4444; font-weight:700;">[STOP] Left Lead Manager tab (e.g. switched to BuyLeads). Stopping scan safely.</span><br>'; }
+          break;
+        }
         var visibleCards = findContactCards();
         var newProcessedInRound = 0;
 
         for (var i = 0; i < visibleCards.length; i++) {
+          if (!isLeadManagerPage()) {
+            reachedDateLimit = true;
+            if (statusDiv) { statusDiv.innerHTML += '<span style="color:#ef4444; font-weight:700;">[STOP] Left Lead Manager tab. Stopping scan safely.</span><br>'; }
+            break;
+          }
           var card = visibleCards[i];
           var cardText = card.innerText || '';
           var lines = cardText.split('\\n').map(function(l) { return l.trim(); }).filter(function(l) { return l.length > 0; });

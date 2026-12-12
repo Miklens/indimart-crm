@@ -1176,20 +1176,27 @@ function handleBookmarkletSyncLeads_(body) {
 
   const results = [];
   try {
+    // Load live Firestore + Sheet leads so stale bookmarklets NEVER create duplicates (e.g. IM568 + IM569)
+    const existingState = loadExistingLeadsState_(ss, cfg, authHeaders);
+    const existingLeads = existingState.leads || [];
+    const existingById = {};
+    existingLeads.forEach(ex => { if (ex && ex.id) existingById[ex.id] = ex; });
+    let nextIdNum = existingState.nextIdNum || 1;
+
     for (let i = 0; i < items.length; i++) {
       const l = items[i];
-      const docId = String(l && l.id || '').trim();
+      const requestedId = String(l && l.id || '').trim();
       const customerName = String(l && l.customerName || '').trim();
-      if (!/^[A-Za-z0-9_-]{1,64}$/.test(docId) || !customerName) {
-        results.push({ id: docId || 'unknown', ok: false, error: 'Invalid lead id or customerName' });
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(requestedId) || !customerName) {
+        results.push({ id: requestedId || 'unknown', ok: false, error: 'Invalid lead id or customerName' });
         continue;
       }
 
-      const payload = {
-        id: docId,
+      const incomingCandidate = {
+        id: requestedId,
         date: String(l.date || ''),
         customerName: customerName.slice(0, 140),
-        contact: normalizeIndianMobile_(l.contact) || String(l.contact || '').slice(0, 32),
+        contact: normalizeContactAny_(l.contact) || normalizeIndianMobile_(l.contact) || String(l.contact || '').slice(0, 32),
         product: String(l.product || 'IndiaMART Enquiry').slice(0, 200),
         status: String(l.status || 'New Enquiry').slice(0, 60),
         followUpDate: String(l.followUpDate || '').slice(0, 32),
@@ -1204,13 +1211,66 @@ function handleBookmarkletSyncLeads_(body) {
         updatedAt: new Date().toISOString()
       };
 
-      const updateFields = l.isExisting
-        ? ['id', 'date', 'customerName', 'contact', 'city', 'state', 'source', 'timestamp', 'updatedAt']
-        : null;
-      const fsRes = pushLeadToFirestore_(cfg, payload, authHeaders, updateFields);
+      const matchedExisting = (l.isExisting && existingById[requestedId])
+        ? existingById[requestedId]
+        : findDuplicateLead_(existingLeads, incomingCandidate);
+
+      if (matchedExisting) {
+        const bestName = !isGenericName_(matchedExisting.customerName)
+          ? matchedExisting.customerName
+          : (!isGenericName_(incomingCandidate.customerName) ? incomingCandidate.customerName : (matchedExisting.customerName || incomingCandidate.customerName));
+        const bestCity = matchedExisting.city || incomingCandidate.city || '';
+        const bestState = matchedExisting.state || incomingCandidate.state || '';
+        const mergedPayload = Object.assign({}, incomingCandidate, {
+          id: matchedExisting.id,
+          customerName: bestName,
+          contact: normalizeContactAny_(matchedExisting.contact) ? matchedExisting.contact : incomingCandidate.contact,
+          city: bestCity,
+          state: bestState,
+        });
+        const updateFields = ['id', 'date', 'customerName', 'contact', 'city', 'state', 'source', 'timestamp', 'updatedAt'];
+        const fsRes = pushLeadToFirestore_(cfg, mergedPayload, authHeaders, updateFields);
+        if (fsRes.ok) {
+          matchedExisting.customerName = bestName;
+          matchedExisting.city = bestCity;
+          matchedExisting.state = bestState;
+          matchedExisting.date = incomingCandidate.date || matchedExisting.date;
+          matchedExisting.timestamp = incomingCandidate.timestamp || matchedExisting.timestamp;
+          results.push({ id: matchedExisting.id, ok: true, deduped: true });
+        } else {
+          results.push({ id: matchedExisting.id, ok: false, code: fsRes.code, error: 'Firestore HTTP ' + fsRes.code });
+        }
+        continue;
+      }
+
+      // Truly new lead: ensure collision-free ID on server
+      const docId = existingById[requestedId]
+        ? ('IM' + String(nextIdNum++).padStart(3, '0'))
+        : requestedId;
+      const numMatch = docId.match(/^IM(\d+)$/);
+      if (numMatch) {
+        const nVal = parseInt(numMatch[1], 10);
+        if (!isNaN(nVal) && nVal >= nextIdNum) nextIdNum = nVal + 1;
+      }
+      const payload = Object.assign({}, incomingCandidate, { id: docId });
+      const fsRes = pushLeadToFirestore_(cfg, payload, authHeaders, null);
       if (fsRes.ok) {
-        if (!l.isExisting) appendLeadToSheet_(ss, payload);
-        results.push({ id: docId, ok: true });
+        appendLeadToSheet_(ss, payload);
+        const tracked = {
+          id: docId,
+          customerName: payload.customerName,
+          date: payload.date,
+          contact: normalizeContactAny_(payload.contact) || payload.contact,
+          product: payload.product,
+          status: payload.status,
+          city: payload.city,
+          state: payload.state,
+          remarks: payload.remarks,
+          timestamp: payload.timestamp
+        };
+        existingLeads.push(tracked);
+        existingById[docId] = tracked;
+        results.push({ id: docId, ok: true, deduped: false });
       } else {
         results.push({ id: docId, ok: false, code: fsRes.code, error: 'Firestore HTTP ' + fsRes.code });
       }
@@ -1379,79 +1439,87 @@ function getSettingsData(ss, name) {
 }
 
 function syncAll(data) {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-
-  // Helpers for natural alphanumeric sorting
-  const naturalSortAsc = (key) => (a, b) => {
-    return String(a[key] || '').localeCompare(String(b[key] || ''), undefined, { numeric: true, sensitivity: 'base' });
-  };
-  const naturalSortDesc = (key) => (a, b) => {
-    return String(b[key] || '').localeCompare(String(a[key] || ''), undefined, { numeric: true, sensitivity: 'base' });
-  };
-
-  // Sync Leads (Sorted by ID descending - newest first)
-  if (data.leads) {
-    const sortedLeads = data.leads.slice().sort(naturalSortDesc('id'));
-    updateSheet(ss, SHEET_NAMES.LEADS, sortedLeads, [
-      'id', 'date', 'customerName', 'contact', 'gst', 'product', 'city', 'state',
-      'status', 'paymentStatus', 'paymentReceivedAmount', 'transactionId', 'orderValue',
-      'dispatchDate', 'dispatchMethod', 'trackingId', 'materialReachedDate',
-      'followUpDate', 'lostReason', 'remarks', 'customerFeedback', 'customerRating',
-      'source', 'timestamp', 'history', 'productList', 'updatedAt'
-    ], '#1a73e8');
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) {
+    return { success: false, error: 'Another backup sync is already running.' };
   }
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
 
-  // Sync Products (Sorted by ID ascending)
-  if (data.products) {
-    const sortedProducts = data.products.slice().sort(naturalSortAsc('id'));
-    updateSheet(ss, SHEET_NAMES.PRODUCTS, sortedProducts, ['id', 'name', 'price', 'hsn', 'gst', 'unit', 'category', 'updatedAt'], '#34a853');
+    // Helpers for natural alphanumeric sorting
+    const naturalSortAsc = (key) => (a, b) => {
+      return String(a[key] || '').localeCompare(String(b[key] || ''), undefined, { numeric: true, sensitivity: 'base' });
+    };
+    const naturalSortDesc = (key) => (a, b) => {
+      return String(b[key] || '').localeCompare(String(a[key] || ''), undefined, { numeric: true, sensitivity: 'base' });
+    };
+
+    // Sync Leads (Sorted by ID descending - newest first)
+    if (data.leads) {
+      const sortedLeads = data.leads.slice().sort(naturalSortDesc('id'));
+      updateSheet(ss, SHEET_NAMES.LEADS, sortedLeads, [
+        'id', 'date', 'customerName', 'contact', 'gst', 'product', 'city', 'state',
+        'status', 'paymentStatus', 'paymentReceivedAmount', 'transactionId', 'orderValue',
+        'dispatchDate', 'dispatchMethod', 'trackingId', 'materialReachedDate',
+        'followUpDate', 'lostReason', 'remarks', 'customerFeedback', 'customerRating',
+        'source', 'timestamp', 'history', 'productList', 'updatedAt'
+      ], '#1a73e8');
+    }
+
+    // Sync Products (Sorted by ID ascending)
+    if (data.products) {
+      const sortedProducts = data.products.slice().sort(naturalSortAsc('id'));
+      updateSheet(ss, SHEET_NAMES.PRODUCTS, sortedProducts, ['id', 'name', 'price', 'hsn', 'gst', 'unit', 'category', 'updatedAt'], '#34a853');
+    }
+
+    // Sync Settings (preserve/update Firebase sync properties automatically if provided)
+    const fbCfg = data.firebaseConfig || {};
+    const fbProj = String(fbCfg.projectId || (data.settings && data.settings.firebaseProjectId) || '').trim();
+    const fbKey = String(fbCfg.apiKey || (data.settings && data.settings.firebaseApiKey) || '').trim();
+    const fbMob = String((data.settings && data.settings.mobile) || '').trim();
+    if (fbProj || fbKey || fbMob) {
+      configureGmailSync(fbProj, fbMob, fbKey);
+    }
+
+    if (data.settings) {
+      const settingsSheet = ss.getSheetByName(SHEET_NAMES.SETTINGS);
+      const mergedSettings = Object.assign({}, data.settings);
+      const savedCfg = getGmailSyncConfig_();
+      if (!mergedSettings.firebaseProjectId && savedCfg.projectId) mergedSettings.firebaseProjectId = savedCfg.projectId;
+      if (!mergedSettings.firebaseApiKey && savedCfg.apiKey) mergedSettings.firebaseApiKey = savedCfg.apiKey;
+      settingsSheet.clearContents();
+      settingsSheet.getRange(1, 1, 1, 2).setValues([['key', 'value']]);
+      settingsSheet.getRange(1, 1, 1, 2)
+        .setBackground('#fbbc04').setFontColor('#000000').setFontWeight('bold');
+      const rows = Object.entries(mergedSettings).map(([k, v]) => {
+        return [k, safeCellValue(v)];
+      });
+      // Sort settings keys alphabetically ascending
+      rows.sort((a, b) => a[0].localeCompare(b[0]));
+      if (rows.length > 0) settingsSheet.getRange(2, 1, rows.length, 2).setValues(rows);
+    }
+
+    // Sync Invoices (Sorted by invoiceNumber descending - newest first)
+    if (data.invoices) {
+      const sortedInvoices = data.invoices.slice().sort(naturalSortDesc('invoiceNumber'));
+      updateSheet(ss, SHEET_NAMES.INVOICES, sortedInvoices, [
+        'id', 'invoiceNumber', 'invoiceDate', 'customerName', 'customerContact',
+        'customerGst', 'customerCity', 'customerState', 'leadId', 'items',
+        'totalAmount', 'otherCharges', 'roundOff', 'receivedAmount', 'paymentStatus', 'status', 'versions', 'latestVersion', 'createdAt', 'updatedAt'
+      ], '#9334e6');
+    }
+
+    // Sync Templates (Sorted by ID ascending)
+    if (data.templates) {
+      const sortedTemplates = data.templates.slice().sort(naturalSortAsc('id'));
+      updateSheet(ss, SHEET_NAMES.TEMPLATES, sortedTemplates, ['id', 'name', 'content', 'category', 'updatedAt'], '#ff5722');
+    }
+
+    logAction('FULL_SYNC', 'all', '', `Synced all data points`);
+    return { success: true };
+  } finally {
+    try { lock.releaseLock(); } catch (e) { }
   }
-
-  // Sync Settings (preserve/update Firebase sync properties automatically if provided)
-  const fbCfg = data.firebaseConfig || {};
-  const fbProj = String(fbCfg.projectId || (data.settings && data.settings.firebaseProjectId) || '').trim();
-  const fbKey = String(fbCfg.apiKey || (data.settings && data.settings.firebaseApiKey) || '').trim();
-  const fbMob = String((data.settings && data.settings.mobile) || '').trim();
-  if (fbProj || fbKey || fbMob) {
-    configureGmailSync(fbProj, fbMob, fbKey);
-  }
-
-  if (data.settings) {
-    const settingsSheet = ss.getSheetByName(SHEET_NAMES.SETTINGS);
-    const mergedSettings = Object.assign({}, data.settings);
-    const savedCfg = getGmailSyncConfig_();
-    if (!mergedSettings.firebaseProjectId && savedCfg.projectId) mergedSettings.firebaseProjectId = savedCfg.projectId;
-    if (!mergedSettings.firebaseApiKey && savedCfg.apiKey) mergedSettings.firebaseApiKey = savedCfg.apiKey;
-    settingsSheet.clearContents();
-    settingsSheet.getRange(1, 1, 1, 2).setValues([['key', 'value']]);
-    settingsSheet.getRange(1, 1, 1, 2)
-      .setBackground('#fbbc04').setFontColor('#000000').setFontWeight('bold');
-    const rows = Object.entries(mergedSettings).map(([k, v]) => {
-      return [k, safeCellValue(v)];
-    });
-    // Sort settings keys alphabetically ascending
-    rows.sort((a, b) => a[0].localeCompare(b[0]));
-    if (rows.length > 0) settingsSheet.getRange(2, 1, rows.length, 2).setValues(rows);
-  }
-
-  // Sync Invoices (Sorted by invoiceNumber descending - newest first)
-  if (data.invoices) {
-    const sortedInvoices = data.invoices.slice().sort(naturalSortDesc('invoiceNumber'));
-    updateSheet(ss, SHEET_NAMES.INVOICES, sortedInvoices, [
-      'id', 'invoiceNumber', 'invoiceDate', 'customerName', 'customerContact',
-      'customerGst', 'customerCity', 'customerState', 'leadId', 'items',
-      'totalAmount', 'otherCharges', 'roundOff', 'receivedAmount', 'paymentStatus', 'status', 'versions', 'latestVersion', 'createdAt', 'updatedAt'
-    ], '#9334e6');
-  }
-
-  // Sync Templates (Sorted by ID ascending)
-  if (data.templates) {
-    const sortedTemplates = data.templates.slice().sort(naturalSortAsc('id'));
-    updateSheet(ss, SHEET_NAMES.TEMPLATES, sortedTemplates, ['id', 'name', 'content', 'category', 'updatedAt'], '#ff5722');
-  }
-
-  logAction('FULL_SYNC', 'all', '', `Synced all data points`);
-  return { success: true };
 }
 
 function safeCellValue(val) {
@@ -1511,8 +1579,12 @@ const GMAIL_SUBJECT_FILTER = '(subject:"Enquiry" OR subject:"BuyLead" OR subject
 const GMAIL_SYNC_QUERY = GMAIL_SENDER_FILTER + ' ' + GMAIL_SUBJECT_FILTER + ' -label:CRM-Synced newer_than:14d';
 const GMAIL_RECHECK_LABELED_QUERY = GMAIL_SENDER_FILTER + ' ' + GMAIL_SUBJECT_FILTER + ' label:CRM-Synced newer_than:3d';
 const GMAIL_MAX_THREADS_PER_RUN = 30;
-const GMAIL_MAX_PROCESSED_IDS = 300;
-const DUPLICATE_WINDOW_MS = 48 * 60 * 60 * 1000;
+const GMAIL_PROCESSED_CHUNK_SIZE = 250;
+const GMAIL_PROCESSED_CHUNK_COUNT = 4; // Up to 1,000 IDs within Apps Script 9 KB/property limit
+const GMAIL_MAX_PROCESSED_IDS = GMAIL_PROCESSED_CHUNK_SIZE * GMAIL_PROCESSED_CHUNK_COUNT;
+const DUPLICATE_WINDOW_MS = 72 * 60 * 60 * 1000;
+const ACTIVE_GENERIC_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
+const PRODUCT_DEDUP_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
 /**
  * Store Firebase & Seller config in Script Properties (not hardcoded).
@@ -1630,13 +1702,23 @@ function ensureGmailSyncTrigger_() {
 
 function loadProcessedGmailMsgIds_() {
   try {
-    const raw = PropertiesService.getScriptProperties().getProperty('GMAIL_PROCESSED_MSG_IDS');
-    if (!raw) return { list: [], set: {} };
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return { list: [], set: {} };
+    const props = PropertiesService.getScriptProperties();
+    const list = [];
     const set = {};
-    parsed.forEach(id => { if (id) set[id] = true; });
-    return { list: parsed, set: set };
+    for (let i = 0; i < GMAIL_PROCESSED_CHUNK_COUNT; i++) {
+      const key = i === 0 ? 'GMAIL_PROCESSED_MSG_IDS' : 'GMAIL_PROCESSED_MSG_IDS_' + i;
+      const raw = props.getProperty(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) continue;
+      parsed.forEach(id => {
+        if (id && !set[id]) {
+          set[id] = true;
+          list.push(id);
+        }
+      });
+    }
+    return { list: list.slice(-GMAIL_MAX_PROCESSED_IDS), set: set };
   } catch (e) {
     return { list: [], set: {} };
   }
@@ -1644,8 +1726,17 @@ function loadProcessedGmailMsgIds_() {
 
 function saveProcessedGmailMsgIds_(list) {
   try {
+    const props = PropertiesService.getScriptProperties();
     const trimmed = list.slice(-GMAIL_MAX_PROCESSED_IDS);
-    PropertiesService.getScriptProperties().setProperty('GMAIL_PROCESSED_MSG_IDS', JSON.stringify(trimmed));
+    for (let i = 0; i < GMAIL_PROCESSED_CHUNK_COUNT; i++) {
+      const key = i === 0 ? 'GMAIL_PROCESSED_MSG_IDS' : 'GMAIL_PROCESSED_MSG_IDS_' + i;
+      const slice = trimmed.slice(i * GMAIL_PROCESSED_CHUNK_SIZE, (i + 1) * GMAIL_PROCESSED_CHUNK_SIZE);
+      if (slice.length > 0) {
+        props.setProperty(key, JSON.stringify(slice));
+      } else {
+        props.deleteProperty(key);
+      }
+    }
   } catch (e) {
     Logger.log('saveProcessedGmailMsgIds_ error: ' + e.message);
   }
@@ -1740,11 +1831,13 @@ function syncIndiaMartGmailLeads(fallbackIdToken) {
 
         const dupLead = findDuplicateLead_(existingLeads, parsed.lead);
         if (dupLead) {
+          // Enrich placeholder fields if Gmail email has real buyer details missing on existing lead
+          const enrichRes = enrichExistingLeadOnDup_(cfg, dupLead, parsed.lead, authHeaders);
           skipped++;
           processedState.set[msgId] = true;
           processedState.list.push(msgId);
           processedListChanged = true;
-          logAction('SKIPPED', dupLead.id || 'duplicate', '', 'Duplicate lead (' + parsed.lead.contact + ' / ' + parsed.lead.product + ')');
+          logAction('SKIPPED', dupLead.id || 'duplicate', '', (enrichRes ? 'Enriched & deduped ' : 'Duplicate lead ') + '(' + parsed.lead.contact + ' / ' + parsed.lead.product + ')');
           details.push({ status: 'SKIPPED', reason: 'Duplicate of ' + (dupLead.id || 'existing lead'), contact: parsed.lead.contact });
           continue;
         }
@@ -1768,9 +1861,14 @@ function syncIndiaMartGmailLeads(fallbackIdToken) {
         appendLeadToSheet_(ss, leadPayload);
         existingLeads.push({
           id: leadPayload.id,
+          customerName: leadPayload.customerName,
           date: leadPayload.date,
-          contact: leadPayload.contact,
+          contact: normalizeContactAny_(leadPayload.contact) || leadPayload.contact,
           product: leadPayload.product,
+          status: leadPayload.status,
+          city: leadPayload.city,
+          state: leadPayload.state,
+          orderValue: leadPayload.orderValue,
           remarks: leadPayload.remarks,
           timestamp: leadPayload.timestamp
         });
@@ -2225,9 +2323,14 @@ function loadExistingLeadsState_(ss, cfg, authHeaders) {
     trackId(l.id);
     byId[l.id] = {
       id: String(l.id),
+      customerName: String(l.customerName || ''),
       date: String(l.date || ''),
-      contact: normalizeIndianMobile_(l.contact) || String(l.contact || ''),
+      contact: normalizeContactAny_(l.contact) || String(l.contact || ''),
       product: String(l.product || ''),
+      status: String(l.status || 'New Enquiry'),
+      city: String(l.city || ''),
+      state: String(l.state || ''),
+      orderValue: Number(l.orderValue) || 0,
       remarks: String(l.remarks || ''),
       timestamp: parseLeadTs(l.timestamp, l.date)
     };
@@ -2262,9 +2365,14 @@ function loadExistingLeadsState_(ss, cfg, authHeaders) {
         trackId(docId);
         byId[docId] = {
           id: docId,
+          customerName: (fields.customerName && fields.customerName.stringValue) || '',
           date: docDate,
-          contact: normalizeIndianMobile_(fields.contact && fields.contact.stringValue) || (fields.contact && fields.contact.stringValue) || '',
+          contact: normalizeContactAny_(fields.contact && fields.contact.stringValue) || (fields.contact && fields.contact.stringValue) || '',
           product: (fields.product && fields.product.stringValue) || '',
+          status: (fields.status && fields.status.stringValue) || 'New Enquiry',
+          city: (fields.city && fields.city.stringValue) || '',
+          state: (fields.state && fields.state.stringValue) || '',
+          orderValue: Number((fields.orderValue && (fields.orderValue.doubleValue !== undefined ? fields.orderValue.doubleValue : fields.orderValue.integerValue)) || 0),
           remarks: (fields.remarks && fields.remarks.stringValue) || '',
           timestamp: parseLeadTs(fields.timestamp && (fields.timestamp.doubleValue || fields.timestamp.integerValue), docDate)
         };
@@ -2284,32 +2392,128 @@ function loadExistingLeadsState_(ss, cfg, authHeaders) {
   };
 }
 
+function normalizeContactAny_(raw) {
+  if (!raw) return '';
+  const indian = normalizeIndianMobile_(raw);
+  if (indian) return indian;
+  const digits = String(raw).replace(/[^0-9]/g, '');
+  if (!digits || /^0+$/.test(digits) || digits.length < 7) return '';
+  return digits;
+}
+
+function normalizeDateYmd_(raw) {
+  if (!raw) return '';
+  const s = String(raw).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const dmy = s.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/);
+  if (dmy) return dmy[3] + '-' + dmy[2] + '-' + dmy[1];
+  if (s.indexOf('T') !== -1) {
+    const p = s.split('T')[0];
+    if (/^\d{4}-\d{2}-\d{2}$/.test(p)) return p;
+  }
+  return '';
+}
+
+function isGenericName_(name) {
+  const n = String(name || '').trim().toLowerCase();
+  return !n || n === 'unknown buyer' || n === 'indiamart buyer' || n === 'buyer' || n === 'customer';
+}
+
+function isGenericProduct_(product) {
+  const clean = String(product || '').replace(/^\[NEW\]\s*/i, '').trim().toLowerCase();
+  return !clean || clean === 'indiamart enquiry' || clean === 'general enquiry';
+}
+
 function findDuplicateLead_(existingLeads, newLead) {
-  const newContact = normalizeIndianMobile_(newLead.contact);
+  const newContact = normalizeContactAny_(newLead.contact);
   const newProductNorm = String(newLead.product || '').replace(/^\[NEW\]\s*/i, '').trim().toLowerCase();
+  const newDateYmd = normalizeDateYmd_(newLead.date);
+  const newIsGenericProd = isGenericProduct_(newLead.product);
   const queryIdMatch = String(newLead.remarks || '').match(/Query ID:\s*([A-Z0-9\-]+)/i);
   const newQueryId = queryIdMatch ? queryIdMatch[1].toLowerCase() : '';
+  const emailMatch = String(newLead.remarks || '').match(/Email:\s*([a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,})/i);
+  const newEmail = emailMatch ? emailMatch[1].toLowerCase() : '';
 
   for (let i = 0; i < existingLeads.length; i++) {
     const ex = existingLeads[i];
     if (newQueryId && ex.remarks && ex.remarks.toLowerCase().indexOf(newQueryId) !== -1) {
       return ex;
     }
-    if (newContact && ex.contact === newContact) {
-      const sameDate = ex.date && newLead.date && ex.date === newLead.date;
-      const timeDiff = Math.abs((newLead.timestamp || 0) - (ex.timestamp || 0));
-      // Within 48 hours (or same calendar date), never create a duplicate lead for the same buyer mobile
-      // (prevents manual IM001 + Gmail alert, or reminder + enquiry, or catalog-named vs [NEW] duplicates)
+    const exDateYmd = normalizeDateYmd_(ex.date);
+    const sameDate = Boolean(exDateYmd && newDateYmd && exDateYmd === newDateYmd);
+    const timeDiff = Math.abs((newLead.timestamp || 0) - (ex.timestamp || 0));
+    const exContact = normalizeContactAny_(ex.contact);
+
+    if (newContact && exContact && exContact === newContact) {
+      // Within 72 hours or same normalized date: never create a duplicate lead for the same buyer phone
       if (sameDate || timeDiff <= DUPLICATE_WINDOW_MS) {
         return ex;
       }
+      // Open early-stage enquiry with a generic placeholder product within 14 days -> same active enquiry
+      const exIsGenericProd = isGenericProduct_(ex.product);
+      const isOpen = ['New Enquiry', 'Contacted', 'Requirement Discussed'].indexOf(ex.status || 'New Enquiry') !== -1;
+      if (isOpen && (newIsGenericProd || exIsGenericProd) && timeDiff <= ACTIVE_GENERIC_WINDOW_MS) {
+        return ex;
+      }
+      // Same normalized product enquiries from the same buyer within 30 days dedup
       const exProductNorm = String(ex.product || '').replace(/^\[NEW\]\s*/i, '').trim().toLowerCase();
-      if (exProductNorm === newProductNorm || newProductNorm === 'indiamart enquiry') {
+      if (timeDiff <= PRODUCT_DEDUP_WINDOW_MS && exProductNorm && newProductNorm && exProductNorm === newProductNorm) {
+        return ex;
+      }
+    } else if (!newContact && !exContact && newEmail && ex.remarks) {
+      // Email-only leads (without buyer phone): deduplicate within 72h window by extracted buyer email
+      if ((sameDate || timeDiff <= DUPLICATE_WINDOW_MS) && ex.remarks.toLowerCase().indexOf('email: ' + newEmail) !== -1) {
         return ex;
       }
     }
   }
   return null;
+}
+
+function enrichExistingLeadOnDup_(cfg, existingLead, incomingLead, authHeaders) {
+  if (!existingLead || !existingLead.id || !incomingLead) return false;
+  const patchFields = ['id'];
+  const patchPayload = { id: existingLead.id };
+  let changed = false;
+
+  if (isGenericName_(existingLead.customerName) && !isGenericName_(incomingLead.customerName)) {
+    patchPayload.customerName = incomingLead.customerName;
+    patchFields.push('customerName');
+    existingLead.customerName = incomingLead.customerName;
+    changed = true;
+  }
+  if (!existingLead.city && incomingLead.city) {
+    patchPayload.city = incomingLead.city;
+    patchFields.push('city');
+    existingLead.city = incomingLead.city;
+    changed = true;
+  }
+  if (!existingLead.state && incomingLead.state) {
+    patchPayload.state = incomingLead.state;
+    patchFields.push('state');
+    existingLead.state = incomingLead.state;
+    changed = true;
+  }
+  if (isGenericProduct_(existingLead.product) && !isGenericProduct_(incomingLead.product)) {
+    patchPayload.product = incomingLead.product;
+    patchFields.push('product');
+    existingLead.product = incomingLead.product;
+    if (Array.isArray(incomingLead.productList) && incomingLead.productList.length) {
+      patchPayload.productList = incomingLead.productList;
+      patchFields.push('productList');
+    }
+    if ((Number(existingLead.orderValue) || 0) <= 0 && (Number(incomingLead.orderValue) || 0) > 0) {
+      patchPayload.orderValue = incomingLead.orderValue;
+      patchFields.push('orderValue');
+    }
+    changed = true;
+  }
+
+  if (!changed) return false;
+  patchPayload.updatedAt = new Date().toISOString();
+  patchFields.push('updatedAt');
+  const res = pushLeadToFirestore_(cfg, patchPayload, authHeaders, patchFields);
+  return Boolean(res && res.ok);
 }
 
 function toFirestoreValue_(val) {

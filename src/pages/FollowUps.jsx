@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { Calendar, AlertCircle, MessageCircle, CheckCircle, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Calendar, AlertCircle, MessageCircle, CheckCircle, ChevronLeft, ChevronRight, Phone } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { DATA_CONFIG, normalizeDisplayDate, getWhatsAppLink } from '../utils/dataConfig';
+import { DATA_CONFIG, normalizeDisplayDate, getWhatsAppLink, getTelLink } from '../utils/dataConfig';
 import { safeOpenExternalUrl } from '../utils/security';
 import LeadModal from '../components/LeadModal';
 
@@ -205,6 +205,23 @@ export default function FollowUps() {
                     </div>
 
                     <div style={{ display: 'flex', gap: 6 }}>
+                      {getTelLink(task.contact) && (
+                        <a
+                          href={getTelLink(task.contact)}
+                          style={{
+                            background: 'rgba(59, 130, 246, 0.14)',
+                            border: '1px solid rgba(59, 130, 246, 0.35)',
+                            color: '#60a5fa',
+                            width: 36, height: 36,
+                            borderRadius: '50%',
+                            display: 'flex', alignItems: 'center', justifyContent: 'center',
+                            textDecoration: 'none',
+                          }}
+                          title="Call"
+                        >
+                          <Phone size={16} />
+                        </a>
+                      )}
                       {task.contact && (
                         <button 
                           onClick={() => safeOpenExternalUrl(getWhatsAppLink(task.contact, `Hello ${task.customerName}, following up regarding your enquiry...`))}
@@ -333,6 +350,11 @@ export default function FollowUps() {
                       <td style={{ fontSize: '0.83rem' }}>{task.product}</td>
                       <td>
                         <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                          {getTelLink(task.contact) && (
+                            <a className="btn-icon" style={{ color: '#60a5fa', textDecoration: 'none' }} title="Call" href={getTelLink(task.contact)}>
+                              <Phone size={14} />
+                            </a>
+                          )}
                           <button className="btn-icon" style={{ color: '#25d366' }} title="WhatsApp" onClick={() => safeOpenExternalUrl(getWhatsAppLink(task.contact))}>
                             <MessageCircle size={14} />
                           </button>

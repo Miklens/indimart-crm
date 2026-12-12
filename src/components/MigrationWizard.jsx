@@ -31,7 +31,7 @@ function CountBadge({ label, count, icon: Icon, color }) {
 }
 
 export default function MigrationWizard({ onClose }) {
-  const { leads, invoiceHistory, products, messageTemplates, companySettings, gsUrl } = useApp();
+  const { leads, invoiceHistory, products, messageTemplates, companySettings, gsUrl, gsApiSecret } = useApp();
   const [step, setStep] = useState(STEPS.SELECT);
   const [source, setSource] = useState('local'); // 'local' | 'sheets'
   const [migData, setMigData] = useState(null);
@@ -53,7 +53,7 @@ export default function MigrationWizard({ onClose }) {
       setStep(STEPS.MIGRATING);
       setProgress({ done: 0, total: 1, label: 'Pulling data from Google Sheets...' });
       try {
-        const res = await gsPullAll(gsUrl);
+        const res = await gsPullAll(gsUrl, gsApiSecret);
         const data = {
           leads: res.leads || [],
           invoices: (res.invoices || []).map(wrapInvoice),
@@ -234,10 +234,26 @@ export default function MigrationWizard({ onClose }) {
 
 function wrapInvoice(inv) {
   if (inv.versions?.length) return inv;
+  const ver = {
+    id: inv.id, invoiceNumber: inv.invoiceNumber, invoiceDate: inv.invoiceDate,
+    items: inv.items, totalAmount: inv.totalAmount, otherCharges: inv.otherCharges || 0,
+    roundOff: inv.roundOff || 0, status: inv.status, receivedAmount: inv.receivedAmount || 0,
+    paymentStatus: inv.paymentStatus || 'Pending', version: 1, createdAt: inv.createdAt,
+    consigneeName: inv.consigneeName || inv.customerName || '',
+    consigneeAddr: inv.consigneeAddr || '',
+    consigneeState: inv.consigneeState || inv.customerState || '',
+    consigneeMob: inv.consigneeMob || inv.customerContact || '',
+    consigneeGst: inv.consigneeGst || inv.customerGst || '-',
+  };
   return {
     invoiceNumber: inv.invoiceNumber, customerName: inv.customerName, customerContact: inv.customerContact,
     customerGst: inv.customerGst, customerCity: inv.customerCity, customerState: inv.customerState,
     leadId: inv.leadId, latestVersion: 1, createdAt: inv.createdAt, updatedAt: inv.updatedAt,
-    versions: [{ id: inv.id, invoiceNumber: inv.invoiceNumber, invoiceDate: inv.invoiceDate, items: inv.items, totalAmount: inv.totalAmount, otherCharges: inv.otherCharges || 0, roundOff: inv.roundOff || 0, status: inv.status, receivedAmount: inv.receivedAmount || 0, paymentStatus: inv.paymentStatus || 'Pending', version: 1, createdAt: inv.createdAt }],
+    consigneeName: ver.consigneeName,
+    consigneeAddr: ver.consigneeAddr,
+    consigneeState: ver.consigneeState,
+    consigneeMob: ver.consigneeMob,
+    consigneeGst: ver.consigneeGst,
+    versions: [ver],
   };
 }

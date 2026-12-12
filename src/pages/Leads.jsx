@@ -2,7 +2,8 @@ import { useState, useRef, useEffect } from 'react';
 import { Plus, Search, Eye, FileText, Edit3, Trash2, MessageCircle, Filter, Upload, FolderPlus, Link, X, LayoutGrid, List, Phone } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
-import { DATA_CONFIG, normalizeDisplayDate, getWhatsAppLink, normalizeContact } from '../utils/dataConfig';
+import { DATA_CONFIG, normalizeDisplayDate, getWhatsAppLink, getTelLink, normalizeContact, PRODUCT_CATEGORIES } from '../utils/dataConfig';
+import { findDuplicateLeadInList } from '../utils/deduplication';
 import { safeOpenExternalUrl } from '../utils/security';
 import LeadModal from '../components/LeadModal';
 import LeadDetails from '../components/LeadDetails';
@@ -11,7 +12,7 @@ import InvoiceModal from '../components/InvoiceModal';
 
 export default function Leads() {
   const { leads, invoiceHistory, updateLeadStatus, updateLead, deleteLead, addLead, showBanner, products, addProduct, companySettings, saveSettings } = useApp();
-  const { openCustomer360 } = useAppUI();
+  const { openCustomer360, pendingLeadId, clearPendingLeadId } = useAppUI();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [sourceFilter, setSourceFilter] = useState('all');
@@ -19,16 +20,11 @@ export default function Leads() {
   const [modalLeadId, setModalLeadId] = useState(undefined);
   const [showModal, setShowModal] = useState(false);
   const [visibleCount, setVisibleCount] = useState(50);
-  const [prevFilters, setPrevFilters] = useState({ search, statusFilter, sourceFilter, activeTab });
-
-  if (search !== prevFilters.search || statusFilter !== prevFilters.statusFilter || sourceFilter !== prevFilters.sourceFilter || activeTab !== prevFilters.activeTab) {
-    setPrevFilters({ search, statusFilter, sourceFilter, activeTab });
-    setVisibleCount(50);
-  }
 
   const STATUS_FILTERS = DATA_CONFIG.getStatusFilterOptions();
   const STATUS_OPTIONS = DATA_CONFIG.getSimpleStatusOptions();
   const [detailsLeadId, setDetailsLeadId] = useState(null);
+  const activeDetailsLeadId = detailsLeadId || pendingLeadId;
   const [pickerLead, setPickerLead] = useState(null);
   const [invoiceLead, setInvoiceLead] = useState(null);
   const [invoiceItems, setInvoiceItems] = useState(null);
@@ -39,8 +35,9 @@ export default function Leads() {
   // ── System Back Button / Gesture Navigation Listener ──
   useEffect(() => {
     const handleBack = (e) => {
-      if (detailsLeadId) {
+      if (activeDetailsLeadId) {
         setDetailsLeadId(null);
+        clearPendingLeadId();
         e.preventDefault();
       } else if (showModal) {
         setShowModal(false);
@@ -55,7 +52,7 @@ export default function Leads() {
     };
     window.addEventListener('app:system-back', handleBack);
     return () => window.removeEventListener('app:system-back', handleBack);
-  }, [detailsLeadId, showModal, invoiceLead, pickerLead]);
+  }, [activeDetailsLeadId, clearPendingLeadId, showModal, invoiceLead, pickerLead]);
 
   const getAvatarColor = (name) => {
     const colors = [
@@ -169,12 +166,14 @@ export default function Leads() {
       const lines = ev.target.result.split(/\r?\n/).filter(Boolean);
       const headers = parseCSVLine(lines[0]).map(h => h.replace(/"/g, '').trim().toLowerCase());
       let imported = 0;
+      let merged = 0;
+      const workingList = [...leads];
       lines.slice(1).forEach(line => {
         const vals = parseCSVLine(line);
         const row = {};
         headers.forEach((h, i) => row[h] = (vals[i] || '').replace(/^"|"$/g, '').trim());
         if (!row.customername && !row['customer name']) return;
-        addLead({
+        const candidate = {
           customerName: row.customername || row['customer name'] || '',
           contact: row.contact || row.mobile || row.phone || '',
           product: row.product || '',
@@ -182,15 +181,27 @@ export default function Leads() {
           date: row.date || new Date().toISOString().split('T')[0],
           status: row.status || 'New Enquiry',
           source: row.source || 'Other',
-          orderValue: parseFloat(row.ordervalue || row['order value'] || row.value || 0),
+          orderValue: parseFloat(String(row.ordervalue || row['order value'] || row.value || 0).replace(/[^0-9.-]/g, '')) || 0,
           remarks: row.remarks || row.notes || '',
           followUpDate: row.followupdate || row['follow up date'] || '',
           productList: [],
           history: [{ status: 'New Enquiry', timestamp: Date.now() }],
-        });
-        imported++;
+        };
+        const dupMatch = findDuplicateLeadInList(workingList, candidate);
+        addLead(candidate, { silentDupBanner: true });
+        if (dupMatch) {
+          merged++;
+        } else {
+          workingList.push(candidate);
+          imported++;
+        }
       });
-      showBanner(`✅ Imported ${imported} leads from CSV`, 'success');
+      showBanner(
+        merged > 0
+          ? `✅ Imported ${imported} new lead(s) & merged ${merged} duplicate(s) from CSV`
+          : `✅ Imported ${imported} leads from CSV`,
+        'success'
+      );
       e.target.value = '';
     };
     reader.readAsText(file);
@@ -261,7 +272,7 @@ export default function Leads() {
 
   const [viewMode, setViewMode] = useState('list');
 
-  if (detailsLeadId) return <LeadDetails leadId={detailsLeadId} onBack={() => setDetailsLeadId(null)} onEdit={openEdit} />;
+  if (activeDetailsLeadId) return <LeadDetails leadId={activeDetailsLeadId} onBack={() => { setDetailsLeadId(null); clearPendingLeadId(); }} onEdit={openEdit} />;
 
   return (
     <div className="page-section">
@@ -308,7 +319,7 @@ export default function Leads() {
           { id: 'dispatch', label: 'In Transit', count: leads.filter(l => l.status === 'Material Dispatched').length },
           { id: 'delivered', label: 'Delivered', count: leads.filter(l => l.status === 'Material Reached').length },
         ].map(t => (
-          <button key={t.id} className={`tab-btn ${activeTab === t.id ? 'active' : ''}`} onClick={() => setActiveTab(t.id)}>
+          <button key={t.id} className={`tab-btn ${activeTab === t.id ? 'active' : ''}`} onClick={() => { setActiveTab(t.id); setVisibleCount(50); }}>
             {t.label}
             {t.count > 0 && (
               <span style={{ 
@@ -331,17 +342,17 @@ export default function Leads() {
       <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1.25rem', flexWrap: 'wrap' }}>
         <div style={{ position: 'relative', flex: 1, minWidth: 160 }}>
           <Search size={15} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-dim)' }} />
-          <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search customer, product, phone or ID..." style={{ paddingLeft: '2.25rem' }} />
+          <input value={search} onChange={e => { setSearch(e.target.value); setVisibleCount(50); }} placeholder="Search customer, product, phone or ID..." style={{ paddingLeft: '2.25rem' }} />
         </div>
         <div style={{ position: 'relative', minWidth: 140 }}>
           <Filter size={14} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-dim)', zIndex: 1 }} />
-          <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)} style={{ paddingLeft: '2.25rem' }}>
+          <select value={statusFilter} onChange={e => { setStatusFilter(e.target.value); setVisibleCount(50); }} style={{ paddingLeft: '2.25rem' }}>
             {STATUS_FILTERS.map(opt => (
               <option key={opt.id} value={opt.id}>{opt.label}</option>
             ))}
           </select>
         </div>
-        <select className="desktop-only" value={sourceFilter} onChange={e => setSourceFilter(e.target.value)} style={{ minWidth: 130 }}>
+        <select className="desktop-only" value={sourceFilter} onChange={e => { setSourceFilter(e.target.value); setVisibleCount(50); }} style={{ minWidth: 130 }}>
           <option value="all">All Sources</option>
           {DATA_CONFIG.sources.map(s => <option key={s}>{s}</option>)}
         </select>
@@ -393,25 +404,43 @@ export default function Leads() {
                   </div>
                 </div>
 
-                <button 
-                  onClick={() => safeOpenExternalUrl(getWhatsAppLink(lead.contact))}
-                  style={{
-                    background: 'rgba(37, 211, 102, 0.15)',
-                    border: '1px solid rgba(37, 211, 102, 0.35)',
-                    color: '#25d366',
-                    padding: '6px 10px',
-                    borderRadius: '999px',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '4px',
-                    fontSize: '0.75rem',
-                    fontWeight: 700,
-                    flexShrink: 0
-                  }}
-                >
-                  <MessageCircle size={14} /> <span>Chat</span>
-                </button>
+                <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                  {getTelLink(lead.contact) && (
+                    <a
+                      href={getTelLink(lead.contact)}
+                      style={{
+                        background: 'rgba(59, 130, 246, 0.14)',
+                        border: '1px solid rgba(59, 130, 246, 0.35)',
+                        color: '#60a5fa',
+                        width: 32, height: 32,
+                        borderRadius: '999px',
+                        display: 'flex', alignItems: 'center', justifyContent: 'center',
+                        textDecoration: 'none',
+                      }}
+                      title="Call Buyer"
+                    >
+                      <Phone size={14} />
+                    </a>
+                  )}
+                  <button 
+                    onClick={() => safeOpenExternalUrl(getWhatsAppLink(lead.contact))}
+                    style={{
+                      background: 'rgba(37, 211, 102, 0.15)',
+                      border: '1px solid rgba(37, 211, 102, 0.35)',
+                      color: '#25d366',
+                      padding: '6px 10px',
+                      borderRadius: '999px',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      fontSize: '0.75rem',
+                      fontWeight: 700,
+                    }}
+                  >
+                    <MessageCircle size={14} /> <span>Chat</span>
+                  </button>
+                </div>
               </div>
 
               {/* Product enquiry & value */}
@@ -777,11 +806,6 @@ export default function Leads() {
   );
 }
 
-const CATEGORIES = [
-  'Biofertilizers', 'Biopesticides', 'Biostimulants', 'Humic Acid',
-  'Fulvic Acids', 'Chemical Pesticides', 'Herbicides', 'Micronutrients', 'Macronutrients'
-];
-
 function QuickProductModal({ productName, initialPrice, initialHsn, initialGst, onClose, onSave, companySettings }) {
   const [form, setForm] = useState({
     name: productName || '',
@@ -794,7 +818,7 @@ function QuickProductModal({ productName, initialPrice, initialHsn, initialGst, 
   const [customCategoryName, setCustomCategoryName] = useState('');
 
   const allCategories = [
-    ...CATEGORIES,
+    ...PRODUCT_CATEGORIES,
     ...(companySettings?.customCategories || [])
   ];
 
@@ -842,7 +866,7 @@ function QuickProductModal({ productName, initialPrice, initialHsn, initialGst, 
           </div>
 
           {showCustomInput && (
-            <div className="form-group" style={{ marginTop: '0.5rem', padding: '0.5rem', background: 'rgba(0,0,0,0.15)', borderRadius: '0.4rem', border: '1px solid var(--glass-border)' }}>
+            <div className="form-group" style={{ marginTop: '0.5rem', padding: '0.5rem', background: 'var(--bg-input)', borderRadius: '0.4rem', border: '1px solid var(--glass-border)' }}>
               <label style={{ fontSize: '0.72rem' }}>Custom Category Name</label>
               <div style={{ display: 'flex', gap: '0.5rem' }}>
                 <input

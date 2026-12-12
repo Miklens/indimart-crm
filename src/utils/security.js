@@ -45,11 +45,13 @@ export async function purgeAllSensitiveBrowserCaches({ preserveSessionAuth = fal
       'indimart_biometric_creds',
       'indimart_mfa_trusted_pass',
       'indimart_security_prefs',
+      'indimart_pwa_dismissed_at',
     ]);
     const preservedOnSignOut = new Set([
       'indimart_theme',
       'indimart_device_id',
       'indimart_biometric_creds',
+      'indimart_pwa_dismissed_at',
     ]);
     try {
       const lsKeys = [];
@@ -67,11 +69,14 @@ export async function purgeAllSensitiveBrowserCaches({ preserveSessionAuth = fal
       lsKeys.forEach(k => localStorage.removeItem(k));
     } catch { /* ignore */ }
 
-    // Purge Cache API caches
+    // Purge Cache API caches (keep only static immutable shell cache while logged in; wipe all on sign-out)
     if (typeof caches !== 'undefined' && caches.keys) {
       try {
         const names = await caches.keys();
-        await Promise.all(names.map(name => caches.delete(name)));
+        const toDelete = preserveSessionAuth
+          ? names.filter(name => !name.startsWith('indimart-shell-'))
+          : names;
+        await Promise.all(toDelete.map(name => caches.delete(name)));
       } catch { /* ignore */ }
     }
 

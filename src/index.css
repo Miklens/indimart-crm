@@ -645,9 +645,20 @@ tr:hover td { background: var(--row-hover); }
   background: var(--bg-card);
   border: 1px solid var(--glass-border);
   border-radius: 1.5rem 1.5rem 0 0;
-  padding: 1.5rem 1.25rem;
+  padding: 1.35rem 1.1rem calc(1.5rem + env(safe-area-inset-bottom));
   width: 100%; max-width: 100%;
   max-height: 92dvh; overflow-y: auto;
+  position: relative;
+  box-shadow: var(--shadow-modal);
+  animation: modalSlideUp 0.3s var(--ease-spring);
+}
+.modal-box {
+  background: var(--bg-card);
+  border: 1px solid var(--glass-border);
+  border-radius: 1.5rem 1.5rem 0 0;
+  width: 100%; max-width: 100%;
+  max-height: 92dvh; overflow-y: auto;
+  padding-bottom: env(safe-area-inset-bottom);
   position: relative;
   box-shadow: var(--shadow-modal);
   animation: modalSlideUp 0.3s var(--ease-spring);
@@ -662,6 +673,12 @@ tr:hover td { background: var(--row-hover); }
     padding: 2rem;
     max-width: 680px;
     max-height: 90vh;
+    animation: modalPop 0.25s var(--ease-spring);
+  }
+  .modal-box {
+    border-radius: 1.15rem;
+    max-height: 90vh;
+    padding-bottom: 0;
     animation: modalPop 0.25s var(--ease-spring);
   }
   @keyframes modalPop {
@@ -714,6 +731,85 @@ tr:hover td { background: var(--row-hover); }
   input, select, textarea {
     font-size: 16px !important; /* iOS zoom prevention */
     padding: 0.65rem 0.85rem !important;
+  }
+  .mobile-top-bar .btn-icon {
+    min-width: 36px;
+    min-height: 36px;
+  }
+}
+
+/* ═══════════════════════════════════════════════════════
+   RESPONSIVE FEATURE GRIDS (Mobile-First PWA Upgrade)
+═══════════════════════════════════════════════════════ */
+.customer360-grid {
+  padding: 1.25rem 1.5rem;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1.25rem;
+}
+.lead-details-layout {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 1.25rem;
+}
+.lead-details-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+.form-row-4 {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr 1fr 1fr;
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+.product-row-grid {
+  display: grid;
+  grid-template-columns: 2fr 0.8fr 1fr 0.7fr 0.8fr auto;
+  gap: 0.5rem;
+  align-items: center;
+}
+.settings-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1.5rem;
+}
+
+@media (max-width: 767px) {
+  .customer360-grid,
+  .lead-details-layout,
+  .settings-grid {
+    grid-template-columns: 1fr;
+  }
+  .customer360-grid {
+    padding: 1rem;
+  }
+  .form-row-4 {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 639px) {
+  .lead-details-fields {
+    grid-template-columns: 1fr;
+  }
+  .form-row-4 {
+    grid-template-columns: 1fr;
+  }
+  .product-row-grid {
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 0.45rem;
+  }
+  .product-row-grid > :first-child {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (display-mode: standalone) {
+  .mobile-top-bar {
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
   }
 }
 

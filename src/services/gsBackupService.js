@@ -12,9 +12,11 @@ import { flattenInvoices } from '../utils/dataConfig';
 import { isValidAppsScriptUrl } from '../utils/security';
 import { getCurrentUser } from '../firebase';
 
-const GS_DEBOUNCE_MS = 3000;
+const GS_DEBOUNCE_MS = 2000;
 let _timer = null;
 let _pending = null;
+let _inFlight = false;
+let _lastGsUrl = '';
 
 function assertValidGsUrl(gsUrl) {
   if (!isValidAppsScriptUrl(gsUrl)) {
@@ -24,7 +26,7 @@ function assertValidGsUrl(gsUrl) {
 
 const GS_REQUEST_TIMEOUT_MS = 45000;
 
-async function gsPost(gsUrl, payload, timeoutMs = GS_REQUEST_TIMEOUT_MS) {
+async function gsPost(gsUrl, payload, timeoutMs = GS_REQUEST_TIMEOUT_MS, { preferKeepalive = false } = {}) {
   assertValidGsUrl(gsUrl);
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timeoutId = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
@@ -41,10 +43,14 @@ async function gsPost(gsUrl, payload, timeoutMs = GS_REQUEST_TIMEOUT_MS) {
       ...(idToken ? { idToken } : {}),
       ...(user?.email ? { authEmail: payload?.authEmail || user.email } : {}),
     };
+    const bodyStr = JSON.stringify(enrichedPayload);
+    // Keepalive only works reliably under ~60 KB in browsers
+    const canKeepalive = preferKeepalive && bodyStr.length < 60000;
     const res = await fetch(gsUrl.trim(), {
       method: 'POST',
-      body: JSON.stringify(enrichedPayload),
+      body: bodyStr,
       redirect: 'follow',
+      keepalive: canKeepalive,
       signal: controller ? controller.signal : undefined,
     });
     if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -63,21 +69,30 @@ async function gsPost(gsUrl, payload, timeoutMs = GS_REQUEST_TIMEOUT_MS) {
 
 /**
  * Schedule a background push to Google Sheets.
- * Debounced — multiple rapid writes collapse into one push.
+ * Debounced & serialized — multiple rapid writes collapse into one push and
+ * newer edits arriving mid-flight flush automatically right after completion.
  */
-export function scheduleGsBackup(gsUrl, { leads, invoices, products, settings, templates, firebaseConfig, apiSecret = '' }) {
+export function scheduleGsBackup(gsUrl, { leads, invoices, products, settings, templates, firebaseConfig, apiSecret = '', onStatus = null }) {
   if (!isValidAppsScriptUrl(gsUrl)) return;
-  _pending = { leads, invoices, products, settings, templates, firebaseConfig, apiSecret };
+  _lastGsUrl = gsUrl;
+  _pending = { leads, invoices, products, settings, templates, firebaseConfig, apiSecret, onStatus };
+  onStatus?.({ status: 'pending', timestamp: null, error: '' });
   clearTimeout(_timer);
   _timer = setTimeout(() => _flushGsBackup(gsUrl), GS_DEBOUNCE_MS);
 }
 
-async function _flushGsBackup(gsUrl) {
-  if (!_pending || !isValidAppsScriptUrl(gsUrl)) return;
+async function _flushGsBackup(gsUrl, { preferKeepalive = false } = {}) {
+  const targetUrl = gsUrl || _lastGsUrl;
+  if (!_pending || !isValidAppsScriptUrl(targetUrl)) return;
+  if (_inFlight) return;
+
   const snapshot = { ..._pending };
   _pending = null;
+  _inFlight = true;
+  snapshot.onStatus?.({ status: 'syncing', timestamp: null, error: '' });
+
   try {
-    await gsPost(gsUrl, {
+    await gsPost(targetUrl, {
       action: 'syncAll',
       apiSecret: snapshot.apiSecret || '',
       leads: snapshot.leads,
@@ -86,18 +101,42 @@ async function _flushGsBackup(gsUrl) {
       templates: snapshot.templates,
       invoices: flattenInvoices(snapshot.invoices || []),
       firebaseConfig: snapshot.firebaseConfig || undefined,
-    });
+    }, GS_REQUEST_TIMEOUT_MS, { preferKeepalive });
+    snapshot.onStatus?.({ status: 'synced', timestamp: Date.now(), error: '' });
   } catch (err) {
     console.warn('[GS Backup] failed silently:', err.message);
+    snapshot.onStatus?.({ status: 'error', timestamp: Date.now(), error: err.message });
+  } finally {
+    _inFlight = false;
+    if (_pending && isValidAppsScriptUrl(_lastGsUrl || targetUrl)) {
+      _flushGsBackup(_lastGsUrl || targetUrl, { preferKeepalive });
+    }
   }
 }
 
 /**
- * Force-flush immediately (e.g. before app close).
+ * Force-flush immediately (e.g. when tab switches hidden or page closes).
  */
 export function flushGsBackupNow(gsUrl) {
+  if (!_pending) return Promise.resolve();
   clearTimeout(_timer);
-  return _flushGsBackup(gsUrl);
+  return _flushGsBackup(gsUrl || _lastGsUrl, { preferKeepalive: true });
+}
+
+/**
+ * Manual full sync push to Google Sheets using authenticated gsPost (with idToken & timeout).
+ */
+export async function gsSyncAll(gsUrl, { leads, invoices, products, settings, templates, firebaseConfig, apiSecret = '' }) {
+  return gsPost(gsUrl, {
+    action: 'syncAll',
+    apiSecret,
+    leads,
+    products,
+    settings,
+    templates,
+    invoices: flattenInvoices(invoices || []),
+    firebaseConfig: firebaseConfig || undefined,
+  });
 }
 
 /**

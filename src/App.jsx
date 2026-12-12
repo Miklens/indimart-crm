@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import { LayoutDashboard, Users, Bell, FileText, Menu, Sun, Moon, Search, ArrowLeft, Mail, RefreshCw, LogOut, WifiOff, Lock } from 'lucide-react';
 import { AppProvider, useApp } from './context/AppContext';
 import Sidebar from './components/Sidebar';
@@ -17,14 +17,15 @@ import { DATA_CONFIG } from './utils/dataConfig';
 import Dashboard from './pages/Dashboard';
 import Leads from './pages/Leads';
 import FollowUps from './pages/FollowUps';
-import Catalog from './pages/Catalog';
-import ProductDemand from './pages/ProductDemand';
-import SalesHistory from './pages/SalesHistory';
 import Invoices from './pages/Invoices';
-import BulkTools from './pages/BulkTools';
-import Templates from './pages/Templates';
-import Insights from './pages/Insights';
 import Settings from './pages/Settings';
+
+const Catalog = lazy(() => import('./pages/Catalog'));
+const ProductDemand = lazy(() => import('./pages/ProductDemand'));
+const SalesHistory = lazy(() => import('./pages/SalesHistory'));
+const BulkTools = lazy(() => import('./pages/BulkTools'));
+const Templates = lazy(() => import('./pages/Templates'));
+const Insights = lazy(() => import('./pages/Insights'));
 
 import { AppUIContext } from './context/AppUIContext';
 
@@ -69,6 +70,8 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut, onLock }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [customer360, setCustomer360] = useState(null);
+  const [pendingLeadId, setPendingLeadId] = useState(null);
+  const [pendingInvoiceNo, setPendingInvoiceNo] = useState(null);
   const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
   const [pullOffset, setPullOffset] = useState(0);
   const [isPullRefreshing, setIsPullRefreshing] = useState(false);
@@ -133,11 +136,38 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut, onLock }) {
   }, [setCurrentSection]);
 
   const navigateToSection = useCallback((sec) => {
+    setPendingLeadId(null);
+    setPendingInvoiceNo(null);
     if (sec === currentSectionRef.current) return;
     window.history.pushState({ section: sec }, '');
     setCurrentSection(sec);
     setDrawerOpen(false);
   }, [setCurrentSection]);
+
+  const openLead = useCallback((leadId) => {
+    if (!leadId) return;
+    if (currentSectionRef.current !== 'leads') {
+      window.history.pushState({ section: 'leads' }, '');
+      setCurrentSection('leads');
+    }
+    setPendingInvoiceNo(null);
+    setPendingLeadId(leadId);
+    setDrawerOpen(false);
+  }, [setCurrentSection]);
+
+  const openInvoice = useCallback((invoiceNumber) => {
+    if (!invoiceNumber) return;
+    if (currentSectionRef.current !== 'invoices') {
+      window.history.pushState({ section: 'invoices' }, '');
+      setCurrentSection('invoices');
+    }
+    setPendingLeadId(null);
+    setPendingInvoiceNo(invoiceNumber);
+    setDrawerOpen(false);
+  }, [setCurrentSection]);
+
+  const clearPendingLeadId = useCallback(() => setPendingLeadId(null), []);
+  const clearPendingInvoiceNo = useCallback(() => setPendingInvoiceNo(null), []);
 
   const handleSystemBack = () => {
     if (customer360) {
@@ -209,11 +239,25 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut, onLock }) {
   const handleMainTouchStart = (e) => {
     if (e.touches.length !== 1) return;
     const scroller = mainRef.current;
-    if (scroller && scroller.scrollTop <= 0 && !isPullRefreshing) {
-      pullStartYRef.current = e.touches[0].clientY;
-    } else {
+    if (!scroller || scroller.scrollTop > 0 || isPullRefreshing) {
       pullStartYRef.current = null;
+      return;
     }
+    const target = e.target;
+    if (target?.closest?.('.modal-overlay, input, select, textarea, .table-wrapper')) {
+      pullStartYRef.current = null;
+      return;
+    }
+    // Check nested scrollable containers (such as .page-section) so pull-to-refresh never triggers mid-scroll
+    let node = target;
+    while (node && node !== scroller) {
+      if (node.scrollTop > 0) {
+        pullStartYRef.current = null;
+        return;
+      }
+      node = node.parentElement;
+    }
+    pullStartYRef.current = e.touches[0].clientY;
   };
 
   const handleMainTouchMove = (e) => {
@@ -251,7 +295,15 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut, onLock }) {
   const isHome = currentSection === 'dashboard';
 
   return (
-    <AppUIContext.Provider value={{ openCustomer360: openCustomer360WithHistory }}>
+    <AppUIContext.Provider value={{
+      openCustomer360: openCustomer360WithHistory,
+      openLead,
+      openInvoice,
+      pendingLeadId,
+      clearPendingLeadId,
+      pendingInvoiceNo,
+      clearPendingInvoiceNo,
+    }}>
     <div
       style={{ display: 'flex', flex: 1, height: '100dvh', overflow: 'hidden', position: 'relative' }}
       onTouchStart={(e) => {
@@ -392,7 +444,13 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut, onLock }) {
         )}
 
         <SyncBanner />
-        <Page />
+        <Suspense fallback={
+          <div style={{ padding: '3rem', textAlign: 'center', color: 'var(--text-dim)', fontSize: '0.85rem' }}>
+            Loading section...
+          </div>
+        }>
+          <Page />
+        </Suspense>
       </main>
 
       <PwaInstallPrompt />

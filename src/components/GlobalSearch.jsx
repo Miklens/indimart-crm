@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { Search, X, Users, FileText, User, ChevronRight } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { useAppUI } from '../context/AppUIContext';
 import { DATA_CONFIG } from '../utils/dataConfig';
 
 const RESULT_TYPES = {
@@ -25,7 +26,8 @@ function highlight(text, query) {
 }
 
 export default function GlobalSearch({ onClose, onOpenCustomer360 }) {
-  const { leads, invoiceHistory, setCurrentSection } = useApp();
+  const { leads, invoiceHistory } = useApp();
+  const { openLead, openInvoice } = useAppUI();
   const [query, setQuery] = useState('');
   const [cursor, setCursor] = useState(0);
   const inputRef = useRef(null);
@@ -117,10 +119,10 @@ export default function GlobalSearch({ onClose, onOpenCustomer360 }) {
       onOpenCustomer360(item.data);
       onClose();
     } else if (item.type === 'lead') {
-      setCurrentSection('leads');
+      openLead(item.id);
       onClose();
     } else if (item.type === 'invoice') {
-      setCurrentSection('invoices');
+      openInvoice(item.id);
       onClose();
     }
   };

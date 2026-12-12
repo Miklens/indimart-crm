@@ -1,16 +1,17 @@
 /* eslint-disable react-hooks/set-state-in-effect, react-refresh/only-export-components */
 import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
-import { generateInvoiceNumber, flattenInvoices, DATA_CONFIG, normalizeContact, getLeadForInvoice } from '../utils/dataConfig';
+import { generateInvoiceNumber, DATA_CONFIG, normalizeContact, getLeadForInvoice } from '../utils/dataConfig';
+import { findDuplicateLeadInList, mergeLeadEnrichment } from '../utils/deduplication';
 import { isFirebaseConfigured, initFirebaseIfConfigured, getFirebaseConfig, getCurrentUser } from '../firebase';
 import {
-  fsSetLead, fsUpdateLead, fsDeleteLead, fsListenLeads,
+  fsSetLead, fsUpdateLead, fsBatchUpdateLeads, fsDeleteLead, fsListenLeads,
   fsSetInvoice, fsDeleteInvoice, fsListenInvoices,
   fsSetProduct, fsDeleteProduct, fsGetProducts,
   fsSetTemplate, fsDeleteTemplate, fsGetTemplates,
   fsGetSettings, fsSetSettings, fsGetMaxInvoiceNumber,
   fsSetMeta, fsListenMeta,
 } from '../services/firestoreService';
-import { scheduleGsBackup, gsTestConnection, gsPullAll, gsSyncFirebaseConfig, gsTriggerGmailSync } from '../services/gsBackupService';
+import { scheduleGsBackup, flushGsBackupNow, gsTestConnection, gsPullAll, gsSyncAll, gsSyncFirebaseConfig, gsTriggerGmailSync } from '../services/gsBackupService';
 import { isValidAppsScriptUrl, sanitizeJsonObject, purgeAllSensitiveBrowserCaches } from '../utils/security';
 
 const AppContext = createContext(null);
@@ -191,9 +192,12 @@ export function AppProvider({ children, authUser }) {
   // ── Firebase + GS state (in-memory only) ──────────────────────────────────
   const [gsUrl, setGsUrl] = useState('');
   const [gsApiSecret, setGsApiSecret] = useState('');
-  const [autoSyncEnabled, setAutoSyncEnabled] = useState(false);
+  // Firebase is always the source of truth; Google Sheets auto-backups on every change by default
+  const [autoSyncEnabled, setAutoSyncEnabled] = useState(true);
+  const [lastGsBackup, setLastGsBackup] = useState({ status: 'idle', timestamp: null, error: '' });
   const [invoicesLoaded, setInvoicesLoaded] = useState(!fbEnabled);
   const [leadsLoaded, setLeadsLoaded] = useState(!fbEnabled);
+  const [catalogLoaded, setCatalogLoaded] = useState(!fbEnabled);
   const [syncStatus, setSyncStatus] = useState({ status: fbEnabled ? 'syncing' : 'idle', text: fbEnabled ? 'Connecting...' : 'No Firebase' });
   const [syncBanner, setSyncBanner] = useState(null);
   const [isSyncing, setIsSyncing] = useState(false);
@@ -220,6 +224,8 @@ export function AppProvider({ children, authUser }) {
   const autoSyncRef = useRef(autoSyncEnabled);
   const sellerMobileRef = useRef(companySettings.mobile || '');
   const lastFbSyncedSigRef = useRef('');
+  const mirroredSnapshotRef = useRef(null);
+  const prevGsUrlForBackupRef = useRef('');
   useEffect(() => {
     gsUrlRef.current = gsUrl;
     gsApiSecretRef.current = gsApiSecret;
@@ -252,6 +258,7 @@ export function AppProvider({ children, authUser }) {
       settings: companySettings, templates: messageTemplates,
       apiSecret: gsApiSecret,
       firebaseConfig: fbCfg?.projectId ? { projectId: fbCfg.projectId, apiKey: fbCfg.apiKey || '' } : undefined,
+      onStatus: (next) => setLastGsBackup(next),
       ...overrides,
     });
   }, [gsUrl, gsApiSecret, leads, invoiceHistory, products, companySettings, messageTemplates]);
@@ -303,7 +310,8 @@ export function AppProvider({ children, authUser }) {
       if (prods?.length) setProducts(prods);
       if (tmpls?.length) setMessageTemplates(tmpls);
       if (sett) setCompanySettings(s => ({ ...s, ...sett }));
-    }).catch(e => console.warn('Firebase initial fetch:', e));
+    }).catch(e => console.warn('Firebase initial fetch:', e))
+      .finally(() => setCatalogLoaded(true));
 
     return () => {
       unsubLeadsRef.current?.();
@@ -453,17 +461,36 @@ export function AppProvider({ children, authUser }) {
     if (needsUpdate) {
       setLeads(updatedLeadsList);
       persist('indimart_leads', updatedLeadsList);
-      if (fbEnabled) {
-        fsUpdates.forEach(up => {
-          fsUpdateLead(up.id, up.data).catch(console.error);
-        });
+      if (fbEnabled && fsUpdates.length > 0) {
+        fsBatchUpdateLeads(fsUpdates).catch(console.error);
       }
     }
   }, [invoiceHistory, leads, fbEnabled, persist, invoicesLoaded, leadsLoaded]);
 
   // ── Lead operations ───────────────────────────────────────────────────────
-  const addLead = useCallback((leadData) => {
+  const addLead = useCallback((leadData, options = {}) => {
+    let mergedTargetId = null;
     setLeads(prev => {
+      const candidate = {
+        ...leadData,
+        contact: normalizeContact(leadData.contact || '') || String(leadData.contact || '').trim(),
+        orderValue: parseFloat(leadData.orderValue) || 0,
+        timestamp: leadData.timestamp || Date.now(),
+      };
+
+      const dup = options.allowDuplicate
+        ? null
+        : findDuplicateLeadInList(prev, candidate, { allowReorder: !options.forceDedup });
+
+      if (dup) {
+        mergedTargetId = dup.id;
+        const enriched = mergeLeadEnrichment(dup, candidate);
+        const updated = prev.map(l => (l.id === dup.id ? enriched : l));
+        persist('indimart_leads', updated);
+        if (fbEnabled) fsSetLead(enriched).catch(console.error);
+        return updated;
+      }
+
       // Use ref-based counter to avoid ID collisions with concurrent Firestore listener updates.
       // Falls back to scanning prev state as a safety net for the first call before ref is seeded.
       const maxFromPrev = prev.filter(l => l.id?.startsWith('IM'))
@@ -488,7 +515,13 @@ export function AppProvider({ children, authUser }) {
       if (fbEnabled) fsSetLead(newLead).catch(console.error);
       return updated;
     });
-  }, [persist, fbEnabled]);
+    if (mergedTargetId && !options.silentDupBanner) {
+      queueMicrotask(() => {
+        showBanner(`ℹ️ Duplicate prevented — merged into existing lead ${mergedTargetId}`, 'info');
+      });
+    }
+    return { mergedLeadId: mergedTargetId };
+  }, [persist, fbEnabled, showBanner]);
 
   const updateLead = useCallback((id, updates) => {
     // Normalize contact if being updated; mark manualStatus when status is explicitly edited
@@ -1168,7 +1201,7 @@ export function AppProvider({ children, authUser }) {
     } finally { setIsSyncing(false); }
   }, [isSyncing, gsUrl, gsApiSecret, updateSyncStatus, showBanner]);
 
-  // pushToSheets: manual backup push
+  // pushToSheets: manual backup push (authenticated with idToken + timeout via gsSyncAll)
   const pushToSheets = useCallback(async () => {
     if (isSyncing || !gsUrl) return;
     if (!isValidAppsScriptUrl(gsUrl)) {
@@ -1179,19 +1212,16 @@ export function AppProvider({ children, authUser }) {
     updateSyncStatus('syncing', 'Pushing to Google Sheets...');
     try {
       const fbCfg = getFirebaseConfig();
-      const body = JSON.stringify({
-        action: 'syncAll',
+      await gsSyncAll(gsUrl, {
         apiSecret: gsApiSecret,
         leads,
         products,
         settings: companySettings,
-        invoices: flattenInvoices(invoiceHistory),
+        invoices: invoiceHistory,
         templates: messageTemplates,
         firebaseConfig: fbCfg?.projectId ? { projectId: fbCfg.projectId, apiKey: fbCfg.apiKey || '' } : undefined,
       });
-      const r = await fetch(gsUrl, { method: 'POST', body });
-      const d = await r.json();
-      if (!d.success) throw new Error(d.error || 'Sync failed');
+      setLastGsBackup({ status: 'synced', timestamp: Date.now(), error: '' });
       updateSyncStatus('connected', 'Synced ✓');
       showBanner(`✅ Pushed ${leads.length} leads to Google Sheets.`, 'success');
     } catch (err) {
@@ -1272,11 +1302,55 @@ export function AppProvider({ children, authUser }) {
     }
   }, [fbEnabled, showBanner]);
 
-  // ── Auto GS backup when data changes (if GS URL set) ─────────────────────
+  // ── Auto GS backup whenever any Firebase-backed data changes ─────────────
   useEffect(() => {
-    if (!autoSyncEnabled || !gsUrl) return;
+    const dataReady = !fbEnabled || (leadsLoaded && invoicesLoaded && catalogLoaded);
+    if (!dataReady) return;
+
+    const currentSnapshot = JSON.stringify({
+      leads,
+      invoiceHistory,
+      products,
+      companySettings,
+      messageTemplates,
+    });
+
+    // Establish initial hydrated baseline without firing an unnecessary rewrite on read-only open
+    if (mirroredSnapshotRef.current === null) {
+      mirroredSnapshotRef.current = currentSnapshot;
+      prevGsUrlForBackupRef.current = gsUrl;
+      return;
+    }
+
+    const urlJustConfigured = gsUrl && gsUrl !== prevGsUrlForBackupRef.current;
+    prevGsUrlForBackupRef.current = gsUrl;
+
+    if (currentSnapshot === mirroredSnapshotRef.current && !urlJustConfigured) {
+      return;
+    }
+
+    mirroredSnapshotRef.current = currentSnapshot;
+    if (!autoSyncEnabled || !gsUrl || !isValidAppsScriptUrl(gsUrl)) return;
     gsBackup();
-  }, [leads, invoiceHistory, products, companySettings, messageTemplates]); // eslint-disable-line
+  }, [fbEnabled, leadsLoaded, invoicesLoaded, catalogLoaded, autoSyncEnabled, gsUrl, leads, invoiceHistory, products, companySettings, messageTemplates, gsBackup]);
+
+  // Flush any pending Sheets backup cleanly when switching away or closing tab
+  useEffect(() => {
+    const flushNow = () => {
+      if (autoSyncRef.current && isValidAppsScriptUrl(gsUrlRef.current)) {
+        flushGsBackupNow(gsUrlRef.current);
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flushNow();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', flushNow);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', flushNow);
+    };
+  }, []);
 
   // ── Automatically push Firebase Project ID & seller mobile to Apps Script ──
   useEffect(() => {
@@ -1341,7 +1415,7 @@ export function AppProvider({ children, authUser }) {
 
   const value = {
     leads, products, invoiceHistory, companySettings, messageTemplates,
-    gsUrl, gsApiSecret, autoSyncEnabled, syncStatus, syncBanner, isSyncing, currentSection,
+    gsUrl, gsApiSecret, autoSyncEnabled, lastGsBackup, syncStatus, syncBanner, isSyncing, currentSection,
     fbEnabled, gmailSyncing, lastGmailSync,
     setCurrentSection, addLead, updateLead, updateLeadStatus, deleteLead,
     addProduct, updateProduct, deleteProduct,

@@ -10,6 +10,10 @@
   "background_color": "#070d18",
   "theme_color": "#070d18",
   "orientation": "any",
+  "prefer_related_applications": false,
+  "launch_handler": {
+    "client_mode": "focus-existing"
+  },
   "categories": ["business", "productivity"],
   "icons": [
     {

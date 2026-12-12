@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { X, Phone, MapPin, TrendingUp, FileText, Clock, MessageCircle, ChevronDown, ChevronUp } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { DATA_CONFIG, normalizeDisplayDate, detectCountry, getWhatsAppLink, normalizeContact } from '../utils/dataConfig';
+import { DATA_CONFIG, normalizeDisplayDate, detectCountry, getWhatsAppLink, getTelLink, normalizeContact } from '../utils/dataConfig';
 
 import InvoiceModal from './InvoiceModal';
 
@@ -78,7 +78,7 @@ export default function Customer360({ customer, onClose }) {
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-box" style={{ maxWidth: 820, width: '95vw', maxHeight: '90vh', overflowY: 'auto', padding: 0 }} onClick={e => e.stopPropagation()}>
+      <div className="modal-box" style={{ maxWidth: 820, padding: 0 }} onClick={e => e.stopPropagation()}>
 
         {/* Header */}
         <div style={{ padding: '1.5rem 1.5rem 1rem', background: 'linear-gradient(135deg, var(--bg-card) 0%, var(--bg-sidebar) 100%)', borderBottom: '1px solid var(--glass-border)', position: 'sticky', top: 0, zIndex: 10, borderRadius: '0.75rem 0.75rem 0 0' }}>
@@ -119,7 +119,7 @@ export default function Customer360({ customer, onClose }) {
           </div>
         </div>
 
-        <div style={{ padding: '1.25rem 1.5rem', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.25rem' }}>
+        <div className="customer360-grid">
 
           {/* LEFT — Leads */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
@@ -209,6 +209,15 @@ export default function Customer360({ customer, onClose }) {
             {/* Quick Actions */}
             {customer.contact && (
               <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                {getTelLink(customer.contact) && (
+                  <a
+                    href={getTelLink(customer.contact)}
+                    className="btn btn-secondary"
+                    style={{ textDecoration: 'none', justifyContent: 'center', fontSize: '0.78rem', color: '#60a5fa', borderColor: 'rgba(59,130,246,0.3)' }}
+                  >
+                    <Phone size={14} /> Call
+                  </a>
+                )}
                 <a
                   href={getWhatsAppLink(customer.contact)}
                   target="_blank"

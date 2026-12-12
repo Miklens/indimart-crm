@@ -1,70 +1,31 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { Download, X, Share } from 'lucide-react';
+import { usePwaInstall } from '../utils/pwaInstall';
 
-const SS_DISMISSED_KEY = 'indimart_pwa_prompt_dismissed';
+const DISMISS_KEY = 'indimart_pwa_dismissed_at';
+const DISMISS_COOLDOWN_MS = 3 * 24 * 60 * 60 * 1000;
 
-function isStandaloneMode() {
-  if (typeof window === 'undefined') return true;
-  if (window.Capacitor?.isNativePlatform?.()) return true;
-  return (
-    window.matchMedia?.('(display-mode: standalone)')?.matches ||
-    window.navigator?.standalone === true
-  );
-}
-
-function isIosSafari() {
-  if (typeof navigator === 'undefined') return false;
-  const ua = navigator.userAgent || '';
-  const isIos = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  const isSafari = /Safari/i.test(ua) && !/CriOS|FxiOS|EdgiOS/i.test(ua);
-  return isIos && isSafari;
+function wasRecentlyDismissed() {
+  try {
+    const raw = localStorage.getItem(DISMISS_KEY);
+    if (!raw) return false;
+    const ts = Number(raw);
+    return Number.isFinite(ts) && (Date.now() - ts) < DISMISS_COOLDOWN_MS;
+  } catch {
+    return false;
+  }
 }
 
 export default function PwaInstallPrompt() {
-  const [deferredPrompt, setDeferredPrompt] = useState(null);
-  const [showIosGuide, setShowIosGuide] = useState(() => !isStandaloneMode() && isIosSafari());
-  const [dismissed, setDismissed] = useState(() => {
-    try { return sessionStorage.getItem(SS_DISMISSED_KEY) === '1'; } catch { return false; }
-  });
-  const [installed, setInstalled] = useState(() => isStandaloneMode());
-
-  useEffect(() => {
-    if (installed) return;
-
-    const onBeforeInstall = (e) => {
-      e.preventDefault();
-      setDeferredPrompt(e);
-    };
-    const onAppInstalled = () => {
-      setInstalled(true);
-      setDeferredPrompt(null);
-      setShowIosGuide(false);
-    };
-
-    window.addEventListener('beforeinstallprompt', onBeforeInstall);
-    window.addEventListener('appinstalled', onAppInstalled);
-    return () => {
-      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
-      window.removeEventListener('appinstalled', onAppInstalled);
-    };
-  }, [installed]);
+  const { canPromptInstall, isInstalled, isIosSafari, promptInstall } = usePwaInstall();
+  const [dismissed, setDismissed] = useState(() => wasRecentlyDismissed());
 
   const handleDismiss = () => {
     setDismissed(true);
-    try { sessionStorage.setItem(SS_DISMISSED_KEY, '1'); } catch { /* ignore */ }
+    try { localStorage.setItem(DISMISS_KEY, String(Date.now())); } catch { /* ignore */ }
   };
 
-  const handleInstallClick = async () => {
-    if (!deferredPrompt) return;
-    deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
-    if (outcome === 'accepted') {
-      setInstalled(true);
-    }
-    setDeferredPrompt(null);
-  };
-
-  if (installed || dismissed || (!deferredPrompt && !showIosGuide)) {
+  if (isInstalled || dismissed || (!canPromptInstall && !isIosSafari)) {
     return null;
   }
 
@@ -76,8 +37,8 @@ export default function PwaInstallPrompt() {
           Install IndiaMART CRM App
         </div>
         <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)', marginTop: 1, display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-          {deferredPrompt ? (
-            'Add to home screen for full-screen native experience'
+          {canPromptInstall ? (
+            'Add to home screen for full-screen mobile experience'
           ) : (
             <>
               Tap <Share size={12} style={{ color: 'var(--primary)' }} /> <strong>Share</strong> then <strong>Add to Home Screen</strong>
@@ -85,11 +46,11 @@ export default function PwaInstallPrompt() {
           )}
         </div>
       </div>
-      {deferredPrompt && (
+      {canPromptInstall && (
         <button
           type="button"
           className="btn btn-primary"
-          onClick={handleInstallClick}
+          onClick={promptInstall}
           style={{ padding: '0.45rem 0.85rem', minHeight: 34, fontSize: '0.76rem', borderRadius: '0.6rem' }}
         >
           <Download size={13} /> Install

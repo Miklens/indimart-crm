@@ -1,9 +1,11 @@
 import { useState, useRef, useEffect } from 'react';
-import { LayoutDashboard, Users, ShoppingBag, Package, FileText, Repeat, ListChecks, MessageSquare, BarChart2, Settings, ChevronLeft, ChevronRight, Bell, Upload, Sun, Moon, Search, LogOut, X, FileSpreadsheet, Mail, RefreshCw, Lock } from 'lucide-react';
+import { LayoutDashboard, Users, ShoppingBag, Package, FileText, Repeat, ListChecks, MessageSquare, BarChart2, Settings, ChevronLeft, ChevronRight, Bell, Upload, Sun, Moon, Search, LogOut, X, FileSpreadsheet, Mail, RefreshCw, Lock, Download } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { getCurrentUser } from '../firebase';
 import { DATA_CONFIG } from '../utils/dataConfig';
+import { findDuplicateLeadInList } from '../utils/deduplication';
 import { exportExecutiveExcel } from '../utils/exportReports';
+import { usePwaInstall } from '../utils/pwaInstall';
 
 function parseCsvLine(line) {
   const out = [];
@@ -45,6 +47,7 @@ const NAV_ITEMS = [
 
 export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onThemeToggle, onSignOut, onLock }) {
   const { currentSection, setCurrentSection, leads, addLead, showBanner, invoiceHistory, gsUrl, gmailSyncing, lastGmailSync, syncGmailLeadsNow } = useApp();
+  const { canPromptInstall, promptInstall } = usePwaInstall();
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -92,12 +95,14 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onTh
       }
       const headers = parseCsvLine(lines[0]).map(h => h.toLowerCase());
       let imported = 0;
+      let merged = 0;
+      const workingList = [...leads];
       lines.slice(1).forEach(line => {
         const vals = parseCsvLine(line);
         const row = {};
         headers.forEach((h, i) => { row[h] = vals[i] || ''; });
         if (!row.customername && !row['customer name']) return;
-        addLead({
+        const candidate = {
           customerName: row.customername || row['customer name'] || '',
           contact: row.contact || row.mobile || row.phone || '',
           product: row.product || '',
@@ -105,15 +110,27 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onTh
           date: row.date || new Date().toISOString().split('T')[0],
           status: row.status || 'New Enquiry',
           source: row.source || 'Other',
-          orderValue: parseFloat(row.ordervalue || row['order value'] || 0),
+          orderValue: parseFloat(String(row.ordervalue || row['order value'] || 0).replace(/[^0-9.-]/g, '')) || 0,
           remarks: row.remarks || '',
           followUpDate: row.followupdate || '',
           productList: [],
           history: [{ status: 'New Enquiry', timestamp: Date.now() }],
-        });
-        imported++;
+        };
+        const dupMatch = findDuplicateLeadInList(workingList, candidate);
+        addLead(candidate, { silentDupBanner: true });
+        if (dupMatch) {
+          merged++;
+        } else {
+          workingList.push(candidate);
+          imported++;
+        }
       });
-      showBanner(`✅ Imported ${imported} leads`, 'success');
+      showBanner(
+        merged > 0
+          ? `✅ Imported ${imported} new lead(s) & merged ${merged} duplicate(s)`
+          : `✅ Imported ${imported} leads`,
+        'success'
+      );
       e.target.value = '';
     };
     reader.readAsText(file);
@@ -334,6 +351,21 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onTh
               <button className={`theme-toggle-btn${theme === 'dark' ? ' active' : ''}`}><Moon size={13} /></button>
             </div>
           </div>
+
+          {canPromptInstall && (
+            <button
+              type="button"
+              onClick={promptInstall}
+              style={{
+                display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.45rem',
+                padding: '0.5rem', borderRadius: '0.55rem', border: '1px solid rgba(59,130,246,0.32)',
+                background: 'rgba(59,130,246,0.1)', color: '#60a5fa',
+                fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer', marginTop: '2px',
+              }}
+            >
+              <Download size={13} /> Install Mobile App (PWA)
+            </button>
+          )}
         </div>
       )}
 

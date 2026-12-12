@@ -1,13 +1,15 @@
 import { useState } from 'react';
 import { X, Plus, Trash2, Globe } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { DATA_CONFIG, COUNTRIES, detectCountry } from '../utils/dataConfig';
+import { DATA_CONFIG, COUNTRIES, detectCountry, normalizeContact } from '../utils/dataConfig';
+import { findDuplicateLeadInList } from '../utils/deduplication';
 
 const EMPTY_ROW = { name: '', qty: 1, price: 0, gst: '5', hsn: '', _lastHint: null };
 
 export default function LeadModal({ leadId, onClose }) {
   const { leads, products, addLead, updateLead, showBanner } = useApp();
   const [autofillToast, setAutofillToast] = useState(false);
+  const [allowDuplicateAnyway, setAllowDuplicateAnyway] = useState(false);
   const existing = leadId ? leads.find(l => l.id === leadId) : null;
 
   const [form, setForm] = useState(() => {
@@ -63,7 +65,7 @@ export default function LeadModal({ leadId, onClose }) {
           updated[idx].hsn = catProd.hsn || '';
         }
         let lastPrice = null;
-        const normFn = r => { const d = String(r||'').replace(/\D/g,''); return d.length===12&&d.startsWith('91')?d.slice(2):d.slice(-10)||r.trim(); };
+        const normFn = r => normalizeContact(r) || String(r || '').trim();
         if (form.contact) {
           const pastLeads = leads.filter(l => normFn(l.contact) === normFn(form.contact) && l.id !== leadId);
           pastLeads.slice().reverse().forEach(l => {
@@ -84,7 +86,7 @@ export default function LeadModal({ leadId, onClose }) {
     });
   };
 
-  const normFn = r => { const d = String(r||'').replace(/\D/g,''); return d.length===12&&d.startsWith('91')?d.slice(2):d.slice(-10)||r.trim(); };
+  const normFn = r => normalizeContact(r) || String(r || '').trim();
   const autoFill = (phone) => {
     if (!phone || phone.length < 5) return;
     const detected = detectCountry('', phone);
@@ -143,11 +145,20 @@ export default function LeadModal({ leadId, onClose }) {
       updateLead(leadId, { ...baseData, history });
       showBanner(`✅ Lead ${leadId} updated.`, 'success');
     } else {
-      addLead(baseData);
-      showBanner('✅ New lead created!', 'success');
+      const res = addLead(baseData, { allowDuplicate: allowDuplicateAnyway });
+      if (!res?.mergedLeadId) {
+        showBanner('✅ New lead created!', 'success');
+      }
     }
     onClose();
   };
+
+  const potentialDuplicate = !existing && form.contact?.trim()
+    ? findDuplicateLeadInList(leads, {
+        ...form,
+        product: productRows.map(r => r.name).filter(Boolean).join(', '),
+      })
+    : null;
 
   const isLost = DATA_CONFIG.getLostStatusLabels().includes(form.status);
   const customerSuggestions = [...new Map(leads.map(l => [l.contact, l])).values()];
@@ -201,7 +212,36 @@ export default function LeadModal({ leadId, onClose }) {
             </div>
           </div>
 
-          <div className="form-row" style={{ marginBottom: '0.75rem', gridTemplateColumns: '1.2fr 1fr 1fr 1fr' }}>
+          {potentialDuplicate && (
+            <div style={{
+              marginBottom: '0.75rem',
+              padding: '0.6rem 0.85rem',
+              borderRadius: '0.5rem',
+              background: 'rgba(245,158,11,0.1)',
+              border: '1px solid rgba(245,158,11,0.35)',
+              fontSize: '0.76rem',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '0.75rem',
+              flexWrap: 'wrap',
+              color: '#fbbf24',
+            }}>
+              <span>
+                ⚠️ Matching active lead exists: <strong>{potentialDuplicate.id}</strong> ({potentialDuplicate.customerName} · {potentialDuplicate.date || 'recent'}). Saving will merge into it automatically.
+              </span>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer', color: 'var(--text-main)', fontSize: '0.74rem', margin: 0 }}>
+                <input
+                  type="checkbox"
+                  checked={allowDuplicateAnyway}
+                  onChange={e => setAllowDuplicateAnyway(e.target.checked)}
+                />
+                Create separate lead anyway
+              </label>
+            </div>
+          )}
+
+          <div className="form-row-4">
             <div className="form-group">
               <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                 <Globe size={13} style={{ color: 'var(--primary)' }} /> Country
@@ -249,7 +289,7 @@ export default function LeadModal({ leadId, onClose }) {
               const rowTotal = rowBase + rowTax;
               return (
                 <div key={idx} style={{ marginBottom: '0.5rem', background: 'rgba(255,255,255,0.02)', padding: '0.5rem', borderRadius: '0.5rem' }}>
-                  <div style={{ display: 'grid', gridTemplateColumns: '2fr 0.8fr 1fr 0.7fr 0.8fr auto', gap: '0.5rem', alignItems: 'center' }}>
+                  <div className="product-row-grid">
                     <div>
                       <input list="prod-suggestions" placeholder="Product name" value={row.name} onChange={e => updateRow(idx, 'name', e.target.value)} required style={{ width: '100%' }} />
                       {row._lastHint != null && (
@@ -317,7 +357,7 @@ export default function LeadModal({ leadId, onClose }) {
 
           <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end', marginTop: '1rem' }}>
             <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
-            <button type="submit" className="btn btn-primary">{existing ? 'Save Changes' : 'Create Lead'}</button>
+            <button type="submit" className="btn btn-primary">{existing ? 'Save Changes' : (potentialDuplicate && !allowDuplicateAnyway ? `Merge into ${potentialDuplicate.id}` : 'Create Lead')}</button>
           </div>
         </form>
       </div>

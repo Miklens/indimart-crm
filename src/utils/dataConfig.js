@@ -1,6 +1,11 @@
-import { COUNTRIES, COUNTRY_MAP, detectCountry, getWhatsAppLink, parseLocation } from './countries';
+import { COUNTRIES, COUNTRY_MAP, detectCountry, getWhatsAppLink, getTelLink, parseLocation } from './countries';
 
-export { COUNTRIES, COUNTRY_MAP, detectCountry, getWhatsAppLink, parseLocation };
+export { COUNTRIES, COUNTRY_MAP, detectCountry, getWhatsAppLink, getTelLink, parseLocation };
+
+export const PRODUCT_CATEGORIES = [
+  'Biofertilizers', 'Biopesticides', 'Biostimulants', 'Humic Acid',
+  'Fulvic Acids', 'Chemical Pesticides', 'Herbicides', 'Micronutrients', 'Macronutrients'
+];
 
 export const DATA_CONFIG = {
   statuses: {
@@ -149,7 +154,7 @@ export function numberToWords(num) {
   str += Number(p[3]) ? seg(p[3]) + 'thousand ' : '';
   str += Number(p[4]) ? a[Number(p[4])] + 'hundred ' : '';
   str += Number(p[5]) ? ((str !== '') ? 'and ' : '') + seg(p[5]) : '';
-  return str.trim();
+  return str.replace(/\s+/g, ' ').trim();
 }
 
 export function flattenInvoices(invoiceHistory) {
@@ -196,23 +201,31 @@ export function flattenInvoices(invoiceHistory) {
   });
 }
 
-export function generateInvoiceNumber(invoiceHistory, companySettings) {
-  const invoiceFormat = companySettings.invoiceFormat || 'standard';
-  const invoicePrefix = (companySettings.invoicePrefix || '').trim();
-  let nextNumber = 101;
+export function resolveFinancialYearCode(companySettings = {}, nowDate = new Date()) {
+  const saved = companySettings?.invoiceFinYear;
+  if (saved && saved !== 'auto') return String(saved).trim();
+  const y = nowDate.getFullYear();
+  const m = nowDate.getMonth();
+  return m >= 3
+    ? `${String(y).slice(-2)}-${String(y + 1).slice(-2)}`
+    : `${String(y - 1).slice(-2)}-${String(y).slice(-2)}`;
+}
+
+export function generateInvoiceNumber(invoiceHistory, companySettings = {}, nowDate = new Date()) {
+  const invoiceFormat = companySettings?.invoiceFormat || 'standard';
+  const invoicePrefix = (companySettings?.invoicePrefix || '').trim();
+  const startOverride = parseInt(companySettings?.invoiceStartNumber, 10) || null;
+  let maxNumber = 100;
   if (invoiceHistory && invoiceHistory.length > 0) {
-    const maxInvoice = invoiceHistory.reduce((max, inv) => {
-      const match = inv.invoiceNumber.match(/IN(\d+)$/i) || inv.invoiceNumber.match(/(\d+)$/);
-      const num = match ? parseInt(match[1]) : 0;
+    maxNumber = invoiceHistory.reduce((max, inv) => {
+      const match = String(inv.invoiceNumber || '').match(/IN(\d+)$/i) || String(inv.invoiceNumber || '').match(/(\d+)$/);
+      const num = match ? parseInt(match[1], 10) : 0;
       return num > max ? num : max;
-    }, 0);
-    if (maxInvoice > 0) nextNumber = maxInvoice + 1;
+    }, 100);
   }
+  const nextNumber = startOverride || (maxNumber + 1);
   if (invoiceFormat === 'custom' && invoicePrefix) {
-    const now = new Date();
-    const yearCode = now.getFullYear().toString().slice(-2);
-    const nextYearCode = (now.getFullYear() + 1).toString().slice(-2);
-    return `${invoicePrefix}/${yearCode}-${nextYearCode}/IN${nextNumber}`;
+    return `${invoicePrefix}/${resolveFinancialYearCode(companySettings, nowDate)}/IN${nextNumber}`;
   }
   return `IN${nextNumber}`;
 }
@@ -244,6 +257,8 @@ DATA_CONFIG.normalizeContact = normalizeContact;
 DATA_CONFIG.getLeadForInvoice = getLeadForInvoice;
 DATA_CONFIG.detectCountry = detectCountry;
 DATA_CONFIG.getWhatsAppLink = getWhatsAppLink;
+DATA_CONFIG.getTelLink = getTelLink;
 DATA_CONFIG.parseLocation = parseLocation;
+DATA_CONFIG.productCategories = PRODUCT_CATEGORIES;
 DATA_CONFIG.COUNTRIES = COUNTRIES;
 DATA_CONFIG.COUNTRY_MAP = COUNTRY_MAP;

@@ -13,7 +13,7 @@
 import {
   collection, doc, setDoc, getDoc, getDocs, updateDoc,
   deleteDoc, writeBatch, onSnapshot, serverTimestamp,
-  query, orderBy
+  query, orderBy, limit
 } from 'firebase/firestore';
 import { getDb } from '../firebase';
 
@@ -51,13 +51,34 @@ export async function fsUpdateLead(id, updates) {
   await updateDoc(ref('leads', id), clean({ ...updates, _updatedAt: serverTimestamp() }));
 }
 
+/**
+ * Batch-update multiple lead documents in chunks of 400 to avoid N+1 network round-trips.
+ */
+export async function fsBatchUpdateLeads(updatesList) {
+  if (!Array.isArray(updatesList) || updatesList.length === 0) return;
+  const db = getDb();
+  const BATCH_SIZE = 400;
+  for (let i = 0; i < updatesList.length; i += BATCH_SIZE) {
+    const chunk = updatesList.slice(i, i + BATCH_SIZE);
+    const batch = writeBatch(db);
+    chunk.forEach(({ id, data }) => {
+      if (!id || !data) return;
+      batch.update(doc(db, 'leads', id), clean({ ...data, _updatedAt: serverTimestamp() }));
+    });
+    await batch.commit();
+  }
+}
+
 export async function fsDeleteLead(id) {
   await deleteDoc(ref('leads', id));
 }
 
-export function fsListenLeads(callback) {
+export function fsListenLeads(callback, maxDocs = 2000) {
+  const q = maxDocs > 0
+    ? query(col('leads'), orderBy('timestamp', 'desc'), limit(maxDocs))
+    : query(col('leads'), orderBy('timestamp', 'desc'));
   return onSnapshot(
-    query(col('leads'), orderBy('timestamp', 'desc')),
+    q,
     snap => callback(snap.docs.map(d => ({ ...d.data(), _fsId: d.id }))),
     err => console.error('leads listener:', err)
   );
@@ -80,6 +101,13 @@ export async function fsSetInvoice(invoice) {
   // merge:true does deep-merge on arrays, so removed items/versions persist in Firestore
   // and overwrite local state when the listener fires. Full overwrite ensures deletions stick.
   await setDoc(ref('invoices', id), clean({ ...invoice, createdAt, _updatedAt: serverTimestamp() }));
+  const numMatch = String(invoice.invoiceNumber || '').match(/(\d+)$/);
+  if (numMatch) {
+    const parsedNum = parseInt(numMatch[1], 10);
+    if (!isNaN(parsedNum) && parsedNum > 0) {
+      fsSetMeta({ lastInvoiceNumber: parsedNum }).catch(() => {});
+    }
+  }
 }
 
 export async function fsUpdateInvoice(invoiceNumber, updates) {
@@ -90,9 +118,12 @@ export async function fsDeleteInvoice(invoiceNumber) {
   await deleteDoc(ref('invoices', safeInvoiceId(invoiceNumber)));
 }
 
-export function fsListenInvoices(callback) {
+export function fsListenInvoices(callback, maxDocs = 2000) {
+  const q = maxDocs > 0
+    ? query(col('invoices'), orderBy('createdAt', 'desc'), limit(maxDocs))
+    : query(col('invoices'), orderBy('createdAt', 'desc'));
   return onSnapshot(
-    query(col('invoices'), orderBy('createdAt', 'desc')),
+    q,
     snap => callback(snap.docs.map(d => ({ ...d.data(), _fsId: d.id }))),
     err => console.error('invoices listener:', err)
   );
@@ -146,16 +177,40 @@ export async function fsSetSettings(settings) {
 // ─── Invoice number sequencing ───────────────────────────────────────────────
 
 export async function fsGetMaxInvoiceNumber() {
-  const snap = await getDocs(col('invoices'));
   let max = 100;
-  snap.docs.forEach(d => {
-    // doc ID has slashes replaced with underscores, but number is still at the end
-    const match = d.id.match(/(\d+)$/);
-    if (match) {
-      const n = parseInt(match[1]);
-      if (n > max) max = n;
+  try {
+    const metaSnap = await getDoc(ref('meta', 'app'));
+    const cachedNum = metaSnap.exists() ? Number(metaSnap.data()?.lastInvoiceNumber) : NaN;
+    if (Number.isFinite(cachedNum) && cachedNum > max) {
+      max = cachedNum;
     }
-  });
+    // Check only the 25 newest invoices instead of downloading the entire collection
+    const recentSnap = await getDocs(query(col('invoices'), orderBy('createdAt', 'desc'), limit(25)));
+    recentSnap.docs.forEach(d => {
+      const match = d.id.match(/(\d+)$/);
+      if (match) {
+        const n = parseInt(match[1], 10);
+        if (n > max) max = n;
+      }
+    });
+    if (cachedNum && max <= cachedNum) return max;
+  } catch {
+    // Fall back to full scan only if indexed recent query is unavailable
+  }
+
+  if (max === 100) {
+    const snap = await getDocs(col('invoices'));
+    snap.docs.forEach(d => {
+      const match = d.id.match(/(\d+)$/);
+      if (match) {
+        const n = parseInt(match[1], 10);
+        if (n > max) max = n;
+      }
+    });
+  }
+  if (max > 100) {
+    fsSetMeta({ lastInvoiceNumber: max }).catch(() => {});
+  }
   return max;
 }
 

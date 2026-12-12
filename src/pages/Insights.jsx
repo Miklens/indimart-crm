@@ -1,5 +1,5 @@
 import { useApp } from '../context/AppContext';
-import { DATA_CONFIG } from '../utils/dataConfig';
+import { DATA_CONFIG, normalizeContact, parseLocation } from '../utils/dataConfig';
 
 export default function Insights() {
   const { leads, invoiceHistory } = useApp();
@@ -13,8 +13,7 @@ export default function Insights() {
     
     const contact = inv.customerContact || inv.contact || '';
     const name = inv.customerName || '';
-    const digits = contact.replace(/\D/g, '');
-    const normContact = digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits.slice(-10) || contact.trim();
+    const normContact = normalizeContact(contact) || contact.trim();
     const key = normContact || name.trim() || inv.invoiceNumber;
     contactLTV[key] = (contactLTV[key] || 0) + received;
     if (!contactMeta[key]) contactMeta[key] = { contact, name };
@@ -32,9 +31,13 @@ export default function Insights() {
     .sort((a, b) => b.ltv - a.ltv)
     .slice(0, 10);
 
-  // City breakdown
+  // City breakdown (normalized so "Bengaluru, Karnataka" groups cleanly with "Bengaluru")
   const cityData = {};
-  leads.forEach(l => { const c = l.city || 'Unknown'; cityData[c] = (cityData[c] || 0) + 1; });
+  leads.forEach(l => {
+    const parsedLoc = l.city ? parseLocation(l.city, l.state, l.country) : null;
+    const c = (parsedLoc?.city && parsedLoc.city !== 'Direct') ? parsedLoc.city : 'Unknown';
+    cityData[c] = (cityData[c] || 0) + 1;
+  });
   const topCities = Object.entries(cityData).sort((a, b) => b[1] - a[1]).slice(0, 8);
 
   // State breakdown
@@ -64,7 +67,7 @@ export default function Insights() {
           <h3 style={{ marginBottom: '1rem', fontSize: '0.9rem' }}>🏆 Top Customers by LTV</h3>
           {topCustomers.length === 0 && <div style={{ color: 'var(--text-dim)', fontSize: '0.85rem' }}>No billed customers yet.</div>}
           {topCustomers.map((c, i) => (
-            <div key={c.key} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.5rem 0', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+            <div key={c.key} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.5rem 0', borderBottom: '1px solid var(--glass-border)' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                 <span style={{ fontWeight: 700, color: i === 0 ? '#f59e0b' : 'var(--text-dim)', fontSize: '0.8rem' }}>#{i + 1}</span>
                 <div>
@@ -87,7 +90,7 @@ export default function Insights() {
                 <span style={{ fontSize: '0.83rem' }}>{city}</span>
                 <span style={{ fontSize: '0.78rem', color: 'var(--text-dim)' }}>{count}</span>
               </div>
-              <div style={{ height: 5, background: 'rgba(255,255,255,0.08)', borderRadius: 3 }}>
+              <div style={{ height: 5, background: 'var(--bg-input)', borderRadius: 3 }}>
                 <div style={{ height: '100%', background: 'var(--primary)', borderRadius: 3, width: `${(count / leads.length) * 100}%` }} />
               </div>
             </div>
@@ -104,7 +107,7 @@ export default function Insights() {
                 <span style={{ fontSize: '0.83rem' }}>{state}</span>
                 <span style={{ fontSize: '0.78rem', color: 'var(--text-dim)' }}>{count} ({leads.length ? ((count / leads.length) * 100).toFixed(1) : 0}%)</span>
               </div>
-              <div style={{ height: 5, background: 'rgba(255,255,255,0.08)', borderRadius: 3 }}>
+              <div style={{ height: 5, background: 'var(--bg-input)', borderRadius: 3 }}>
                 <div style={{ height: '100%', background: '#8b5cf6', borderRadius: 3, width: `${(count / leads.length) * 100}%` }} />
               </div>
             </div>
@@ -121,7 +124,7 @@ export default function Insights() {
                 <span style={{ fontSize: '0.83rem' }}>{src}</span>
                 <span style={{ fontSize: '0.78rem', color: 'var(--text-dim)' }}>{count} ({leads.length ? ((count / leads.length) * 100).toFixed(1) : 0}%)</span>
               </div>
-              <div style={{ height: 5, background: 'rgba(255,255,255,0.08)', borderRadius: 3 }}>
+              <div style={{ height: 5, background: 'var(--bg-input)', borderRadius: 3 }}>
                 <div style={{ height: '100%', background: '#6366f1', borderRadius: 3, width: `${(count / leads.length) * 100}%` }} />
               </div>
             </div>

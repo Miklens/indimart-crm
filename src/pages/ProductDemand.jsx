@@ -88,7 +88,7 @@ export default function ProductDemand() {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '1rem' }}>
         {currentData.map(p => (
           <div key={p.name} className="glass-card">
-            <div style={{ display: 'flex', justifycontent: 'space-between', alignItems: 'flex-start', marginBottom: '0.75rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.75rem' }}>
               <h3 style={{ fontSize: '0.95rem', flex: 1 }}>{p.name}</h3>
               <span style={{ background: 'rgba(16,185,129,0.15)', color: '#10b981', padding: '2px 8px', borderRadius: 999, fontSize: '0.68rem', fontWeight: 700 }}>{p.enquiries} enquiries</span>
             </div>

@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { Save, Upload, X, Wifi, Download, Upload as UploadIcon, RefreshCw, Trash2, Flame, CheckCircle, AlertCircle, Settings2, Eye, EyeOff, Bookmark, Mail, ChevronDown, ChevronUp } from 'lucide-react';
+import { Save, Upload, X, Wifi, Download, RefreshCw, Trash2, Flame, CheckCircle, AlertCircle, Settings2, Eye, EyeOff, Bookmark, Mail, ChevronDown, ChevronUp } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { clearFirebaseConfig, reinitFirebase, isFirebaseConfigured, getFirebaseConfig, getCurrentUser } from '../firebase';
 import MigrationWizard from '../components/MigrationWizard';
@@ -10,7 +10,7 @@ import { isValidAppsScriptUrl } from '../utils/security';
 import { downloadBlobFile, exportExecutiveExcel } from '../utils/exportReports';
 
 export default function Settings() {
-  const { companySettings, saveSettings, gsUrl, saveGsUrl, gsApiSecret, saveGsApiSecret, autoSyncEnabled, toggleAutoSync, testConnection, pullFromSheets, pushToSheets, fullSync, clearLocalCache, isSyncing, showBanner, leads, invoiceHistory, products, importCompleteData, messageTemplates, gmailSyncing, lastGmailSync, syncGmailLeadsNow } = useApp();
+  const { companySettings, saveSettings, gsUrl, saveGsUrl, gsApiSecret, saveGsApiSecret, autoSyncEnabled, lastGsBackup, toggleAutoSync, testConnection, pushToSheets, clearLocalCache, isSyncing, showBanner, leads, invoiceHistory, products, importCompleteData, messageTemplates, gmailSyncing, lastGmailSync, syncGmailLeadsNow } = useApp();
   const [formDraft, setFormDraft] = useState(null);
   const form = { ...companySettings, ...(formDraft || {}) };
   const setForm = (updater) => {
@@ -267,7 +267,7 @@ export default function Settings() {
         </div>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem', flexWrap: 'wrap' }}>
+      <div className="settings-grid">
         {/* Account Security, 2FA, Email OTP & Trusted Devices */}
         <SecuritySettings />
 
@@ -489,11 +489,19 @@ export default function Settings() {
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.5rem', flexWrap: 'wrap', gap: '0.5rem' }}>
             <h3 style={{ margin: 0, fontSize: '1rem', color: 'var(--primary)', display: 'flex', alignItems: 'center', gap: 8 }}>
               <Wifi size={16} /> Google Sheets
-              <span style={{ fontSize: '0.68rem', fontWeight: 400, color: 'var(--text-dim)', background: 'rgba(255,255,255,0.06)', border: '1px solid var(--glass-border)', borderRadius: 4, padding: '1px 6px' }}>BACKUP — writes only, never primary</span>
+              <span style={{ fontSize: '0.68rem', fontWeight: 400, color: 'var(--text-dim)', background: 'rgba(255,255,255,0.06)', border: '1px solid var(--glass-border)', borderRadius: 4, padding: '1px 6px' }}>AUTO-BACKUP MIRROR · Firebase is always source of truth</span>
             </h3>
             {gsUrl ? (
-              <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.75rem', color: '#3b82f6', background: 'rgba(59,130,246,0.1)', border: '1px solid rgba(59,130,246,0.3)', borderRadius: 999, padding: '3px 10px', fontWeight: 700 }}>
-                <CheckCircle size={12} /> Saved in Firebase · {autoSyncEnabled ? 'Auto-backup ON' : 'Manual only'}
+              <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.75rem', color: lastGsBackup?.status === 'error' ? '#ef4444' : '#3b82f6', background: 'rgba(59,130,246,0.1)', border: '1px solid rgba(59,130,246,0.3)', borderRadius: 999, padding: '3px 10px', fontWeight: 700 }}>
+                <CheckCircle size={12} /> {autoSyncEnabled
+                  ? (lastGsBackup?.status === 'syncing'
+                    ? 'Backing up to Sheets...'
+                    : lastGsBackup?.status === 'pending'
+                      ? 'Backup queued...'
+                      : lastGsBackup?.timestamp
+                        ? `Auto-push ON · Last ${new Date(lastGsBackup.timestamp).toLocaleTimeString()}`
+                        : 'Auto-push ON')
+                  : 'Paused (manual only)'}
               </span>
             ) : (
               <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.75rem', color: '#64748b', background: 'rgba(100,116,139,0.1)', border: '1px solid rgba(100,116,139,0.3)', borderRadius: 999, padding: '3px 10px', fontWeight: 700 }}>
@@ -503,8 +511,10 @@ export default function Settings() {
           </div>
           <p style={{ margin: '0 0 1rem', fontSize: '0.78rem', color: 'var(--text-dim)' }}>
             {gsUrl
-              ? (autoSyncEnabled ? '🔄 Every save automatically mirrors data to Google Sheets in background. Firebase remains the source of truth.' : '📋 Google Sheets URL saved. Use manual buttons below to push/pull. Auto-backup is currently OFF.')
-              : '📋 Paste your Google Apps Script URL below to enable Sheets backup. This never replaces Firebase — it only mirrors data.'}
+              ? (autoSyncEnabled
+                ? '🔄 Firebase is your single source of truth. Any change to leads, invoices, products, templates, or settings is automatically backed up to Google Sheets (for Gmail sync, backups & alerts).'
+                : '📋 Auto-backup is currently paused. Turn on the toggle below so changes mirror to Google Sheets automatically.')
+              : '📋 Paste your Google Apps Script URL below to enable automatic Google Sheets backup & Gmail automation. Firebase remains your sole primary database.'}
           </p>
           <div style={{ display: 'flex', gap: '0.75rem', marginBottom: '0.75rem', flexWrap: 'wrap' }}>
             <input value={localGsUrl} onChange={e => setLocalGsUrl(e.target.value)} placeholder="Paste Google Apps Script Web App URL (https://script.google.com/...)" style={{ flex: 2, minWidth: 220 }} />
@@ -530,16 +540,19 @@ export default function Settings() {
           </div>
           {gsUrl && (
             <>
-              <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '1rem' }}>
-                <button className="btn btn-secondary" onClick={pullFromSheets} disabled={isSyncing}><Download size={14} /> Pull from Sheets</button>
-                <button className="btn btn-secondary" onClick={pushToSheets} disabled={isSyncing}><UploadIcon size={14} /> Push to Sheets</button>
-                <button className="btn btn-primary" onClick={fullSync} disabled={isSyncing}><RefreshCw size={14} /> Full Sync</button>
+              <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center', marginBottom: '0.85rem' }}>
+                <button className="btn btn-primary" onClick={pushToSheets} disabled={isSyncing}>
+                  <RefreshCw size={14} className={isSyncing ? 'spin' : ''} /> {isSyncing ? 'Backing up...' : 'Backup Snapshot Now'}
+                </button>
+                <span style={{ fontSize: '0.74rem', color: 'var(--text-dim)' }}>
+                  No manual push/pull needed — edits mirror from Firebase automatically.
+                </span>
               </div>
               <label style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', cursor: 'pointer', fontSize: '0.85rem' }}>
                 <div onClick={() => toggleAutoSync(!autoSyncEnabled)} style={{ width: 36, height: 20, background: autoSyncEnabled ? 'var(--primary)' : '#334155', borderRadius: 999, position: 'relative', cursor: 'pointer', transition: 'background 0.2s', flexShrink: 0 }}>
                   <div style={{ position: 'absolute', top: 2, left: autoSyncEnabled ? 18 : 2, width: 16, height: 16, background: '#fff', borderRadius: '50%', transition: 'left 0.2s' }} />
                 </div>
-                <span><strong>Auto-backup on save</strong> — {autoSyncEnabled ? 'every save silently mirrors to Sheets' : 'OFF — use manual Push button above'}</span>
+                <span><strong>Auto-push to Google Sheets on every change</strong> — {autoSyncEnabled ? 'ON (recommended)' : 'OFF (paused)'}</span>
               </label>
             </>
           )}

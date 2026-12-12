@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { MessageCircle, X, AlertTriangle, ShieldCheck, Layers, RefreshCw } from 'lucide-react';
+import { MessageCircle, X, AlertTriangle, ShieldCheck, Layers } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { DATA_CONFIG, getWhatsAppLink } from '../utils/dataConfig';
+import { normalizeDedupPhone, isGenericBuyerName, isGenericProductName } from '../utils/deduplication';
 import { safeOpenExternalUrl } from '../utils/security';
 
 const nowTimestamp = () => Date.now();
@@ -18,19 +19,15 @@ export default function BulkTools() {
   const STATUS_FILTERS = DATA_CONFIG.getStatusFilterOptions();
   const STATUS_OPTIONS = DATA_CONFIG.getSimpleStatusOptions();
   const [bulkMessage, setBulkMessage] = useState('');
+  const [waQueue, setWaQueue] = useState([]);
+  const [waIndex, setWaIndex] = useState(0);
   const [showInvalidPreview, setShowInvalidPreview] = useState(false);
-  const [showStalePreview, setShowStalePreview] = useState(false);
 
   // 1-Click Merge All States
   const [isMergingAll, setIsMergingAll] = useState(false);
   const [mergeProgress, setMergeProgress] = useState('');
 
-  const normalizeContact = (raw) => {
-    if (!raw) return '';
-    const digits = String(raw).replace(/\D/g, '');
-    if (digits.length === 12 && digits.startsWith('91')) return digits.slice(2);
-    return digits.slice(-10);
-  };
+  const normalizeContact = (raw) => normalizeDedupPhone(raw);
 
   // ── Bulletproof Protection for Invoice-Linked & Manual Leads ────────────────
   const invoicedLeadIds = new Set(
@@ -49,9 +46,6 @@ export default function BulkTools() {
     if (lead.source && lead.source !== 'IndiaMART Direct') return true;
     return false;
   };
-
-  // Real 4 leads from Today (Aug 30)
-  const TODAY_REAL_NAMES = ['ganesh', 'lingala vasudeva reddy', 'uttangi kariyappa', 'nrprajwal devru', 'prajwal devru'];
 
   // Helper to detect date banners or system text captured as buyer names
   const isDummyName = (name) => {
@@ -73,17 +67,6 @@ export default function BulkTools() {
     !isProtectedLead(l) && (isDummyContact(l.contact) || isDummyName(l.customerName))
   );
 
-  // 2. Stale test leads from early buggy runs (30-08-2026) - NEVER includes invoice leads, today's 4 real leads, or manual leads
-  const staleAug30Leads = leads.filter(l => {
-    if (isProtectedLead(l)) return false;
-    const d = String(l.date || '').trim();
-    const isAug30 = d === '30-08-2026' || d === '2026-08-30';
-    if (!isAug30) return false;
-    const nameLower = (l.customerName || '').toLowerCase().trim();
-    const isGenuineToday = TODAY_REAL_NAMES.some(rn => nameLower.includes(rn));
-    return !isGenuineToday;
-  });
-
   const handleCleanInvalidLeads = () => {
     if (!invalidLeads.length) return;
     if (!window.confirm(`Delete ${invalidLeads.length} dummy/invalid sync leads (e.g. date header banners and 0000000000)?\n\n🛡️ All leads with Invoices and your manual leads are 100% PROTECTED and will NOT be touched.`)) return;
@@ -91,20 +74,13 @@ export default function BulkTools() {
     showBanner(`🧹 Cleaned up ${invalidLeads.length} dummy leads!`, 'success');
   };
 
-  const handleCleanStaleAug30Leads = () => {
-    if (!staleAug30Leads.length) return;
-    if (!window.confirm(`Delete ${staleAug30Leads.length} un-invoiced stale test leads from earlier test runs?\n\n🛡️ All leads with INVOICES, Today's 4 genuine leads, and manual leads are 100% PROTECTED and will NOT be touched.`)) return;
-    staleAug30Leads.forEach(l => deleteLead(l.id));
-    showBanner(`🧹 Cleaned up ${staleAug30Leads.length} stale test leads!`, 'success');
-  };
-
   const [masterSelections, setMasterSelections] = useState({});
 
-  // Group leads by normalized contact numbers to find duplicates
+  // Group leads by normalized phone numbers (Indian 10-digit + international) to find duplicates
   const groupedContacts = {};
   leads.forEach(l => {
     const norm = normalizeContact(l.contact);
-    if (!norm || norm.length < 10 || norm === '0000000000') return;
+    if (!norm) return;
     if (!groupedContacts[norm]) groupedContacts[norm] = [];
     groupedContacts[norm].push(l);
   });
@@ -113,21 +89,38 @@ export default function BulkTools() {
     .filter(([, group]) => group.length > 1)
     .map(([contact, group]) => ({ contact, group }));
 
-  const mergeSingleGroup = async (contact, group, prompt = false) => {
-    // If one of the duplicate leads has an invoice attached, prioritize that lead as Master
+  const pickPreferredMaster = (contact, group) => {
     let masterLead = group.find(l => invoicedLeadIds.has(l.id));
-    if (!masterLead) {
+    if (!masterLead && masterSelections[contact]) {
       masterLead = group.find(l => l.id === masterSelections[contact]);
     }
     if (!masterLead) {
-      const realDateLead = group.find(l => l.date && !l.date.startsWith('2026-08-30') && l.date !== '30-08-2026');
-      masterLead = realDateLead || group[0];
+      // Score records so real buyer names (not "Unknown Buyer"), real products, and city details beat placeholders
+      masterLead = group.slice().sort((a, b) => {
+        const score = (l) => (
+          (!isGenericBuyerName(l.customerName) ? 10 : 0) +
+          (!isGenericProductName(l.product) ? 5 : 0) +
+          (l.city ? 3 : 0) +
+          (l.state ? 2 : 0) +
+          ((l.orderValue || 0) > 0 ? 2 : 0)
+        );
+        return score(b) - score(a);
+      })[0];
     }
+    return masterLead || group[0];
+  };
+
+  const mergeSingleGroup = async (contact, group, prompt = false) => {
+    const masterLead = pickPreferredMaster(contact, group);
     const duplicates = group.filter(l => l.id !== masterLead.id);
     if (!duplicates.length) return;
 
+    const bestCustomerName = !isGenericBuyerName(masterLead.customerName)
+      ? masterLead.customerName
+      : (group.find(l => !isGenericBuyerName(l.customerName))?.customerName || masterLead.customerName);
+
     if (prompt) {
-      if (!window.confirm(`Are you sure you want to merge these duplicate leads into ${masterLead.customerName} (${masterLead.id})? This will combine products, remarks, and update invoices.`)) {
+      if (!window.confirm(`Are you sure you want to merge these duplicate leads into ${bestCustomerName} (${masterLead.id})? This will combine products, remarks, and update invoices.`)) {
         return;
       }
     }
@@ -145,11 +138,14 @@ export default function BulkTools() {
         mergedProducts = [...mergedProducts, ...dProds];
       });
 
+      const realProducts = mergedProducts.filter(p => !isGenericProductName(p.name));
+      const poolProducts = realProducts.length > 0 ? realProducts : mergedProducts;
+
       const uniqueProducts = [];
       const seenNames = new Set();
-      mergedProducts.forEach(p => {
+      poolProducts.forEach(p => {
         const pName = (p.name || '').trim();
-        if (!pName || pName === 'IndiaMART Enquiry') {
+        if (!pName || isGenericProductName(pName)) {
           if (!seenNames.has('IndiaMART Enquiry')) {
             uniqueProducts.push(p);
             seenNames.add('IndiaMART Enquiry');
@@ -186,11 +182,10 @@ export default function BulkTools() {
         note: `Merged duplicate leads: ${duplicates.map(d => d.id).join(', ')}`
       });
 
-      const bestDate = (masterLead.date && !masterLead.date.startsWith('2026-08-30') && masterLead.date !== '30-08-2026')
-        ? masterLead.date
-        : (duplicates.find(d => d.date && !d.date.startsWith('2026-08-30') && d.date !== '30-08-2026')?.date || masterLead.date);
+      const bestDate = masterLead.date || duplicates.find(d => d.date)?.date || '';
 
       const updates = {
+        customerName: bestCustomerName,
         date: bestDate,
         productList: finalProducts,
         product: finalProducts.map(p => p.name).join(', '),
@@ -200,7 +195,9 @@ export default function BulkTools() {
         city: masterLead.city || duplicates.find(d => d.city)?.city || '',
         state: masterLead.state || duplicates.find(d => d.state)?.state || '',
         gst: masterLead.gst || duplicates.find(d => d.gst)?.gst || '',
-        source: masterLead.source || duplicates.find(d => d.source)?.source || 'IndiaMART Direct',
+        source: (masterLead.source && masterLead.source !== 'IndiaMART Direct')
+          ? masterLead.source
+          : (duplicates.find(d => d.source)?.source || masterLead.source || 'IndiaMART Direct'),
       };
 
       await updateLead(masterLead.id, updates);
@@ -297,21 +294,48 @@ export default function BulkTools() {
     if (tpl) setBulkMessage(tpl.content || tpl.message || '');
   };
 
+  const buildPersonalizedMessage = (lead) => bulkMessage
+    .replace(/\{\{customerName\}\}/g, lead.customerName || '')
+    .replace(/\{\{customer\}\}/g, lead.customerName || '')
+    .replace(/\{\{product\}\}/g, lead.product || '')
+    .replace(/\{\{orderValue\}\}/g, lead.orderValue || '')
+    .replace(/\{\{city\}\}/g, lead.city || '')
+    .replace(/\{\{company\}\}/g, companySettings.name || 'Company');
+
   const sendBulkMessages = () => {
     if (!bulkMessage || !selected.size) return;
-    const selectedLeads = leads.filter(l => selected.has(l.id));
-    selectedLeads.forEach(lead => {
-      const msg = bulkMessage
-        .replace(/\{\{customerName\}\}/g, lead.customerName)
-        .replace(/\{\{customer\}\}/g, lead.customerName)
-        .replace(/\{\{product\}\}/g, lead.product || '')
-        .replace(/\{\{orderValue\}\}/g, lead.orderValue || '')
-        .replace(/\{\{city\}\}/g, lead.city || '')
-        .replace(/\{\{company\}\}/g, companySettings.name || 'Company');
-      safeOpenExternalUrl(getWhatsAppLink(lead.contact, msg));
+    const selectedLeads = leads.filter(l => selected.has(l.id) && l.contact);
+    if (!selectedLeads.length) {
+      showBanner('Selected leads have no phone numbers.', 'info');
+      return;
+    }
+    const queue = selectedLeads.map(lead => {
+      const text = buildPersonalizedMessage(lead);
+      return {
+        id: lead.id,
+        customerName: lead.customerName || 'Customer',
+        contact: lead.contact,
+        text,
+        url: getWhatsAppLink(lead.contact, text),
+      };
     });
-    showBanner(`📤 Opened WhatsApp for ${selectedLeads.length} leads`, 'success');
+    // Start sequential stepper instead of firing N simultaneous popups (avoids browser popup blockers)
+    setWaQueue(queue);
+    setWaIndex(0);
     setMsgModal(false);
+  };
+
+  const openCurrentWaAndAdvance = () => {
+    const current = waQueue[waIndex];
+    if (!current) return;
+    safeOpenExternalUrl(current.url);
+    if (waIndex + 1 < waQueue.length) {
+      setWaIndex(i => i + 1);
+    } else {
+      showBanner(`✅ Completed WhatsApp queue for ${waQueue.length} lead(s)`, 'success');
+      setWaQueue([]);
+      setWaIndex(0);
+    }
   };
 
   return (
@@ -320,67 +344,6 @@ export default function BulkTools() {
         <h2 className="section-title">⚡ Bulk Tools</h2>
         <span style={{ color: 'var(--text-dim)', fontSize: '0.8rem' }}>{selected.size} selected</span>
       </div>
-
-      {/* ⚠️ Stale Aug 30 Test Leads Quick Cleaner */}
-      {staleAug30Leads.length > 0 && (
-        <div style={{ background: 'rgba(234,179,8,0.08)', border: '1px solid rgba(234,179,8,0.3)', borderRadius: '0.6rem', padding: '1.25rem', marginBottom: '1.25rem' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
-            <div>
-              <div style={{ fontWeight: 700, color: '#facc15', fontSize: '0.95rem', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <RefreshCw size={18} /> {staleAug30Leads.length} Stale "30-08-2026" Test Leads Detected
-              </div>
-              <div style={{ fontSize: '0.8rem', color: 'var(--text-dim)', marginTop: '4px' }}>
-                These {staleAug30Leads.length} leads were saved with today's date during early test runs.
-                <span style={{ color: '#10b981', marginLeft: '6px', fontWeight: 600 }}>
-                  <ShieldCheck size={14} style={{ display: 'inline', verticalAlign: 'middle', marginRight: 2 }} />
-                  All leads with Invoices, Today's 4 genuine leads, and manual leads are 100% PROTECTED.
-                </span>
-              </div>
-            </div>
-            <div style={{ display: 'flex', gap: '8px' }}>
-              <button 
-                className="btn btn-secondary" 
-                onClick={() => setShowStalePreview(!showStalePreview)}
-                style={{ fontSize: '0.8rem', padding: '0.5rem 0.9rem' }}
-              >
-                {showStalePreview ? 'Hide List' : 'Preview List'}
-              </button>
-              <button 
-                className="btn btn-warning" 
-                onClick={handleCleanStaleAug30Leads}
-                style={{ background: 'linear-gradient(135deg,#eab308,#ca8a04)', color: '#000', border: 'none', padding: '0.5rem 1.2rem', fontSize: '0.82rem', borderRadius: '0.4rem', cursor: 'pointer', fontWeight: 700, boxShadow: '0 4px 12px rgba(234,179,8,0.25)' }}
-              >
-                🧹 Clean {staleAug30Leads.length} Stale Leads
-              </button>
-            </div>
-          </div>
-
-          {showStalePreview && (
-            <div style={{ marginTop: '1rem', maxHeight: '180px', overflowY: 'auto', background: 'rgba(0,0,0,0.3)', borderRadius: '6px', padding: '8px', border: '1px solid rgba(255,255,255,0.08)' }}>
-              <table style={{ width: '100%', fontSize: '0.78rem', borderCollapse: 'collapse' }}>
-                <thead>
-                  <tr style={{ color: 'var(--text-dim)', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                    <th style={{ textAlign: 'left', padding: '4px 8px' }}>ID</th>
-                    <th style={{ textAlign: 'left', padding: '4px 8px' }}>Customer</th>
-                    <th style={{ textAlign: 'left', padding: '4px 8px' }}>Contact</th>
-                    <th style={{ textAlign: 'left', padding: '4px 8px' }}>Product</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {staleAug30Leads.map(l => (
-                    <tr key={l.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
-                      <td style={{ padding: '4px 8px', color: 'var(--primary)' }}>{l.id}</td>
-                      <td style={{ padding: '4px 8px', color: '#facc15' }}>{l.customerName}</td>
-                      <td style={{ padding: '4px 8px' }}>{l.contact || 'None'}</td>
-                      <td style={{ padding: '4px 8px', color: 'var(--text-dim)' }}>{l.product}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      )}
 
       {/* ⚠️ Invalid / Wrongly Synced Leads Quick Cleaner */}
       {invalidLeads.length > 0 && (
@@ -510,7 +473,7 @@ export default function BulkTools() {
         {duplicateGroups.length > 0 && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginTop: '0.75rem' }}>
             {duplicateGroups.map(({ contact, group }) => {
-              const currentMasterId = masterSelections[contact] || group[0].id;
+              const currentMasterId = pickPreferredMaster(contact, group).id;
               return (
                 <div key={contact} style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid var(--glass-border)', borderRadius: '0.5rem', padding: '0.75rem' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem', flexWrap: 'wrap', gap: '0.5rem' }}>
@@ -648,8 +611,44 @@ export default function BulkTools() {
             <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end', marginTop: '1.5rem' }}>
               <button className="btn btn-secondary" onClick={() => setMsgModal(false)}>Cancel</button>
               <button className="btn btn-primary" onClick={sendBulkMessages} disabled={!bulkMessage || !selected.size}>
-                <MessageCircle size={14} /> Send via WhatsApp ({selected.size})
+                <MessageCircle size={14} /> Start WhatsApp Queue ({selected.size})
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Sequential WhatsApp Stepper Queue (prevents popup blocker blocking batch tabs) */}
+      {waQueue.length > 0 && waQueue[waIndex] && (
+        <div className="modal-overlay" onClick={e => e.target === e.currentTarget && setWaQueue([])}>
+          <div className="modal-content" style={{ maxWidth: 520 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+              <h2 style={{ margin: 0, fontSize: '1.05rem' }}>WhatsApp Queue ({waIndex + 1} / {waQueue.length})</h2>
+              <button className="btn-icon" onClick={() => setWaQueue([])}><X size={18} /></button>
+            </div>
+            <div style={{ background: 'var(--bg-input)', border: '1px solid var(--glass-border)', borderRadius: '0.5rem', padding: '0.85rem', marginBottom: '1rem' }}>
+              <div style={{ fontWeight: 700, fontSize: '0.95rem' }}>{waQueue[waIndex].customerName}</div>
+              <div style={{ fontSize: '0.78rem', color: 'var(--primary)', marginBottom: '0.5rem' }}>{waQueue[waIndex].contact}</div>
+              <div style={{ fontSize: '0.8rem', color: 'var(--text-dim)', whiteSpace: 'pre-wrap', borderTop: '1px dashed var(--glass-border)', paddingTop: '0.5rem' }}>
+                {waQueue[waIndex].text}
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: '0.6rem', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+              <button className="btn btn-secondary" onClick={() => setWaQueue([])}>Stop</button>
+              <div style={{ display: 'flex', gap: '0.5rem' }}>
+                <button
+                  className="btn btn-secondary"
+                  onClick={() => {
+                    if (waIndex + 1 < waQueue.length) setWaIndex(i => i + 1);
+                    else { setWaQueue([]); setWaIndex(0); }
+                  }}
+                >
+                  Skip
+                </button>
+                <button className="btn btn-primary" onClick={openCurrentWaAndAdvance}>
+                  <MessageCircle size={14} /> {waIndex + 1 < waQueue.length ? 'Open WhatsApp & Next' : 'Open WhatsApp & Finish'}
+                </button>
+              </div>
             </div>
           </div>
         </div>

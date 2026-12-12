@@ -166,6 +166,28 @@ export function getWhatsAppLink(contact, message = '') {
 }
 
 /**
+ * Format safe tel: URI for 1-tap dialing on mobile/desktop; returns '' for dummy/invalid numbers.
+ */
+export function getTelLink(contact) {
+  if (!contact) return '';
+  const raw = String(contact).trim();
+  const digits = raw.replace(/\D/g, '');
+  if (!digits || /^0+$/.test(digits) || digits.length < 7) return '';
+
+  let fullNumber = digits;
+  if (raw.startsWith('+')) {
+    return `tel:+${digits}`;
+  } else if (raw.startsWith('00')) {
+    return `tel:+${digits.replace(/^00/, '')}`;
+  } else if (digits.length === 10 && /^[6-9]\d{9}$/.test(digits)) {
+    fullNumber = `+91${digits}`;
+  } else if (digits.length === 12 && digits.startsWith('91')) {
+    fullNumber = `+${digits}`;
+  }
+  return `tel:${fullNumber}`;
+}
+
+/**
  * Smart location parser separating City, State, and Country
  */
 export function parseLocation(rawCity = '', rawState = '', rawCountry = '') {

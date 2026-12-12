@@ -1,24 +1,40 @@
 import { useState } from 'react';
 import { RefreshCw, Search } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { normalizeContact } from '../utils/dataConfig';
+
+const nowTimestamp = () => Date.now();
 
 export default function SalesHistory() {
   const { invoiceHistory, leads, addLead, showBanner } = useApp();
   const [search, setSearch] = useState('');
   const [visibleCount, setVisibleCount] = useState(50);
-  const [prevSearch, setPrevSearch] = useState(search);
 
-  if (search !== prevSearch) {
-    setPrevSearch(search);
-    setVisibleCount(50);
-  }
-
-  const normC = r => { const d = String(r||'').replace(/\D/g,''); return d.length===12&&d.startsWith('91')?d.slice(2):d.slice(-10)||r.trim(); };
+  const normC = (r) => normalizeContact(r) || String(r || '').trim();
   const handleReorder = (contact, name) => {
     const nc = normC(contact);
     const lastLead = leads.slice().reverse().find(l => normC(l.contact) === nc);
     if (!lastLead) { showBanner('No lead found for this customer.', 'info'); return; }
-    addLead({ ...lastLead, id: undefined, date: new Date().toISOString().split('T')[0], status: 'New Enquiry', followUpDate: '', remarks: `Reorder from ${lastLead.id}`, history: [] });
+    const rest = { ...lastLead };
+    delete rest.id;
+    delete rest.history;
+    delete rest.manualStatus;
+    addLead({
+      ...rest,
+      date: new Date().toISOString().split('T')[0],
+      status: 'New Enquiry',
+      paymentStatus: 'Pending',
+      paymentReceivedAmount: 0,
+      transactionId: '',
+      dispatchDate: '',
+      dispatchMethod: '',
+      trackingId: '',
+      materialReachedDate: '',
+      followUpDate: '',
+      lostReason: '',
+      remarks: `Reorder from ${lastLead.id}`,
+      history: [{ status: 'New Enquiry', timestamp: nowTimestamp() }],
+    });
     showBanner(`✅ Reorder lead created for ${name}`, 'success');
   };
 
@@ -89,7 +105,7 @@ export default function SalesHistory() {
         <Search size={14} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-dim)' }} />
         <input 
           value={search} 
-          onChange={e => setSearch(e.target.value)} 
+          onChange={e => { setSearch(e.target.value); setVisibleCount(50); }} 
           placeholder="Search customer, contact, product, invoice..." 
           style={{ paddingLeft: '2rem' }} 
         />

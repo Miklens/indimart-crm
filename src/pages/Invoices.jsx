@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Search, Trash2, Download, RefreshCw, Eye, Copy, MessageCircle } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
@@ -10,25 +10,32 @@ import LeadDetails from '../components/LeadDetails';
 
 export default function Invoices() {
   const { invoiceHistory, updateInvoiceField, updateInvoicePayment, deleteInvoice, deleteInvoiceVersion, showBanner } = useApp();
-  const { openCustomer360 } = useAppUI();
+  const { openCustomer360, pendingInvoiceNo, clearPendingInvoiceNo } = useAppUI();
   const [search, setSearch] = useState('');
   const [viewInvoice, setViewInvoice] = useState(null);
   const [duplicateInvoice, setDuplicateInvoice] = useState(null);
   const [viewLeadId, setViewLeadId] = useState(null);
   const [expandedVersions, setExpandedVersions] = useState(new Set());
   const [visibleCount, setVisibleCount] = useState(50);
-  const [prevSearch, setPrevSearch] = useState(search);
 
-  if (search !== prevSearch) {
-    setPrevSearch(search);
-    setVisibleCount(50);
-  }
+  const activeViewInvoice = useMemo(() => {
+    if (viewInvoice) return viewInvoice;
+    if (!pendingInvoiceNo) return null;
+    const match = invoiceHistory.find(i => i.invoiceNumber === pendingInvoiceNo);
+    if (!match) return null;
+    return {
+      ...match,
+      _editMode: false,
+      initialVersion: Math.max(0, (match.versions?.length || 1) - 1),
+    };
+  }, [viewInvoice, pendingInvoiceNo, invoiceHistory]);
 
   // ── System Back Button / Gesture Navigation Listener ──
   useEffect(() => {
     const handleBack = (e) => {
-      if (viewInvoice) {
+      if (activeViewInvoice) {
         setViewInvoice(null);
+        clearPendingInvoiceNo();
         e.preventDefault();
       } else if (duplicateInvoice) {
         setDuplicateInvoice(null);
@@ -40,7 +47,7 @@ export default function Invoices() {
     };
     window.addEventListener('app:system-back', handleBack);
     return () => window.removeEventListener('app:system-back', handleBack);
-  }, [viewInvoice, duplicateInvoice, viewLeadId]);
+  }, [activeViewInvoice, clearPendingInvoiceNo, duplicateInvoice, viewLeadId]);
 
   const toggleVersions = (invNo) => setExpandedVersions(prev => {
     const next = new Set(prev);
@@ -101,14 +108,14 @@ export default function Invoices() {
           <div style={{ fontSize: '0.78rem', color: 'var(--text-dim)', marginTop: 2 }}>{invoiceHistory.length} invoice{invoiceHistory.length !== 1 ? 's' : ''} total</div>
         </div>
         <div style={{ display: 'flex', gap: '0.5rem' }}>
-          <button className="btn btn-secondary" onClick={() => setSearch('')}><RefreshCw size={14} /> Refresh</button>
+          <button className="btn btn-secondary" onClick={() => { setSearch(''); setVisibleCount(50); }}><RefreshCw size={14} /> Refresh</button>
           <button className="btn btn-secondary" onClick={exportCSV}><Download size={14} /> Export CSV</button>
         </div>
       </div>
 
       <div style={{ marginBottom: '1.25rem', position: 'relative', maxWidth: 360 }}>
         <Search size={15} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-dim)' }} />
-        <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search invoice #, customer, phone..." style={{ paddingLeft: '2.25rem' }} />
+        <input value={search} onChange={e => { setSearch(e.target.value); setVisibleCount(50); }} placeholder="Search invoice #, customer, phone..." style={{ paddingLeft: '2.25rem' }} />
       </div>
 
       {/* ── MOBILE TOUCH CARDS (Invoices) ── */}
@@ -480,8 +487,8 @@ export default function Invoices() {
         </div>
       )}
 
-      {viewInvoice && (
-        <InvoiceModal lead={viewInvoice} editInvoice={viewInvoice} onClose={() => setViewInvoice(null)} />
+      {activeViewInvoice && (
+        <InvoiceModal lead={activeViewInvoice} editInvoice={activeViewInvoice} onClose={() => { setViewInvoice(null); clearPendingInvoiceNo(); }} />
       )}
       {duplicateInvoice && (
         <InvoiceModal duplicateFrom={duplicateInvoice} onClose={() => setDuplicateInvoice(null)} />

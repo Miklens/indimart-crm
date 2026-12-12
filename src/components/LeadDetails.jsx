@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { ArrowLeft, Edit, RefreshCw, Truck, PackageCheck, FileText, MessageCircle, Eye } from 'lucide-react';
+import { ArrowLeft, Edit, RefreshCw, Truck, PackageCheck, FileText, MessageCircle, Eye, Phone } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { DATA_CONFIG, detectCountry, getWhatsAppLink } from '../utils/dataConfig';
+import { DATA_CONFIG, detectCountry, getWhatsAppLink, getTelLink } from '../utils/dataConfig';
 import { safeOpenExternalUrl } from '../utils/security';
 import InvoiceModal from './InvoiceModal';
 import ProductPicker from './ProductPicker';
@@ -84,6 +84,9 @@ export default function LeadDetails({ leadId, onBack, onEdit }) {
         <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '1rem' }}>
           <button className="btn btn-secondary" onClick={() => { updateLeadStatus(leadId, 'Material Dispatched'); showBanner('✅ Marked In Transit', 'success'); }}><Truck size={14} /> Mark In Transit</button>
           <button className="btn btn-secondary" onClick={() => { updateLeadStatus(leadId, 'Material Reached'); showBanner('✅ Marked Delivered', 'success'); }}><PackageCheck size={14} /> Mark Delivered</button>
+          {getTelLink(lead.contact) && (
+            <a className="btn btn-secondary" href={getTelLink(lead.contact)} style={{ textDecoration: 'none' }}><Phone size={14} style={{ color: '#60a5fa' }} /> Call</a>
+          )}
           <button className="btn btn-secondary" onClick={() => safeOpenExternalUrl(getWhatsAppLink(lead.contact))}><MessageCircle size={14} style={{ color: '#25d366' }} /> WhatsApp</button>
           <button className="btn btn-secondary" onClick={handleGenerateInvoice}><FileText size={14} /> Generate Invoice</button>
           <button className="btn btn-secondary" onClick={reorder}><RefreshCw size={14} /> Reorder</button>
@@ -91,7 +94,7 @@ export default function LeadDetails({ leadId, onBack, onEdit }) {
         </div>
 
         {/* Inline status update */}
-        <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap', borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: '0.75rem' }}>
+        <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap', borderTop: '1px solid var(--glass-border)', paddingTop: '0.75rem' }}>
           <label style={{ fontSize: '0.72rem', color: 'var(--text-dim)', whiteSpace: 'nowrap' }}>Update Status:</label>
           <select value={currentSimpleStatus} onChange={e => {
             const resolved = DATA_CONFIG.resolveStatusFromSimple(e.target.value);
@@ -117,7 +120,7 @@ export default function LeadDetails({ leadId, onBack, onEdit }) {
         <div className="kpi-card" style={{ borderLeft: '4px solid #10b981' }}>
           <div className="kpi-label">Payment Status</div>
           <div className="kpi-value" style={{ color: '#10b981', fontSize: '1.2rem' }}>₹{totalPaid.toLocaleString()} / ₹{totalInvoiceValue.toLocaleString()}</div>
-          <div style={{ width: '100%', background: 'rgba(255,255,255,0.1)', height: 5, borderRadius: 3, marginTop: 6 }}>
+          <div style={{ width: '100%', background: 'var(--bg-input)', height: 5, borderRadius: 3, marginTop: 6 }}>
             <div style={{ width: `${payPercent}%`, background: '#10b981', height: '100%', borderRadius: 3 }} />
           </div>
           <div style={{ fontSize: '0.7rem', color: 'var(--text-dim)', marginTop: 4 }}>Balance: ₹{balance.toLocaleString()}</div>
@@ -138,11 +141,11 @@ export default function LeadDetails({ leadId, onBack, onEdit }) {
         </div>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '1.25rem' }}>
+      <div className="lead-details-layout">
         {/* Transaction details */}
         <div className="glass-card">
           <h3 style={{ marginBottom: '1rem', color: 'var(--primary)', fontSize: '0.95rem' }}>Transaction Details</h3>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginBottom: '1rem' }}>
+          <div className="lead-details-fields">
             <div>
               <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)', marginBottom: 3 }}>Products Ordered</div>
               <div style={{ fontWeight: 600 }}>{lead.product || '-'}</div>

@@ -552,6 +552,43 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
         return;
       }
 
+      /* Live-refresh existingLeads from Firestore when an idToken is available so Gmail-synced leads never duplicate */
+      if (config.projectId && config.idToken) {
+        try {
+          var liveUrl = 'https://firestore.googleapis.com/v1/projects/' + encodeURIComponent(config.projectId) + '/databases/(default)/documents/leads?pageSize=500';
+          var liveRes = await fetch(liveUrl, { headers: { 'Authorization': 'Bearer ' + config.idToken } });
+          if (liveRes.ok) {
+            var liveJson = await liveRes.json();
+            if (Array.isArray(liveJson.documents) && liveJson.documents.length > 0) {
+              var freshMap = {};
+              existingLeads.forEach(function(l) { if (l && l.id) freshMap[l.id] = l; });
+              liveJson.documents.forEach(function(d) {
+                var f = d.fields || {};
+                var lid = (f.id && f.id.stringValue) || d.name.split('/').pop();
+                var mNum = String(lid || '').match(/^IM(\\d+)$/);
+                if (mNum) {
+                  var nParsed = parseInt(mNum[1], 10);
+                  if (!isNaN(nParsed) && nParsed >= nextIdNum) nextIdNum = nParsed + 1;
+                }
+                freshMap[lid] = {
+                  id: lid,
+                  contact: (f.contact && f.contact.stringValue) || '',
+                  date: (f.date && f.date.stringValue) || '',
+                  customerName: (f.customerName && f.customerName.stringValue) || '',
+                  source: (f.source && f.source.stringValue) || '',
+                  status: (f.status && f.status.stringValue) || '',
+                  orderValue: Number((f.orderValue && (f.orderValue.doubleValue !== undefined ? f.orderValue.doubleValue : f.orderValue.integerValue)) || 0),
+                  remarks: (f.remarks && f.remarks.stringValue) || '',
+                  city: (f.city && f.city.stringValue) || '',
+                  state: (f.state && f.state.stringValue) || ''
+                };
+              });
+              existingLeads = Object.keys(freshMap).map(function(k) { return freshMap[k]; });
+            }
+          }
+        } catch (liveErr) { /* fallback to snapshot + server-side dedup */ }
+      }
+
       var btn = document.getElementById('start-sync-btn');
       btn.disabled = true;
       btn.style.opacity = '0.7';
@@ -777,13 +814,18 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
           });
           var docId = existing ? existing.id : 'IM' + String(nextIdNum++).padStart(3, '0');
 
-          /* IN-PLACE REWRITE: If lead already exists, preserve all user edits and invoices, but rewrite DATE and TIMESTAMP! */
+          /* IN-PLACE REWRITE: Preserve real buyer names/products & avoid overwriting existing data with Unknown Buyer */
+          var resolvedName = (existing && existing.customerName && !isGenericName(existing.customerName))
+            ? existing.customerName
+            : (!isGenericName(customerName) ? customerName : ((existing && existing.customerName) || customerName));
+          var existingHasRealProduct = existing && existing.product && existing.product !== 'IndiaMART Enquiry' && existing.product !== '[NEW] IndiaMART Enquiry';
+          var resolvedProduct = (existingHasRealProduct && displayProduct === 'IndiaMART Enquiry') ? existing.product : displayProduct;
           var leadPayload = { 
             id: docId, 
             date: formattedDate, 
-            customerName: existing ? existing.customerName : customerName, 
+            customerName: resolvedName, 
             contact: (contact && contact !== '0000000000') ? contact : (existing ? existing.contact : contact), 
-            product: displayProduct, 
+            product: resolvedProduct, 
             status: (existing && existing.status) ? existing.status : syncStatus, 
             followUpDate: existing ? (existing.followUpDate || '') : '', 
             orderValue: (existing && existing.orderValue > 0) ? existing.orderValue : productPrice, 
@@ -792,7 +834,7 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
             city: city || (existing ? existing.city : '') || '', 
             source: existing ? (existing.source || 'IndiaMART Direct') : 'IndiaMART Direct', 
             timestamp: leadDate.getTime(), 
-            productList: [{ name: displayProduct, qty: 1, price: productPrice, gst: productGst, hsn: productHsn }], 
+            productList: [{ name: resolvedProduct, qty: 1, price: productPrice, gst: productGst, hsn: productHsn }], 
             history: (existing && existing.history && existing.history.length) ? existing.history : [{ status: syncStatus, timestamp: Date.now() }] 
           };
 
@@ -828,6 +870,9 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
             var failReason = '';
             var payloadWithMeta = Object.assign({}, leadPayload, { isExisting: Boolean(existing) });
 
+            var finalDocId = docId;
+            var wasMatchedExisting = Boolean(existing);
+
             if (config.gsUrl && config.bookmarkletToken) {
               try {
                 var gsRes = await fetch(config.gsUrl, {
@@ -843,6 +888,8 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
                 var itemRes = (gsJson.results && gsJson.results[0]) || null;
                 if (gsRes.ok && gsJson.success && itemRes && itemRes.ok) {
                   syncOk = true;
+                  if (itemRes.id) finalDocId = itemRes.id;
+                  if (itemRes.deduped) wasMatchedExisting = true;
                 } else {
                   failReason = (itemRes && itemRes.error) || gsJson.error || ('HTTP ' + gsRes.status);
                 }
@@ -893,10 +940,18 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
             }
 
             if (syncOk) {
+              /* Track newly synced lead inside in-memory existingLeads immediately so this scan never creates duplicates */
+              var existingIdx = existingLeads.findIndex(function(el) { return el && el.id === finalDocId; });
+              var trackedLead = Object.assign({}, leadPayload, { id: finalDocId });
+              if (existingIdx !== -1) {
+                existingLeads[existingIdx] = Object.assign({}, existingLeads[existingIdx], trackedLead);
+              } else {
+                existingLeads.push(trackedLead);
+              }
               syncedCount++;
               setStat('stat-synced', syncedCount);
-              var actionTag = existing ? '[DATE REWRITTEN]' : '[NEW LEAD]';
-              if (statusDiv) { statusDiv.innerHTML += '<span style="color:#10b981;">' + escHtml(actionTag) + ' ' + escHtml(customerName) + ' (' + escHtml(docId) + ') ➔ ' + escHtml(formattedDate) + '</span><br>'; }
+              var actionTag = wasMatchedExisting ? '[DEDUPED / UPDATED]' : '[NEW LEAD]';
+              if (statusDiv) { statusDiv.innerHTML += '<span style="color:#10b981;">' + escHtml(actionTag) + ' ' + escHtml(resolvedName) + ' (' + escHtml(finalDocId) + ') ➔ ' + escHtml(formattedDate) + '</span><br>'; }
             } else {
               errorCount++;
               setStat('stat-failed', errorCount);

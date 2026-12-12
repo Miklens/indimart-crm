@@ -1,12 +1,7 @@
 import { useState } from 'react';
-import { Plus, Edit3, Trash2, X } from 'lucide-react';
+import { Plus, Edit3, Trash2, X, Search } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { DATA_CONFIG } from '../utils/dataConfig';
-
-const CATEGORIES = [
-  'Biofertilizers', 'Biopesticides', 'Biostimulants', 'Humic Acid', 
-  'Fulvic Acids', 'Chemical Pesticides', 'Herbicides', 'Micronutrients', 'Macronutrients'
-];
+import { DATA_CONFIG, PRODUCT_CATEGORIES } from '../utils/dataConfig';
 
 function ProductModal({ product, onClose, onSave, companySettings }) {
   const [form, setForm] = useState({ 
@@ -20,7 +15,7 @@ function ProductModal({ product, onClose, onSave, companySettings }) {
   const [customCategoryName, setCustomCategoryName] = useState('');
 
   const allCategories = [
-    ...CATEGORIES,
+    ...PRODUCT_CATEGORIES,
     ...(companySettings?.customCategories || [])
   ];
 
@@ -64,7 +59,7 @@ function ProductModal({ product, onClose, onSave, companySettings }) {
           </div>
 
           {showCustomInput && (
-            <div className="form-group animate-fade-in" style={{ marginTop: '0.5rem', padding: '0.5rem', background: 'rgba(0,0,0,0.15)', borderRadius: '0.4rem', border: '1px solid var(--glass-border)' }}>
+            <div className="form-group animate-fade-in" style={{ marginTop: '0.5rem', padding: '0.5rem', background: 'var(--bg-input)', borderRadius: '0.4rem', border: '1px solid var(--glass-border)' }}>
               <label style={{ fontSize: '0.72rem' }}>Custom Category Name</label>
               <div style={{ display: 'flex', gap: '0.5rem' }}>
                 <input 
@@ -113,13 +108,27 @@ export default function Catalog() {
   const [editProduct, setEditProduct] = useState(null);
   const [showAdd, setShowAdd] = useState(false);
   const [showOnlyCatalogStats, setShowOnlyCatalogStats] = useState(true);
+  const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('all');
+
+  const allCategoryChoices = [...new Set([...PRODUCT_CATEGORIES, ...(companySettings?.customCategories || []), ...products.map(p => p.category).filter(Boolean)])];
+
+  const filteredProducts = products.filter(p => {
+    const q = search.trim().toLowerCase();
+    const matchSearch = !q ||
+      String(p.name || '').toLowerCase().includes(q) ||
+      String(p.hsn || '').toLowerCase().includes(q) ||
+      String(p.category || '').toLowerCase().includes(q);
+    const matchCat = categoryFilter === 'all' || (p.category || '') === categoryFilter;
+    return matchSearch && matchCat;
+  });
 
   const handleSave = (data, newCustomCategory) => {
     if (newCustomCategory) {
-      const currentCustom = companySettings.customCategories || [];
+      const currentCustom = companySettings?.customCategories || [];
       if (!currentCustom.includes(newCustomCategory)) {
         saveSettings({
-          ...companySettings,
+          ...(companySettings || {}),
           customCategories: [...currentCustom, newCustomCategory]
         });
       }
@@ -156,18 +165,39 @@ export default function Catalog() {
   return (
     <div className="page-section">
       <div className="section-header">
-        <h2 className="section-title">Product Catalog</h2>
+        <div>
+          <h2 className="section-title">Product Catalog</h2>
+          <div style={{ fontSize: '0.78rem', color: 'var(--text-dim)', marginTop: 2 }}>
+            Showing {filteredProducts.length} of {products.length} product{products.length !== 1 ? 's' : ''}
+          </div>
+        </div>
         <button className="btn btn-primary" onClick={() => setShowAdd(true)}><Plus size={14} /> Add Product</button>
+      </div>
+
+      <div style={{ display: 'flex', gap: '0.65rem', marginBottom: '1rem', flexWrap: 'wrap' }}>
+        <div style={{ position: 'relative', flex: 1, minWidth: 180 }}>
+          <Search size={14} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-dim)' }} />
+          <input
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+            placeholder="Search product name, HSN, or category..."
+            style={{ paddingLeft: '2.2rem' }}
+          />
+        </div>
+        <select value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)} style={{ minWidth: 165, width: 'auto' }}>
+          <option value="all">All Categories</option>
+          {allCategoryChoices.map(c => <option key={c} value={c}>{c}</option>)}
+        </select>
       </div>
 
       <div className="table-wrapper" style={{ marginBottom: '1.5rem' }}>
         <table>
           <thead><tr><th>Product Name</th><th>Category</th><th>HSN</th><th>GST</th><th>Price</th><th>Actions</th></tr></thead>
           <tbody>
-            {products.length === 0 && (
-              <tr><td colSpan={6} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-dim)' }}>No products yet. Add products to auto-fill in lead forms.</td></tr>
+            {filteredProducts.length === 0 && (
+              <tr><td colSpan={6} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-dim)' }}>{products.length === 0 ? 'No products yet. Add products to auto-fill in lead forms.' : 'No products matching search/filter.'}</td></tr>
             )}
-            {products.map(p => (
+            {filteredProducts.map(p => (
               <tr key={p.id}>
                 <td style={{ fontWeight: 600 }}>{p.name}</td>
                 <td style={{ color: 'var(--text-dim)', fontSize: '0.85rem' }}>{p.category || '-'}</td>

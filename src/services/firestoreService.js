@@ -36,11 +36,6 @@ function safeInvoiceId(invoiceNumber) {
 
 // ─── Leads ───────────────────────────────────────────────────────────────────
 
-export async function fsGetLeads() {
-  const snap = await getDocs(query(col('leads'), orderBy('timestamp', 'desc')));
-  return snap.docs.map(d => ({ ...d.data(), _fsId: d.id }));
-}
-
 export async function fsSetLead(lead) {
   const id = lead.id || lead._fsId;
   if (!id) throw new Error('Lead id required');
@@ -86,11 +81,6 @@ export function fsListenLeads(callback, maxDocs = 2000) {
 
 // ─── Invoices ────────────────────────────────────────────────────────────────
 
-export async function fsGetInvoices() {
-  const snap = await getDocs(query(col('invoices'), orderBy('createdAt', 'desc')));
-  return snap.docs.map(d => ({ ...d.data(), _fsId: d.id }));
-}
-
 export async function fsSetInvoice(invoice) {
   const id = safeInvoiceId(invoice.invoiceNumber);
   if (!id) throw new Error('invoiceNumber required');
@@ -108,10 +98,6 @@ export async function fsSetInvoice(invoice) {
       fsSetMeta({ lastInvoiceNumber: parsedNum }).catch(() => {});
     }
   }
-}
-
-export async function fsUpdateInvoice(invoiceNumber, updates) {
-  await updateDoc(ref('invoices', safeInvoiceId(invoiceNumber)), clean({ ...updates, _updatedAt: serverTimestamp() }));
 }
 
 export async function fsDeleteInvoice(invoiceNumber) {
@@ -216,11 +202,6 @@ export async function fsGetMaxInvoiceNumber() {
 
 // ─── Meta ────────────────────────────────────────────────────────────────────
 
-export async function fsGetMeta() {
-  const snap = await getDoc(ref('meta', 'app'));
-  return snap.exists() ? snap.data() : {};
-}
-
 export async function fsSetMeta(data) {
   await setDoc(ref('meta', 'app'), clean({ ...data, _updatedAt: serverTimestamp() }), { merge: true });
 }
@@ -270,13 +251,4 @@ export async function fsMigrateAll({ leads, invoices, products, templates, setti
 
   await fsSetMeta({ migratedAt: new Date().toISOString(), totalRecords: total });
   return { done, total };
-}
-
-// ─── Full export (all collections → plain objects) ───────────────────────────
-
-export async function fsExportAll() {
-  const [leads, invoices, products, templates, settings] = await Promise.all([
-    fsGetLeads(), fsGetInvoices(), fsGetProducts(), fsGetTemplates(), fsGetSettings()
-  ]);
-  return { leads, invoices, products, templates, settings };
 }

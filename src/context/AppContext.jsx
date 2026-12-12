@@ -11,7 +11,7 @@ import {
   fsGetSettings, fsSetSettings, fsGetMaxInvoiceNumber,
   fsSetMeta, fsListenMeta,
 } from '../services/firestoreService';
-import { scheduleGsBackup, flushGsBackupNow, gsTestConnection, gsPullAll, gsSyncAll, gsSyncFirebaseConfig, gsTriggerGmailSync } from '../services/gsBackupService';
+import { scheduleGsBackup, flushGsBackupNow, gsTestConnection, gsSyncAll, gsSyncFirebaseConfig, gsTriggerGmailSync } from '../services/gsBackupService';
 import { isValidAppsScriptUrl, sanitizeJsonObject, purgeAllSensitiveBrowserCaches } from '../utils/security';
 
 const AppContext = createContext(null);
@@ -1178,29 +1178,6 @@ export function AppProvider({ children, authUser }) {
     }
   }, [updateSyncStatus, showBanner, companySettings.mobile, gsApiSecret]);
 
-  // pullFromSheets: used for migration — pulls GS data into in-memory state
-  const pullFromSheets = useCallback(async () => {
-    if (isSyncing || !gsUrl) return;
-    setIsSyncing(true);
-    updateSyncStatus('syncing', 'Pulling from Google Sheets...');
-    try {
-      const res = await gsPullAll(gsUrl, gsApiSecret);
-      if (res.leads) setLeads(res.leads);
-      if (res.products?.length) setProducts(res.products);
-      if (res.settings) setCompanySettings(s => ({ ...s, ...res.settings }));
-      if (res.templates) setMessageTemplates(res.templates);
-      if (res.invoices) {
-        const mapped = res.invoices.map(wrapInvoice);
-        setInvoiceHistory(mapped);
-      }
-      updateSyncStatus('connected', 'Pulled ✓');
-      showBanner(`✅ Pulled data from Google Sheets.`, 'success');
-    } catch (err) {
-      updateSyncStatus('error', 'Pull failed');
-      showBanner('❌ Pull failed: ' + err.message, 'error');
-    } finally { setIsSyncing(false); }
-  }, [isSyncing, gsUrl, gsApiSecret, updateSyncStatus, showBanner]);
-
   // pushToSheets: manual backup push (authenticated with idToken + timeout via gsSyncAll)
   const pushToSheets = useCallback(async () => {
     if (isSyncing || !gsUrl) return;
@@ -1229,8 +1206,6 @@ export function AppProvider({ children, authUser }) {
       showBanner('❌ Push failed: ' + err.message, 'error');
     } finally { setIsSyncing(false); }
   }, [isSyncing, gsUrl, gsApiSecret, leads, products, companySettings, invoiceHistory, messageTemplates, updateSyncStatus, showBanner]);
-
-  const fullSync = pushToSheets; // kept for API compat
 
   const clearLocalCache = useCallback(async () => {
     await purgeAllSensitiveBrowserCaches({ preserveSessionAuth: true });
@@ -1422,7 +1397,7 @@ export function AppProvider({ children, authUser }) {
     saveTemplate, deleteTemplate,
     saveInvoiceToHistory, updateInvoiceField, updateInvoicePayment, deleteInvoice, deleteInvoiceVersion,
     saveSettings, saveGsUrl, saveGsApiSecret, toggleAutoSync, getNextInvoiceNumber,
-    testConnection, pullFromSheets, pushToSheets, fullSync, clearLocalCache,
+    testConnection, pushToSheets, clearLocalCache,
     importCompleteData, syncGmailLeadsNow,
     showBanner,
   };
@@ -1434,50 +1409,4 @@ export function useApp() {
   const ctx = useContext(AppContext);
   if (!ctx) throw new Error('useApp must be used within AppProvider');
   return ctx;
-}
-
-function wrapInvoice(inv) {
-  const parseItems = (raw) => {
-    if (!raw) return [];
-    if (Array.isArray(raw)) return raw;
-    try { return JSON.parse(raw); } catch { return []; }
-  };
-  let parsedVersions = inv.versions;
-  if (typeof parsedVersions === 'string') {
-    try { parsedVersions = JSON.parse(parsedVersions); } catch { parsedVersions = []; }
-  }
-  if (Array.isArray(parsedVersions) && parsedVersions.length > 0) {
-    return {
-      ...inv,
-      versions: parsedVersions.map(v => ({ ...v, items: parseItems(v.items) })),
-    };
-  }
-  const items = parseItems(inv.items);
-  return {
-    invoiceNumber: inv.invoiceNumber, customerName: inv.customerName, customerContact: inv.customerContact, customerGst: inv.customerGst, customerCity: inv.customerCity, customerState: inv.customerState, leadId: inv.leadId, latestVersion: 1, createdAt: inv.createdAt, updatedAt: inv.updatedAt,
-    consigneeName: inv.consigneeName || inv.customerName || '',
-    consigneeAddr: inv.consigneeAddr || (inv.customerCity ? `${inv.customerCity}${inv.customerState ? ', ' + inv.customerState : ''}` : ''),
-    consigneeState: inv.consigneeState || inv.customerState || '',
-    consigneeMob: inv.consigneeMob || inv.customerContact || '',
-    consigneeGst: inv.consigneeGst || inv.customerGst || '-',
-    versions: [{ 
-      id: inv.id || `INV${Date.now()}`, 
-      invoiceNumber: inv.invoiceNumber, 
-      invoiceDate: inv.invoiceDate || '', 
-      items, 
-      totalAmount: inv.totalAmount, 
-      otherCharges: inv.otherCharges || 0, 
-      roundOff: inv.roundOff || 0, 
-      status: inv.status || 'Pending', 
-      receivedAmount: inv.receivedAmount || 0, 
-      paymentStatus: inv.paymentStatus || 'Pending', 
-      version: 1, 
-      createdAt: inv.createdAt || new Date().toISOString(),
-      consigneeName: inv.consigneeName || inv.customerName || '',
-      consigneeAddr: inv.consigneeAddr || (inv.customerCity ? `${inv.customerCity}${inv.customerState ? ', ' + inv.customerState : ''}` : ''),
-      consigneeState: inv.consigneeState || inv.customerState || '',
-      consigneeMob: inv.consigneeMob || inv.customerContact || '',
-      consigneeGst: inv.consigneeGst || inv.customerGst || '-',
-    }],
-  };
 }

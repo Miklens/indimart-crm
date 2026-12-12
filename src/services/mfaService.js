@@ -16,16 +16,6 @@ const LS_SECURITY_PREFS_KEY = 'indimart_security_prefs';
 const LS_MFA_LOCKOUT_KEY = 'indimart_mfa_lockout';
 const MFA_MAX_FAILS_BEFORE_LOCK = 5;
 
-export function maskEmailAddress(email) {
-  const clean = String(email || '').trim();
-  const at = clean.indexOf('@');
-  if (at <= 0) return 'your registered email';
-  const local = clean.slice(0, at);
-  const domain = clean.slice(at + 1);
-  const shown = local.length <= 2 ? local[0] : local.slice(0, 2);
-  return `${shown}***@${domain}`;
-}
-
 function readMfaLockState(uid = 'default') {
   const key = `${LS_MFA_LOCKOUT_KEY}_${uid}`;
   for (const store of [() => localStorage.getItem(key), () => sessionStorage.getItem(key)]) {

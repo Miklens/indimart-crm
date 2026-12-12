@@ -1,11 +1,11 @@
 import { useState, useRef, useEffect } from 'react';
 import { Save, Upload, X, Wifi, Download, Upload as UploadIcon, RefreshCw, Trash2, Flame, CheckCircle, AlertCircle, Settings2, Eye, EyeOff, Bookmark, Mail, ChevronDown, ChevronUp } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { clearFirebaseConfig, reinitFirebase, isFirebaseConfigured, getFirebaseConfig } from '../firebase';
+import { clearFirebaseConfig, reinitFirebase, isFirebaseConfigured, getFirebaseConfig, getCurrentUser } from '../firebase';
 import MigrationWizard from '../components/MigrationWizard';
 import SecuritySettings from '../components/SecuritySettings';
 import { generateBookmarkletCode } from '../utils/bookmarklet';
-import { gsSyncFirebaseConfig } from '../services/gsBackupService';
+import { gsSyncFirebaseConfig, gsGetBookmarkletToken } from '../services/gsBackupService';
 import { isValidAppsScriptUrl } from '../utils/security';
 import { downloadBlobFile, exportExecutiveExcel } from '../utils/exportReports';
 
@@ -39,10 +39,42 @@ export default function Settings() {
   const [fbSaving, setFbSaving] = useState(false);
   const [gmailSyncStatus, setGmailSyncStatus] = useState(null);
   const [showGmailSetup, setShowGmailSetup] = useState(false);
+  const [bmAuth, setBmAuth] = useState({ token: '', idToken: '' });
 
   const activeConfig = fbConfigured ? getFirebaseConfig() : null;
 
-  const bookmarkletUrl = activeConfig ? generateBookmarkletCode(activeConfig, products, leads, companySettings.mobile) : '';
+  useEffect(() => {
+    let cancelled = false;
+    if (!fbConfigured) return;
+    const loadBookmarkletAuth = async () => {
+      let idToken = '';
+      let token = '';
+      try {
+        const user = getCurrentUser();
+        if (user && typeof user.getIdToken === 'function') {
+          idToken = await user.getIdToken();
+        }
+      } catch { /* ignore */ }
+      if (gsUrl) {
+        try {
+          token = (await gsGetBookmarkletToken(gsUrl, gsApiSecret || '', false)) || '';
+        } catch { /* fallback to idToken when old Apps Script hasn't been redeployed */ }
+      }
+      if (!cancelled) {
+        setBmAuth({ token, idToken });
+      }
+    };
+    loadBookmarkletAuth();
+    return () => { cancelled = true; };
+  }, [fbConfigured, gsUrl, gsApiSecret]);
+
+  const bookmarkletUrl = activeConfig
+    ? generateBookmarkletCode(activeConfig, products, leads, companySettings.mobile, {
+        gsUrl: gsUrl || '',
+        bookmarkletToken: bmAuth.token,
+        idToken: bmAuth.idToken,
+      })
+    : '';
   const bookmarkletLinkRef = useRef(null);
 
   useEffect(() => {
@@ -571,8 +603,32 @@ export default function Settings() {
                 >
                   Copy Code
                 </button>
+                {gsUrl && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={async () => {
+                      try {
+                        const token = (await gsGetBookmarkletToken(gsUrl, gsApiSecret || '', true)) || '';
+                        const idToken = await (getCurrentUser()?.getIdToken?.() || Promise.resolve(''));
+                        setBmAuth({ token, idToken });
+                        showBanner('🔄 Bookmarklet token rotated! Re-drag "Sync to CRM" to your Bookmarks Bar.', 'success');
+                      } catch (err) {
+                        showBanner('❌ Rotate failed (redeploy google-apps-script.js first): ' + err.message, 'error');
+                      }
+                    }}
+                    style={{ fontSize: '0.78rem', padding: '0.5rem 0.85rem' }}
+                    title="Invalidate old bookmarklet copies and issue a new scoped key"
+                  >
+                    <RefreshCw size={13} /> Rotate Key
+                  </button>
+                )}
                 <span style={{ fontSize: '0.72rem', color: 'var(--text-dim)' }}>
-                  ← Drag to bookmarks bar, or click 'Copy Code' and paste it as the bookmark URL!
+                  {bmAuth.token
+                    ? '🔐 Authenticated via scoped Apps Script key (no database public write).'
+                    : bmAuth.idToken
+                      ? '🔑 Authenticated via current session token (valid 1h — redeploy Apps Script for permanent scoped key).'
+                      : '← Drag updated button to bookmarks bar!'}
                 </span>
               </div>
             </div>

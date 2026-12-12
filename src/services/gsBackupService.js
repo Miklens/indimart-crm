@@ -142,3 +142,15 @@ export async function gsTriggerGmailSync(gsUrl, { projectId = '', apiKey = '', s
     idToken,
   });
 }
+
+/**
+ * Retrieve or rotate the scoped write-only Bookmarklet lead-sync token from Apps Script.
+ */
+export async function gsGetBookmarkletToken(gsUrl, apiSecret = '', rotate = false) {
+  if (!isValidAppsScriptUrl(gsUrl)) return null;
+  const res = await gsPost(gsUrl, {
+    action: rotate ? 'rotateBookmarkletToken' : 'getBookmarkletToken',
+    apiSecret,
+  });
+  return res?.bookmarkletToken || '';
+}

@@ -6,8 +6,14 @@
  * - IN-PLACE DATE REWRITE ENGINE: Matches existing CRM leads by phone or buyer name and updates their date/timestamp directly in Firestore without deleting any records or breaking invoices.
  * - Safe protection for manual leads and invoice-linked leads.
  */
-export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], crmLeads = [], sellerMobile = '') {
-  const configStr = JSON.stringify({ ...firebaseConfig, sellerMobile });
+export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], crmLeads = [], sellerMobile = '', syncOptions = {}) {
+  const configStr = JSON.stringify({
+    ...firebaseConfig,
+    sellerMobile,
+    gsUrl: syncOptions?.gsUrl || '',
+    bookmarkletToken: syncOptions?.bookmarkletToken || '',
+    idToken: syncOptions?.idToken || '',
+  });
   const catalogStr = JSON.stringify(catalogProducts || []);
   
   const mappedLeads = (crmLeads || []).map(l => ({
@@ -757,15 +763,75 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
           }
 
           try {
-            var patchUrl = 'https://firestore.googleapis.com/v1/projects/' + encodeURIComponent(config.projectId) + '/databases/(default)/documents/leads/' + encodeURIComponent(docId) + '?updateMask.fieldPaths=id&updateMask.fieldPaths=date&updateMask.fieldPaths=customerName&updateMask.fieldPaths=contact&updateMask.fieldPaths=product&updateMask.fieldPaths=status&updateMask.fieldPaths=remarks&updateMask.fieldPaths=state&updateMask.fieldPaths=city&updateMask.fieldPaths=source&updateMask.fieldPaths=timestamp&updateMask.fieldPaths=productList&updateMask.fieldPaths=history';
-            var patchDocName = 'projects/' + config.projectId + '/databases/(default)/documents/leads/' + docId;
-            var response = await fetch(patchUrl, {
-              method: 'PATCH',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ name: patchDocName, fields: firestoreFields })
-            });
+            var syncOk = false;
+            var failReason = '';
+            var payloadWithMeta = Object.assign({}, leadPayload, { isExisting: Boolean(existing) });
 
-            if (response.ok) {
+            if (config.gsUrl && config.bookmarkletToken) {
+              try {
+                var gsRes = await fetch(config.gsUrl, {
+                  method: 'POST',
+                  body: JSON.stringify({
+                    action: 'bookmarkletSyncLeads',
+                    bookmarkletToken: config.bookmarkletToken,
+                    fallbackIdToken: config.idToken || '',
+                    leads: [payloadWithMeta]
+                  })
+                });
+                var gsJson = await gsRes.json().catch(function() { return {}; });
+                var itemRes = (gsJson.results && gsJson.results[0]) || null;
+                if (gsRes.ok && gsJson.success && itemRes && itemRes.ok) {
+                  syncOk = true;
+                } else {
+                  failReason = (itemRes && itemRes.error) || gsJson.error || ('HTTP ' + gsRes.status);
+                }
+              } catch (gsErr) {
+                failReason = gsErr.message || 'Apps Script unreachable';
+              }
+            }
+
+            if (!syncOk && config.idToken) {
+              var maskList = existing
+                ? ['id', 'date', 'customerName', 'contact', 'city', 'state', 'source', 'timestamp']
+                : ['id', 'date', 'customerName', 'contact', 'product', 'status', 'remarks', 'state', 'city', 'source', 'timestamp', 'productList', 'history'];
+              var maskQs = maskList.map(function(f) { return 'updateMask.fieldPaths=' + encodeURIComponent(f); }).join('&');
+              var patchUrl = 'https://firestore.googleapis.com/v1/projects/' + encodeURIComponent(config.projectId) + '/databases/(default)/documents/leads/' + encodeURIComponent(docId) + '?' + maskQs;
+              var patchDocName = 'projects/' + config.projectId + '/databases/(default)/documents/leads/' + docId;
+              var patchBody = existing
+                ? {
+                    name: patchDocName,
+                    fields: {
+                      id: firestoreFields.id,
+                      date: firestoreFields.date,
+                      customerName: firestoreFields.customerName,
+                      contact: firestoreFields.contact,
+                      city: firestoreFields.city,
+                      state: firestoreFields.state,
+                      source: firestoreFields.source,
+                      timestamp: firestoreFields.timestamp
+                    }
+                  }
+                : { name: patchDocName, fields: firestoreFields };
+              var response = await fetch(patchUrl, {
+                method: 'PATCH',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'Authorization': 'Bearer ' + config.idToken
+                },
+                body: JSON.stringify(patchBody)
+              });
+              if (response.ok) {
+                syncOk = true;
+              } else {
+                failReason = response.status === 401 || response.status === 403
+                  ? 'Auth expired (403) — re-drag Sync to CRM from Settings'
+                  : ('HTTP ' + response.status);
+              }
+            } else if (!syncOk && !failReason) {
+              failReason = 'Missing auth token — re-drag Sync to CRM from Settings & redeploy Apps Script';
+            }
+
+            if (syncOk) {
               syncedCount++;
               setStat('stat-synced', syncedCount);
               var actionTag = existing ? '[DATE REWRITTEN]' : '[NEW LEAD]';
@@ -773,7 +839,7 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
             } else {
               errorCount++;
               setStat('stat-failed', errorCount);
-              if (statusDiv) { statusDiv.innerHTML += '<span style="color:#f43f5e;">[FAIL] Update rejected for ' + escHtml(customerName) + '</span><br>'; }
+              if (statusDiv) { statusDiv.innerHTML += '<span style="color:#f43f5e;">[FAIL] ' + escHtml(customerName) + (failReason ? ' — ' + escHtml(failReason) : '') + '</span><br>'; }
             }
           } catch (err) {
             errorCount++;

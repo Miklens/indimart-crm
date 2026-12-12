@@ -1125,6 +1125,105 @@ function handleSaveSecurityPolicy_(body) {
   };
 }
 
+// ─── SCOPED BOOKMARKLET LEAD SYNC (WRITE-ONLY TO LEADS) ──────────────────────
+
+function getOrRotateBookmarkletToken_(rotate) {
+  const props = PropertiesService.getScriptProperties();
+  let token = props.getProperty('BOOKMARKLET_SYNC_TOKEN');
+  if (!token || rotate) {
+    token = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '');
+    props.setProperty('BOOKMARKLET_SYNC_TOKEN', token);
+    if (rotate) {
+      logAction('BOOKMARKLET_TOKEN_ROTATED', 'auth', '', 'Rotated scoped bookmarklet sync token');
+    }
+  }
+  return token;
+}
+
+function handleBookmarkletSyncLeads_(body) {
+  const expectedToken = PropertiesService.getScriptProperties().getProperty('BOOKMARKLET_SYNC_TOKEN');
+  if (!expectedToken || !constantTimeEquals_(body.bookmarkletToken, expectedToken)) {
+    logAction('BOOKMARKLET_UNAUTHORIZED', 'sync', '', 'Rejected bookmarklet sync with invalid/missing token');
+    return { success: false, error: 'Unauthorized bookmarklet token. Re-drag Sync to CRM from CRM Settings.' };
+  }
+
+  const limit = incrementRateWindow_('BM_SYNC_10M', 600, 30);
+  if (!limit.allowed) {
+    return { success: false, error: 'Rate limit exceeded. Try again in ' + limit.remainingSecs + 's.' };
+  }
+
+  const items = Array.isArray(body.leads) ? body.leads.slice(0, 25) : [];
+  if (items.length === 0) {
+    return { success: true, results: [] };
+  }
+
+  const cfg = getGmailSyncConfig_();
+  if (!cfg.projectId) {
+    return { success: false, error: 'Firebase Project ID not configured in Apps Script.' };
+  }
+
+  const authHeaders = getFirestoreAuthHeaders_(cfg, body.fallbackIdToken || '');
+  if (!authHeaders || !authHeaders.Authorization) {
+    return {
+      success: false,
+      error: 'Apps Script Firebase session missing. Click Gmail Sync once in CRM tab or run configureFirestoreAuthUser() in Apps Script.'
+    };
+  }
+
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const lock = LockService.getScriptLock();
+  lock.tryLock(8000);
+
+  const results = [];
+  try {
+    for (let i = 0; i < items.length; i++) {
+      const l = items[i];
+      const docId = String(l && l.id || '').trim();
+      const customerName = String(l && l.customerName || '').trim();
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(docId) || !customerName) {
+        results.push({ id: docId || 'unknown', ok: false, error: 'Invalid lead id or customerName' });
+        continue;
+      }
+
+      const payload = {
+        id: docId,
+        date: String(l.date || ''),
+        customerName: customerName.slice(0, 140),
+        contact: normalizeIndianMobile_(l.contact) || String(l.contact || '').slice(0, 32),
+        product: String(l.product || 'IndiaMART Enquiry').slice(0, 200),
+        status: String(l.status || 'New Enquiry').slice(0, 60),
+        followUpDate: String(l.followUpDate || '').slice(0, 32),
+        orderValue: Number(l.orderValue) || 0,
+        remarks: String(l.remarks || '').slice(0, 1000),
+        state: String(l.state || '').slice(0, 80),
+        city: String(l.city || '').slice(0, 80),
+        source: String(l.source || 'IndiaMART Direct').slice(0, 80),
+        timestamp: Number(l.timestamp) || Date.now(),
+        productList: Array.isArray(l.productList) ? l.productList.slice(0, 20) : [],
+        history: Array.isArray(l.history) && l.history.length ? l.history.slice(0, 30) : [{ status: String(l.status || 'New Enquiry'), timestamp: Date.now() }],
+        updatedAt: new Date().toISOString()
+      };
+
+      const updateFields = l.isExisting
+        ? ['id', 'date', 'customerName', 'contact', 'city', 'state', 'source', 'timestamp', 'updatedAt']
+        : null;
+      const fsRes = pushLeadToFirestore_(cfg, payload, authHeaders, updateFields);
+      if (fsRes.ok) {
+        if (!l.isExisting) appendLeadToSheet_(ss, payload);
+        results.push({ id: docId, ok: true });
+      } else {
+        results.push({ id: docId, ok: false, code: fsRes.code, error: 'Firestore HTTP ' + fsRes.code });
+      }
+    }
+  } finally {
+    try { lock.releaseLock(); } catch (ignore) { }
+  }
+
+  const okCount = results.filter(r => r.ok).length;
+  logAction('BOOKMARKLET_SYNC', 'batch', '', 'Synced ' + okCount + '/' + results.length + ' leads from Seller Panel');
+  return { success: true, results: results };
+}
+
 // ─── HTTP ROUTER ────────────────────────────────────────────────────────────── 
 
 function doGet(e) {
@@ -1140,12 +1239,23 @@ function doPost(e) {
     return buildResponse({ success: false, error: 'Invalid JSON body' });
   }
 
+  const action = body.action;
+
+  // Scoped write-only Bookmarklet endpoint: authenticated by dedicated BOOKMARKLET_SYNC_TOKEN
+  // (never exposes CRM_API_SECRET or full database read permissions to the Seller Panel bookmarklet).
+  if (action === 'bookmarkletSyncLeads') {
+    try {
+      return buildResponse(handleBookmarkletSyncLeads_(body));
+    } catch (err) {
+      logAction('ERROR', action, '', err.message);
+      return buildResponse({ success: false, error: err.message });
+    }
+  }
+
   if (!verifyApiSecret_(body.apiSecret)) {
     logAction('UNAUTHORIZED', String(body.action || 'unknown'), '', 'Rejected request with invalid/missing apiSecret');
     return buildResponse({ success: false, error: 'Unauthorized: invalid or missing API secret.' });
   }
-
-  const action = body.action;
 
   // Enforce verified Firebase ID Token + Owner Allowlist on every Apps Script action whenever Firebase is configured
   const fbCfg = getGmailSyncConfig_();
@@ -1191,6 +1301,12 @@ function doPost(e) {
         break;
       case 'saveSecurityPolicy':
         result = handleSaveSecurityPolicy_(body);
+        break;
+      case 'getBookmarkletToken':
+        result = { success: true, bookmarkletToken: getOrRotateBookmarkletToken_(false) };
+        break;
+      case 'rotateBookmarkletToken':
+        result = { success: true, bookmarkletToken: getOrRotateBookmarkletToken_(true) };
         break;
       default:
         result = { success: false, error: 'Unknown POST action: ' + action };
@@ -2218,12 +2334,14 @@ function toFirestoreValue_(val) {
   return { stringValue: String(val === undefined || val === null ? '' : val) };
 }
 
-function pushLeadToFirestore_(cfg, leadPayload, authHeaders) {
-  const patchFieldsList = [
-    'id', 'date', 'customerName', 'contact', 'product', 'status',
-    'followUpDate', 'orderValue', 'remarks', 'state', 'city',
-    'source', 'timestamp', 'productList', 'history', 'updatedAt'
-  ];
+function pushLeadToFirestore_(cfg, leadPayload, authHeaders, fieldsOverride) {
+  const patchFieldsList = Array.isArray(fieldsOverride) && fieldsOverride.length
+    ? fieldsOverride
+    : [
+        'id', 'date', 'customerName', 'contact', 'product', 'status',
+        'followUpDate', 'orderValue', 'remarks', 'state', 'city',
+        'source', 'timestamp', 'productList', 'history', 'updatedAt'
+      ];
 
   const firestoreFields = {};
   patchFieldsList.forEach(k => {

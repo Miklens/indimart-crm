@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#070d18" />
+  <title>UPI Payment · Proforma Invoice</title>
+  <link rel="icon" type="image/png" href="/icon-192.png" />
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100dvh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: radial-gradient(circle at 20% 0%, rgba(16, 185, 129, 0.16), transparent 50%), #070d18;
+      color: #f8fafc;
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    }
+    .card {
+      width: 100%;
+      max-width: 400px;
+      background: #0e172a;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 20px;
+      padding: 24px 20px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+      text-align: center;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: rgba(16, 185, 129, 0.14);
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      color: #34d399;
+      font-size: 12px;
+      font-weight: 700;
+      margin-bottom: 12px;
+    }
+    h1 {
+      margin: 0 0 4px;
+      font-size: 18px;
+      font-weight: 800;
+      color: #ffffff;
+    }
+    .sub {
+      font-size: 13px;
+      color: #94a3b8;
+      margin-bottom: 16px;
+      word-break: break-word;
+    }
+    .amount-box {
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 14px;
+      padding: 14px 12px;
+      margin-bottom: 16px;
+    }
+    .amount-label {
+      font-size: 11px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: #94a3b8;
+      font-weight: 700;
+    }
+    .amount-val {
+      font-size: 28px;
+      font-weight: 800;
+      color: #10b981;
+      margin-top: 4px;
+    }
+    .upi-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px dashed rgba(255, 255, 255, 0.16);
+      border-radius: 10px;
+      padding: 10px 12px;
+      margin-bottom: 16px;
+      font-size: 13px;
+    }
+    .upi-id {
+      font-weight: 700;
+      color: #e2e8f0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .copy-btn {
+      background: rgba(56, 189, 248, 0.16);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      color: #38bdf8;
+      border-radius: 8px;
+      padding: 5px 10px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .btn-primary {
+      display: block;
+      width: 100%;
+      padding: 13px 16px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, #10b981, #059669);
+      color: #ffffff;
+      font-weight: 800;
+      font-size: 15px;
+      text-decoration: none;
+      border: none;
+      cursor: pointer;
+      margin-bottom: 12px;
+      box-shadow: 0 8px 24px rgba(16, 185, 129, 0.3);
+    }
+    .apps-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .app-btn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 10px 6px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      color: #f8fafc;
+      text-decoration: none;
+      font-size: 12.5px;
+      font-weight: 700;
+    }
+    .hint {
+      font-size: 11.5px;
+      color: #64748b;
+      line-height: 1.45;
+      margin: 0;
+    }
+    .error-msg {
+      color: #f87171;
+      font-size: 13px;
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="brand">UPI Payment Link</div>
+    <h1 id="payeeName">Merchant Payment</h1>
+    <div class="sub" id="invoiceNote">Proforma Invoice</div>
+
+    <div class="amount-box">
+      <div class="amount-label">Amount Payable</div>
+      <div class="amount-val" id="amountDisplay">₹0.00</div>
+    </div>
+
+    <div class="upi-row">
+      <span class="upi-id" id="upiIdText">—</span>
+      <button type="button" class="copy-btn" id="copyBtn">Copy UPI</button>
+    </div>
+
+    <div id="actionArea">
+      <a class="btn-primary" id="anyUpiBtn" href="#">Open UPI App &amp; Pay</a>
+      <div class="apps-grid">
+        <a class="app-btn" id="gpayBtn" href="#">GPay</a>
+        <a class="app-btn" id="phonepeBtn" href="#">PhonePe</a>
+        <a class="app-btn" id="paytmBtn" href="#">Paytm</a>
+      </div>
+      <p class="hint" id="hintText">
+        Tap any button above to open your UPI app with amount pre-filled. On desktop, scan the QR code on the invoice using your mobile UPI app.
+      </p>
+    </div>
+    <div id="errorBox" class="error-msg" hidden>Invalid or missing UPI payment details.</div>
+  </div>
+  <script src="/pay.js"></script>
+</body>
+</html>

@@ -311,6 +311,19 @@ export default function InvoiceModal(props) {
     return `upi://pay?pa=${cleanPa}&pn=${encodeURIComponent(cleanPn)}${amPart}&cu=INR&tn=${encodeURIComponent(cleanTn)}`;
   }, [effectiveUpiId, compName, c?.name, grandTotal, invNo]);
 
+  const upiPayPageUrl = useMemo(() => {
+    if (!effectiveUpiId) return '';
+    const cleanPa = effectiveUpiId.replace(/\s+/g, '');
+    const cleanPn = String(compName || c?.name || 'Merchant').replace(/[^a-zA-Z0-9\s.&-]/g, '').trim() || 'Merchant';
+    const cleanTn = String(invNo || 'Invoice').replace(/[^a-zA-Z0-9\s-]/g, ' ').replace(/\s+/g, ' ').trim() || 'Invoice';
+    const params = new URLSearchParams({ pa: cleanPa, pn: cleanPn, cu: 'INR', tn: cleanTn });
+    if (grandTotal > 0) params.set('am', grandTotal.toFixed(2));
+    const origin = (typeof window !== 'undefined' && /^https?:/i.test(window.location.origin) && !/localhost|127\.0\.0\.1/i.test(window.location.origin))
+      ? window.location.origin
+      : 'https://indimart-crm.vercel.app';
+    return `${origin}/pay.html?${params.toString()}`;
+  }, [effectiveUpiId, compName, c?.name, grandTotal, invNo]);
+
   useEffect(() => {
     if (!upiUri || !showUpiQr) return;
     let cancelled = false;
@@ -418,7 +431,7 @@ export default function InvoiceModal(props) {
       items: rawItems,
       subtotal, totalQty, taxGroups, isInterstate,
       freight: freightNum, freightGst, roundOff, grandTotal,
-      showBankDetails, showUpiQr, effectiveUpiId, upiUri,
+      showBankDetails, showUpiQr, effectiveUpiId, upiUri, upiPayPageUrl,
       logoSrc: c?.logo || '',
       sealSrc: c?.seal || '',
       paymentQrSrc: c?.paymentQr || '',
@@ -949,9 +962,9 @@ export default function InvoiceModal(props) {
                         {Boolean(showUpiQr && ((effectiveUpiId && upiQrUrl) || c?.paymentQr)) && (
                           <div style={{ textAlign: 'center', flexShrink: 0 }}>
                             {upiUri ? (
-                              <a href={upiUri} title="Tap to open UPI App & Pay" style={{ display: 'inline-block', textDecoration: 'none', color: 'inherit' }}>
+                              <a href={upiPayPageUrl || upiUri} target="_blank" rel="noreferrer" title="Tap to open UPI App & Pay" style={{ display: 'inline-block', textDecoration: 'none', color: 'inherit' }}>
                                 <img src={(effectiveUpiId && upiQrUrl) ? upiQrUrl : c.paymentQr} alt="UPI QR" style={{ width: 72, height: 72, objectFit: 'contain', display: 'block', border: '1px solid #cbd5e1', background: '#fff' }} />
-                                <div style={{ fontSize: '5.5pt', fontWeight: 'bold', marginTop: 1 }}>Tap / Scan to Pay</div>
+                                <div style={{ fontSize: '5.5pt', fontWeight: 'bold', marginTop: 1, color: '#0369a1', textDecoration: 'underline' }}>Tap / Scan to Pay</div>
                               </a>
                             ) : (
                               <>

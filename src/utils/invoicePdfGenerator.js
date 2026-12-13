@@ -113,6 +113,7 @@ export async function generateProformaInvoicePdfBlob(data) {
     showUpiQr = true,
     effectiveUpiId = '',
     upiUri = '',
+    upiPayPageUrl = '',
     logoSrc = '',
     sealSrc = '',
     paymentQrSrc = '',
@@ -534,13 +535,19 @@ export async function generateProformaInvoicePdfBlob(data) {
           const labelY = qrY + qrSize + 3.2;
           doc.setFont('helvetica', 'bold');
           doc.setFontSize(5.8);
-          const qrCaption = upiUri ? 'Tap / Scan to Pay' : 'Scan to Pay';
-          if (upiUri) {
+          const tapUrl = upiPayPageUrl || upiUri;
+          const qrCaption = tapUrl ? 'Tap / Scan to Pay' : 'Scan to Pay';
+          if (tapUrl) {
             doc.setTextColor(3, 105, 161);
             doc.text(qrCaption, qrX + qrSize / 2, labelY, { align: 'center' });
+            const capW = doc.getTextWidth(qrCaption);
+            doc.setDrawColor(3, 105, 161);
+            doc.setLineWidth(0.18);
+            doc.line(qrX + qrSize / 2 - capW / 2, labelY + 0.5, qrX + qrSize / 2 + capW / 2, labelY + 0.5);
+            doc.setDrawColor(0, 0, 0);
             doc.setTextColor(0, 0, 0);
-            // Attach real clickable PDF URI link across both the QR image and caption
-            doc.link(qrX - 1, qrY - 1, qrSize + 2, qrSize + 5.5, { url: upiUri });
+            // Use HTTPS payment launcher URL so all PDF viewers open it cleanly and trigger UPI app chooser
+            doc.link(qrX - 1, qrY - 1, qrSize + 2, qrSize + 6, { url: tapUrl });
           } else {
             doc.text(qrCaption, qrX + qrSize / 2, labelY, { align: 'center' });
           }

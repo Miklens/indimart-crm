@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { Plus, Search, Eye, FileText, Edit3, Trash2, MessageCircle, Filter, Upload, FolderPlus, Link, X, LayoutGrid, List, Phone } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
-import { DATA_CONFIG, normalizeDisplayDate, getWhatsAppLink, getTelLink, normalizeContact, PRODUCT_CATEGORIES } from '../utils/dataConfig';
+import { DATA_CONFIG, normalizeDisplayDate, getWhatsAppLink, getTelLink, normalizeContact, PRODUCT_CATEGORIES, stripHtmlTags } from '../utils/dataConfig';
 import { findDuplicateLeadInList } from '../utils/deduplication';
 import { safeOpenExternalUrl } from '../utils/security';
 import { useModalBackHistory } from '../hooks/useModalBackHistory';
@@ -411,11 +411,13 @@ export default function Leads() {
                       style={{ fontWeight: 800, fontSize: '0.96rem', color: 'var(--text-main)', cursor: 'pointer', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
                       onClick={() => openCustomer360({ name: lead.customerName, contact: lead.contact, city: lead.city })}
                     >
-                      {lead.customerName}
+                      {stripHtmlTags(lead.customerName)}
                     </div>
-                    <div style={{ fontSize: '0.74rem', color: 'var(--text-dim)', display: 'flex', alignItems: 'center', gap: '6px', marginTop: 2 }}>
+                    <div style={{ fontSize: '0.74rem', color: 'var(--text-dim)', display: 'flex', alignItems: 'center', gap: '6px', marginTop: 2, flexWrap: 'wrap' }}>
                       <span>{normalizeDisplayDate(lead.date)}</span>
-                      {lead.city && <span>• {lead.city}</span>}
+                      {stripHtmlTags(lead.city) && (
+                        <span>• {stripHtmlTags(lead.city)}{stripHtmlTags(lead.state) ? `, ${stripHtmlTags(lead.state)}` : ''}</span>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -461,13 +463,33 @@ export default function Leads() {
 
               {/* Product enquiry & value */}
               <div style={{ background: 'var(--bg-input)', padding: '0.65rem 0.75rem', borderRadius: '0.65rem', border: '1px solid var(--glass-border)' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-main)' }}>{lead.product || 'No product specified'}</span>
-                  <span style={{ fontWeight: 800, fontSize: '0.95rem', color: 'var(--primary)' }}>₹{(lead.orderValue || 0).toLocaleString()}</span>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                  <span style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-main)' }}>{stripHtmlTags(lead.product) || 'No product specified'}</span>
+                  <span style={{ fontWeight: 800, fontSize: '0.95rem', color: 'var(--primary)', flexShrink: 0 }}>₹{(lead.orderValue || 0).toLocaleString()}</span>
                 </div>
                 {lead.contact && (
                   <div style={{ fontSize: '0.74rem', color: 'var(--text-dim)', marginTop: 4, display: 'flex', alignItems: 'center', gap: 4 }}>
                     <Phone size={11} /> <span>{/^[6-9]\d{9}$/.test(String(lead.contact).trim()) ? `+91 ${lead.contact}` : lead.contact}</span>
+                  </div>
+                )}
+                {stripHtmlTags(lead.remarks) && (
+                  <div
+                    onClick={() => setDetailsLeadId(lead.id)}
+                    style={{
+                      fontSize: '0.73rem',
+                      color: 'var(--text-dim)',
+                      marginTop: 6,
+                      paddingTop: 6,
+                      borderTop: '1px dashed var(--glass-border)',
+                      display: '-webkit-box',
+                      WebkitLineClamp: 2,
+                      WebkitBoxOrient: 'vertical',
+                      overflow: 'hidden',
+                      lineHeight: 1.4,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {stripHtmlTags(lead.remarks)}
                   </div>
                 )}
               </div>
@@ -566,7 +588,7 @@ export default function Leads() {
                     <td style={{ whiteSpace: 'nowrap', fontSize: '0.8rem', color: 'var(--text-dim)', fontWeight: 600 }}>
                       {normalizeDisplayDate(lead.date)}
                     </td>
-                    <td>
+                    <td style={{ minWidth: 185 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
                         <div style={{
                           width: 32, height: 32, borderRadius: '50%',
@@ -575,16 +597,16 @@ export default function Leads() {
                           color: '#fff', fontWeight: 800, fontSize: '0.78rem', flexShrink: 0,
                           boxShadow: '0 2px 8px rgba(0,0,0,0.2)'
                         }}>
-                          {(String(lead.customerName || 'U').trim()[0] || 'U').toUpperCase()}
+                          {(String(stripHtmlTags(lead.customerName) || 'U').trim()[0] || 'U').toUpperCase()}
                         </div>
                         <div>
                           <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.35rem' }}>
                             <span 
                               style={{ fontWeight: 700, color: 'var(--text-main)', cursor: 'pointer', fontSize: '0.88rem' }}
-                              onClick={() => openCustomer360({ name: lead.customerName, contact: lead.contact, city: lead.city })}
+                              onClick={() => openCustomer360({ name: stripHtmlTags(lead.customerName), contact: lead.contact, city: stripHtmlTags(lead.city) })}
                               title="Open Customer 360"
                             >
-                              {lead.customerName}
+                              {stripHtmlTags(lead.customerName)}
                             </span>
                             {(() => {
                               const key = normC(lead.contact) || String(lead.customerName || '').trim();
@@ -600,15 +622,15 @@ export default function Leads() {
                             })()}
                           </div>
                           <div style={{ fontSize: '0.75rem', color: 'var(--text-dim)', marginTop: 1 }}>
-                            {lead.contact}{lead.city ? ` • ${lead.city}` : ''}
+                            {lead.contact}{stripHtmlTags(lead.city) ? ` • ${stripHtmlTags(lead.city)}` : ''}
                           </div>
                         </div>
                       </div>
                     </td>
-                    <td>
+                    <td style={{ minWidth: 165 }}>
                       <div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
-                          <span style={{ fontWeight: 600, fontSize: '0.84rem' }}>{lead.product}</span>
+                          <span style={{ fontWeight: 600, fontSize: '0.84rem' }}>{stripHtmlTags(lead.product)}</span>
                           {!lead.linkedProduct && !lead.productList?.length && lead.product && (
                             <div style={{ display: 'flex', gap: '0.2rem' }}>
                               {!products.some(p => p.name === String(lead.product || '').trim()) && (
@@ -711,10 +733,12 @@ export default function Leads() {
                         onChange={e => updateLead(lead.id, { followUpDate: e.target.value })}
                         style={{ fontSize: '0.75rem', color: lead.followUpDate && lead.followUpDate < new Date().toISOString().split('T')[0] ? '#ef4444' : undefined, fontWeight: 600 }} />
                     </td>
-                    <td style={{ maxWidth: 180 }}>
+                    <td style={{ minWidth: 165, maxWidth: 240 }}>
                       <input className="table-inline-input"
                         key={lead.id + '-rem-' + (lead.remarks || '').slice(0,10)}
-                        defaultValue={lead.remarks || ''} placeholder="Remarks..."
+                        defaultValue={stripHtmlTags(lead.remarks) || ''}
+                        title={stripHtmlTags(lead.remarks) || ''}
+                        placeholder="Remarks..."
                         onBlur={e => { if (e.target.value !== (lead.remarks || '')) updateLead(lead.id, { remarks: e.target.value }); }} />
                     </td>
                     <td>

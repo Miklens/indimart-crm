@@ -119,6 +119,11 @@ export const DATA_CONFIG = {
   }
 };
 
+export function stripHtmlTags(val) {
+  if (!val) return '';
+  return String(val).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
 export function formatDate(date) {
   const d = new Date(date);
   const day = String(d.getDate()).padStart(2, '0');

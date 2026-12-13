@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ArrowLeft, Edit, RefreshCw, Truck, PackageCheck, FileText, MessageCircle, Eye, Phone } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { DATA_CONFIG, detectCountry, getWhatsAppLink, getTelLink } from '../utils/dataConfig';
+import { DATA_CONFIG, detectCountry, getWhatsAppLink, getTelLink, stripHtmlTags } from '../utils/dataConfig';
 import { safeOpenExternalUrl } from '../utils/security';
 import InvoiceModal from './InvoiceModal';
 import ProductPicker from './ProductPicker';
@@ -69,13 +69,13 @@ export default function LeadDetails({ leadId, onBack, onEdit }) {
     <div className="page-section">
       <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1.5rem', flexWrap: 'wrap' }}>
         <button className="btn btn-secondary" onClick={onBack}><ArrowLeft size={14} /> Back to Leads</button>
-        <h2 style={{ fontSize: '1.3rem' }}>{lead.customerName}</h2>
+        <h2 style={{ fontSize: '1.3rem' }}>{stripHtmlTags(lead.customerName)}</h2>
         {countryInfo && (
           <span style={{ fontSize: '0.75rem', background: 'var(--bg-card2)', border: '1px solid var(--glass-border)', padding: '2px 8px', borderRadius: 999, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
             <span>{countryInfo.flag}</span> <span>{countryInfo.name}</span>
           </span>
         )}
-        <span style={{ color: 'var(--text-dim)', fontSize: '0.85rem' }}>{lead.contact}{lead.city ? ` · ${lead.city}${lead.state ? ', ' + lead.state : ''}` : ''}</span>
+        <span style={{ color: 'var(--text-dim)', fontSize: '0.85rem' }}>{lead.contact}{stripHtmlTags(lead.city) ? ` · ${stripHtmlTags(lead.city)}${stripHtmlTags(lead.state) ? ', ' + stripHtmlTags(lead.state) : ''}` : ''}</span>
         <span style={{ marginLeft: 'auto', background: `${statusColor}22`, color: statusColor, border: `1px solid ${statusColor}44`, borderRadius: 999, padding: '3px 12px', fontSize: '0.75rem', fontWeight: 700 }}>{DATA_CONFIG.getSimpleStatusLabel(lead.status)}</span>
       </div>
 
@@ -246,9 +246,13 @@ export default function LeadDetails({ leadId, onBack, onEdit }) {
             </div>
           </div>
           {lead.remarks && (
-            <div style={{ marginBottom: '1rem' }}>
-              <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)', marginBottom: 4 }}>Remarks</div>
-              <div style={{ background: 'var(--bg-card2)', padding: '0.75rem', borderRadius: '0.5rem', fontSize: '0.85rem', border: '1px solid var(--glass-border)' }}>{lead.remarks}</div>
+            <div style={{ marginTop: '0.85rem', marginBottom: '1rem' }}>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)', marginBottom: 4 }}>Remarks / Buyer Requirements</div>
+              <div style={{ background: 'var(--bg-card2)', padding: '0.75rem', borderRadius: '0.5rem', fontSize: '0.82rem', border: '1px solid var(--glass-border)', display: 'flex', flexDirection: 'column', gap: '0.35rem', lineHeight: 1.45 }}>
+                {stripHtmlTags(lead.remarks).split(' | ').filter(Boolean).map((part, idx) => (
+                  <div key={idx}>{part}</div>
+                ))}
+              </div>
             </div>
           )}
 

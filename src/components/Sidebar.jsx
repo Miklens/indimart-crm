@@ -307,9 +307,11 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onTh
             type="button"
             onClick={handleQuickGmailSync}
             disabled={gmailSyncing}
-            title={gsUrl
-              ? `Sync IndiaMART Gmail leads now${lastGmailSync?.timestamp ? ' • Last checked: ' + new Date(lastGmailSync.timestamp).toLocaleTimeString() : ''}`
-              : 'Configure Google Apps Script URL in Settings'}
+            title={lastGmailSync?.error
+              ? `Gmail Sync Error: ${lastGmailSync.error} (Click to retry)`
+              : gsUrl
+                ? `Sync IndiaMART Gmail leads now${lastGmailSync?.timestamp ? ' • Last checked: ' + new Date(lastGmailSync.timestamp).toLocaleTimeString() : ''}`
+                : 'Configure Google Apps Script URL in Settings'}
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -331,8 +333,8 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onTh
             <span style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', minWidth: 0 }}>
               <span style={{
                 width: 7, height: 7, borderRadius: '50%', flexShrink: 0,
-                background: gmailSyncing ? '#f59e0b' : (gsUrl ? '#10b981' : '#64748b'),
-                boxShadow: gsUrl && !gmailSyncing ? '0 0 6px #10b981' : 'none',
+                background: gmailSyncing ? '#f59e0b' : (lastGmailSync?.error ? '#ef4444' : (gsUrl ? '#10b981' : '#64748b')),
+                boxShadow: gsUrl && !gmailSyncing && !lastGmailSync?.error ? '0 0 6px #10b981' : 'none',
               }} />
               <Mail size={13} style={{ flexShrink: 0 }} />
               <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>Gmail Sync</span>

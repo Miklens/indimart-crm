@@ -397,7 +397,7 @@ export default function InvoiceModal(props) {
   }, [saving, invNo, invDate, buyerName, buyerContact, buyerGst, buyerCity, buyerState, cust, targetLeadId, rawItems, grandTotal, freight, freightGst, roundOff, isDuplicate, activeVersion, consigneeName, consigneeAddr, consigneeState, consigneeMob, consigneeGst, compName, compAddress, compGst, compMobile, compEmail, compBankName, compAccNo, compBranch, compIfsc, compUpiId, showUpiQr, showBankDetails, compVat, compCst, compPan, deliveryNote, paymentTerms, supplierRef, otherRef, buyerOrderNo, buyerOrderDate, despatchedThrough, destination, termsOfDelivery, saveInvoiceToHistory, showBanner, allVersions.length]);
 
   const buildPdfOptions = (safeFile) => ({
-    filename: `Invoice_${safeFile}.pdf`,
+    filename: `Proforma_Invoice_${safeFile}.pdf`,
     backgroundColor: '#ffffff',
     orientation: 'portrait',
     margin: [6, 6, 6, 6],
@@ -465,9 +465,9 @@ export default function InvoiceModal(props) {
 
   const handleDownloadPdf = async () => {
     try {
-      const safeFile = String(invNo || 'Invoice').replace(/[/\\?%*:|"<>]/g, '_');
+      const safeFile = String(invNo || 'Proforma_Invoice').replace(/[/\\?%*:|"<>]/g, '_');
       await exportInvoicePdf(buildPdfOptions(safeFile));
-      showBanner(`📄 Invoice_${safeFile}.pdf downloaded!`, 'success');
+      showBanner(`📄 Proforma_Invoice_${safeFile}.pdf downloaded!`, 'success');
     } catch (e) {
       showBanner('❌ PDF export failed: ' + (e?.message || 'Unknown error'), 'error');
     }
@@ -475,13 +475,13 @@ export default function InvoiceModal(props) {
 
   const handleSharePdf = async () => {
     try {
-      const safeFile = String(invNo || 'Invoice').replace(/[/\\?%*:|"<>]/g, '_');
+      const safeFile = String(invNo || 'Proforma_Invoice').replace(/[/\\?%*:|"<>]/g, '_');
       const blob = await exportInvoicePdf({ ...buildPdfOptions(safeFile), returnBlob: true });
-      const res = await shareOrDownloadBlobFile(blob, `Invoice_${safeFile}.pdf`, `Invoice ${invNo || ''}`);
+      const res = await shareOrDownloadBlobFile(blob, `Proforma_Invoice_${safeFile}.pdf`, `Proforma Invoice ${invNo || ''}`);
       if (res.shared) {
-        showBanner(`📤 Invoice_${safeFile}.pdf shared!`, 'success');
+        showBanner(`📤 Proforma_Invoice_${safeFile}.pdf shared!`, 'success');
       } else if (!res.cancelled) {
-        showBanner(`📄 Invoice_${safeFile}.pdf downloaded!`, 'success');
+        showBanner(`📄 Proforma_Invoice_${safeFile}.pdf downloaded!`, 'success');
       }
     } catch (e) {
       showBanner('❌ Share PDF failed: ' + (e?.message || 'Unknown error'), 'error');
@@ -506,7 +506,7 @@ export default function InvoiceModal(props) {
     doc.open();
     doc.write('<!DOCTYPE html><html><head><meta charset="utf-8"/></head><body></body></html>');
     doc.close();
-    doc.title = `Invoice ${String(invNo || '')}`;
+    doc.title = `Proforma Invoice ${String(invNo || '')}`;
 
     const styleEl = doc.createElement('style');
     styleEl.textContent = `
@@ -646,12 +646,12 @@ export default function InvoiceModal(props) {
       setCell(row, 8, grandTotal, boldF, rightM, greenFill, bord.border);
 
       const buf = await wb.xlsx.writeBuffer();
-      const safeFile = String(invNo || 'Invoice').replace(/[/\\?%*:|"<>]/g, '_');
+      const safeFile = String(invNo || 'Proforma_Invoice').replace(/[/\\?%*:|"<>]/g, '_');
       downloadBlobFile(
         new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
-        `Invoice_${safeFile}.xlsx`
+        `Proforma_Invoice_${safeFile}.xlsx`
       );
-      showBanner(`📊 Invoice_${safeFile}.xlsx exported!`, 'success');
+      showBanner(`📊 Proforma_Invoice_${safeFile}.xlsx exported!`, 'success');
     } catch (e) {
       showBanner('❌ Excel export failed: ' + (e?.message || 'Unknown error'), 'error');
     }

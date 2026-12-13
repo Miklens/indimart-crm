@@ -70,10 +70,8 @@
     }
   });
 
-  // On mobile devices, attempt immediate UPI chooser launch once
+  // On mobile devices, immediately launch the system UPI app chooser
   if (/Android|iPhone|iPad|iPod/i.test(ua)) {
-    setTimeout(() => {
-      window.location.href = isAndroid ? anyBtn.href : upiUri;
-    }, 150);
+    window.location.replace(isAndroid ? anyBtn.href : upiUri);
   }
 })();

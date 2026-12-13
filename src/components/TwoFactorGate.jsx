@@ -431,11 +431,15 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
     try {
       const methodsUsed = [];
       const isRecoveryMode = needTotp && !totpDone && totpMode === 'recovery';
+      const hasTotpInput = Boolean(needTotp && !totpDone && !isRecoveryMode && totpInput.trim().length > 0);
+      const hasEmailOtpInput = Boolean(otpInput.trim().length > 0);
+      const bypassEmailWithTotp = Boolean(hasTotpInput && !hasEmailOtpInput);
+      let emailJustVerified = false;
 
-      // Step 1: Verify Email OTP if required (skip when Authenticator 2FA is active or recovery handles OTP)
-      if (needEmailOtp && !emailOtpDone && !needTotp && !isRecoveryMode) {
+      // Step 1: Verify Email OTP if required (bypassed when user confirms directly with Authenticator 2FA)
+      if (needEmailOtp && !emailOtpDone && !isRecoveryMode && !bypassEmailWithTotp) {
         if (!otpSentTo) {
-          setError('Verify your security email and click "Send Code" first.');
+          setError('Verify your security email and click "Send Code" first, or enter your Authenticator code.');
           setVerifying(false);
           return;
         }
@@ -451,6 +455,7 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
           deviceLabel: device.label,
         });
         setEmailOtpDone(true);
+        emailJustVerified = true;
         methodsUsed.push('Email OTP');
       } else if (emailOtpDone) {
         methodsUsed.push('Email OTP');
@@ -523,6 +528,13 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
           setTotpDone(true);
           methodsUsed.push(disableLostTotp ? 'Email OTP Recovery (2FA Reset)' : 'Email OTP Recovery');
         } else if (totpMode === 'backup') {
+          if (!totpInput.trim()) {
+            setError(emailJustVerified
+              ? 'Email verified! Now enter your backup code or Authenticator code to unlock.'
+              : 'Enter your backup recovery code.');
+            setVerifying(false);
+            return;
+          }
           const res = await verifyAndConsumeBackupCode(mfaConfig, totpInput);
           if (!res.ok) {
             await registerFailure('Invalid 2FA backup code');
@@ -534,6 +546,13 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
           setTotpDone(true);
           methodsUsed.push('2FA Backup Code');
         } else {
+          if (!/^\d{6}$/.test(totpInput.trim())) {
+            setError(emailJustVerified
+              ? 'Email verified! Now enter your 6-digit Authenticator code to unlock.'
+              : 'Enter the 6-digit Authenticator code.');
+            setVerifying(false);
+            return;
+          }
           let totpOk = false;
           if (mfaConfig?.totpServerStored && appMeta?.gsUrl) {
             await gsVerifyServerTotp(appMeta.gsUrl, appMeta.gsApiSecret || '', {
@@ -766,8 +785,8 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
         </div>
 
         <form onSubmit={handleVerifySubmit} style={{ padding: '1.5rem 1.75rem 1.75rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-          {/* Email OTP Section (not asked when Authenticator App 2FA is active) */}
-          {needEmailOtp && !needTotp && (
+          {/* Email OTP Section */}
+          {needEmailOtp && !(needTotp && totpMode === 'recovery') && (
             <div style={{ background: 'rgba(59,130,246,0.06)', border: '1px solid rgba(59,130,246,0.25)', borderRadius: '0.75rem', padding: '0.9rem' }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
                 <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#60a5fa', display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -882,7 +901,7 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
                   onChange={e => setTotpInput(totpMode === 'backup' ? e.target.value.toUpperCase() : e.target.value.replace(/\D/g, '').slice(0, 6))}
                   placeholder={totpMode === 'backup' ? 'XXXX-XXXX' : '6-digit Authenticator Code'}
                   style={{ width: '100%', boxSizing: 'border-box', fontFamily: totpInput ? 'monospace' : 'inherit', fontSize: totpInput ? '1.05rem' : '0.88rem', letterSpacing: totpInput ? '0.2em' : 'normal', textAlign: 'center', fontWeight: totpInput ? 700 : 500 }}
-                  autoFocus
+                  autoFocus={!needEmailOtp}
                 />
               )}
             </div>

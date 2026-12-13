@@ -403,8 +403,7 @@ export default function InvoiceModal(props) {
     margin: [6, 6, 6, 6],
     html2canvasOptions: {
       scale: 1.5,
-      width: 794,
-      windowWidth: 794,
+      windowWidth: 900,
       scrollX: 0,
       scrollY: 0,
       ignoreElements: (el) => el?.id === 'root',
@@ -415,17 +414,13 @@ export default function InvoiceModal(props) {
     const src = document.getElementById('printRoot');
     if (!src) throw new Error('Invoice preview not found.');
     const pages = src.querySelectorAll('#invoiceContent, #invoiceContentPage2');
+    // Detached static container (no position:fixed / z-index:-1) so html2pdf's wrapper measures full height cleanly
     const container = document.createElement('div');
-    container.style.position = 'fixed';
-    container.style.top = '0';
-    container.style.left = '0';
-    container.style.width = '794px';
+    container.style.width = '748px';
     container.style.background = '#ffffff';
     container.style.color = '#000000';
-    container.style.pointerEvents = 'none';
     container.style.margin = '0';
     container.style.padding = '0';
-    container.style.overflow = 'visible';
 
     const nodes = pages.length > 0 ? Array.from(pages) : [src];
     nodes.forEach((pg, idx) => {
@@ -444,10 +439,10 @@ export default function InvoiceModal(props) {
       });
       clone.querySelectorAll('.no-print').forEach(el => el.remove());
       clone.style.width = '100%';
-      clone.style.maxWidth = '794px';
+      clone.style.maxWidth = '748px';
       clone.style.minHeight = 'auto';
       clone.style.margin = '0';
-      clone.style.padding = '12px 14px';
+      clone.style.padding = '10px 12px';
       clone.style.boxShadow = 'none';
       clone.style.boxSizing = 'border-box';
       clone.style.background = '#ffffff';
@@ -455,13 +450,7 @@ export default function InvoiceModal(props) {
       container.appendChild(clone);
     });
 
-    document.body.appendChild(container);
-    try {
-      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      return await exportElementToPdf(container, opts);
-    } finally {
-      container.remove();
-    }
+    return await exportElementToPdf(container, opts);
   };
 
   const handleDownloadPdf = async () => {

@@ -916,7 +916,7 @@ export default function InvoiceModal(props) {
                             {upiUri ? (
                               <a href={upiUri} title="Tap to open UPI App & Pay" style={{ display: 'inline-block', textDecoration: 'none', color: 'inherit' }}>
                                 <img src={(effectiveUpiId && upiQrUrl) ? upiQrUrl : c.paymentQr} alt="UPI QR" style={{ width: 72, height: 72, objectFit: 'contain', display: 'block', border: '1px solid #cbd5e1', background: '#fff' }} />
-                                <div style={{ fontSize: '5.5pt', fontWeight: 'bold', marginTop: 1 }}>Scan / Tap to Pay</div>
+                                <div style={{ fontSize: '5.5pt', fontWeight: 'bold', marginTop: 1 }}>Tap / Scan to Pay</div>
                               </a>
                             ) : (
                               <>

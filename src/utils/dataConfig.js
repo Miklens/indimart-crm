@@ -107,7 +107,7 @@ export const DATA_CONFIG = {
     ];
   },
   sources: [
-    'IndiaMART Direct', 'IndiaMART BuyLead', 'JustDial', 'Website',
+    'IndiaMART Direct', 'IndiaMART BuyLead', 'IndiaMART Gmail', 'JustDial', 'Website',
     'Referral', 'WhatsApp', 'Email', 'Phone', 'Trade Show', 'Other'
   ],
   lostReasons: [

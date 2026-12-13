@@ -1785,6 +1785,8 @@ function syncIndiaMartGmailLeads(fallbackIdToken) {
 
     const processedState = loadProcessedGmailMsgIds_();
     let processedListChanged = false;
+    const props = PropertiesService.getScriptProperties();
+    const parserUpgradeNeeded = props.getProperty('GMAIL_PARSER_VERSION') !== '2';
 
     const catalogProducts = getSheetData(ss, SHEET_NAMES.PRODUCTS);
     const existingState = loadExistingLeadsState_(ss, cfg, authHeaders);
@@ -1807,7 +1809,7 @@ function syncIndiaMartGmailLeads(fallbackIdToken) {
       for (let m = 0; m < messages.length; m++) {
         const message = messages[m];
         const msgId = message.getId();
-        if (processedState.set[msgId]) {
+        if (processedState.set[msgId] && !parserUpgradeNeeded) {
           continue;
         }
 
@@ -1821,9 +1823,11 @@ function syncIndiaMartGmailLeads(fallbackIdToken) {
 
         if (!parsed.isLead) {
           skipped++;
-          processedState.set[msgId] = true;
-          processedState.list.push(msgId);
-          processedListChanged = true;
+          if (!processedState.set[msgId]) {
+            processedState.set[msgId] = true;
+            processedState.list.push(msgId);
+            processedListChanged = true;
+          }
           logAction('SKIPPED', 'gmail', '', parsed.reason + ' | Subject: ' + (message.getSubject() || ''));
           details.push({ status: 'SKIPPED', reason: parsed.reason, subject: message.getSubject() });
           continue;
@@ -1834,9 +1838,11 @@ function syncIndiaMartGmailLeads(fallbackIdToken) {
           // Enrich placeholder fields if Gmail email has real buyer details missing on existing lead
           const enrichRes = enrichExistingLeadOnDup_(cfg, dupLead, parsed.lead, authHeaders);
           skipped++;
-          processedState.set[msgId] = true;
-          processedState.list.push(msgId);
-          processedListChanged = true;
+          if (!processedState.set[msgId]) {
+            processedState.set[msgId] = true;
+            processedState.list.push(msgId);
+            processedListChanged = true;
+          }
           logAction('SKIPPED', dupLead.id || 'duplicate', '', (enrichRes ? 'Enriched & deduped ' : 'Duplicate lead ') + '(' + parsed.lead.contact + ' / ' + parsed.lead.product + ')');
           details.push({ status: 'SKIPPED', reason: 'Duplicate of ' + (dupLead.id || 'existing lead'), contact: parsed.lead.contact });
           continue;
@@ -1891,6 +1897,9 @@ function syncIndiaMartGmailLeads(fallbackIdToken) {
     if (processedListChanged) {
       saveProcessedGmailMsgIds_(processedState.list);
     }
+    if (parserUpgradeNeeded && errors === 0) {
+      props.setProperty('GMAIL_PARSER_VERSION', '2');
+    }
 
     const result = {
       success: !(errors > 0 && synced === 0),
@@ -1938,10 +1947,13 @@ function parseIndiaMartEmail(message, options) {
     return { isLead: false, reason: 'Non-lead IndiaMART notification/reminder/feedback/OTP email' };
   }
 
-  const lines = combinedText
+  const toLines_ = (txt) => String(txt || '')
     .split(/\r?\n/)
     .map(l => l.replace(/\s+/g, ' ').trim())
     .filter(l => l.length > 0);
+
+  const lines = toLines_(combinedText);
+  const htmlLines = htmlText && htmlText !== combinedText ? toLines_(htmlText) : lines;
 
   const contact = extractBuyerMobile_(fullSearchText, sellerMobile);
   const buyerEmail = extractBuyerEmail_(fullSearchText, sellerEmail);
@@ -1961,9 +1973,18 @@ function parseIndiaMartEmail(message, options) {
     return { isLead: false, reason: 'Insufficient lead data in email body' };
   }
 
-  const customerName = extractBuyerName_(lines, combinedText, subject, fromHeader);
-  const location = extractBuyerLocation_(lines, combinedText);
-  const rawProduct = extractProductName_(lines, combinedText, subject);
+  let customerName = extractBuyerName_(lines, combinedText, subject, fromHeader);
+  if (customerName === 'IndiaMART Buyer' && htmlLines !== lines) {
+    customerName = extractBuyerName_(htmlLines, htmlText, subject, fromHeader);
+  }
+  let location = extractBuyerLocation_(lines, combinedText);
+  if (!location.city && !location.state && htmlLines !== lines) {
+    location = extractBuyerLocation_(htmlLines, htmlText);
+  }
+  let rawProduct = extractProductName_(lines, combinedText, subject);
+  if (rawProduct === 'IndiaMART Enquiry' && htmlLines !== lines) {
+    rawProduct = extractProductName_(htmlLines, htmlText, subject);
+  }
   const matchedCatalog = matchCatalogProduct_(rawProduct, catalogProducts);
 
   let displayProduct = rawProduct || 'IndiaMART Enquiry';
@@ -1980,7 +2001,10 @@ function parseIndiaMartEmail(message, options) {
     displayProduct = '[NEW] ' + displayProduct;
   }
 
-  const buyerMessage = extractBuyerMessage_(lines, combinedText);
+  let buyerMessage = extractBuyerMessage_(lines, combinedText);
+  if (!buyerMessage && htmlLines !== lines) {
+    buyerMessage = extractBuyerMessage_(htmlLines, htmlText);
+  }
   const remarkParts = [];
   if (buyerMessage) remarkParts.push(buyerMessage);
   if (subject) remarkParts.push('Subject: ' + subject);
@@ -2032,7 +2056,7 @@ function stripHtmlToText_(html) {
   return html
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<(br|\/p|\/div|\/tr|\/li|\/h[1-6])\b[^>]*>/gi, '\n')
+    .replace(/<(br|\/p|\/div|\/tr|\/li|\/th|\/h[1-6])\b[^>]*>/gi, '\n')
     .replace(/<td\b[^>]*>/gi, ' ')
     .replace(/<[^>]+>/g, ' ')
     .replace(/&nbsp;/gi, ' ')
@@ -2040,7 +2064,10 @@ function stripHtmlToText_(html) {
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>')
     .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
+    .replace(/&#39;|&rsquo;|&#x27;/gi, "'")
+    .replace(/&ldquo;|&rdquo;/gi, '"')
+    .replace(/&ndash;|&mdash;/gi, '-')
+    .replace(/&#8377;/gi, '₹')
     .replace(/[ \t]+/g, ' ')
     .replace(/\n\s*\n+/g, '\n')
     .trim();
@@ -2130,7 +2157,7 @@ function extractLabeledField_(lines, labelPatterns) {
       const bareRe = new RegExp('^(?:' + labelPatterns[p] + ')\\s*[:\\-]?$', 'i');
       if (bareRe.test(line) && i + 1 < lines.length) {
         const nextVal = lines[i + 1].trim();
-        if (nextVal && nextVal.indexOf(':') === -1) {
+        if (nextVal && !/^(?:Buyer'?s?\s*Contact\s*Details|Buylead\s*Details|Buy\s*Lead\s*Details|Enquiry\s*Details|Product\s*Details)\s*:?$/i.test(nextVal)) {
           return nextVal;
         }
       }
@@ -2144,18 +2171,49 @@ function isValidBuyerNameCandidate_(name) {
   const cleaned = String(name).replace(/[\(\<].*?[\)\>]/g, '').replace(/^["']|["']$/g, '').trim();
   if (cleaned.length < 2 || cleaned.length > 60) return false;
   if (/indiamart|buyershelp|noreply|no-reply|support|feedback|reminder|notification|team\s+indiamart/i.test(cleaned)) return false;
+  if (/^(?:phone|email|mobile|verified|whatsapp|call|gst|member\s+since|buy\s*lead|buylead|buyer'?s?\s*contact\s*details|buylead\s*details|enquiry\s*details|product\s*details|quantity|packaging\s*size|type\s*of\s*requirement|need\s*delivery|buyer\s*filled|probable\s*order|reply\s*to|sample\s*only|click\s*here)\b/i.test(cleaned)) return false;
   if (/^[0-9+\-\s().]+$/.test(cleaned)) return false;
   if (/@|https?:\/\/|www\./i.test(cleaned)) return false;
   return true;
 }
 
+function isLocationOrBadgeLine_(line) {
+  if (!line) return true;
+  const s = String(line).trim();
+  if (/^[,|\-•✓✔]+$/.test(s)) return true;
+  if (s.charAt(0) === ',') return true;
+  if (/^(?:phone|email|mobile|verified|whatsapp|call|gst|gstin)\b/i.test(s) && s.length < 25) return true;
+  if (/^member\s+since\b/i.test(s)) return true;
+  if (/(?:\+?91[\s\-]?|0)?[6-9]\d{4}[\s\-]?\d{5}/.test(s)) return true;
+  if (/@/.test(s)) return true;
+  if (s.indexOf(',') !== -1) {
+    const locCheck = extractBuyerLocation_([s], s);
+    if (locCheck.city || locCheck.state) return true;
+  }
+  return false;
+}
+
 function extractBuyerName_(lines, body, subject, fromHeader) {
   const labeled = extractLabeledField_(lines, [
     'Buyer\\s*Name', 'Customer\\s*Name', 'Contact\\s*Person', 'Sender\\s*Name',
-    'Caller\\s*Name', 'Enquired\\s*By', 'Buyer\\s*Details', 'Name', 'From', 'Company\\s*Name', 'Company', 'Buyer'
+    'Caller\\s*Name', 'Enquired\\s*By', 'Name', 'From', 'Company\\s*Name', 'Company', 'Buyer'
   ]);
   if (isValidBuyerNameCandidate_(labeled)) {
     return labeled.replace(/[\(\<].*?[\)\>]/g, '').replace(/^["']|["']$/g, '').trim();
+  }
+
+  // Handle IndiaMART BuyLead "Buyer's Contact Details:" block
+  for (let i = 0; i < lines.length; i++) {
+    if (/^Buyer'?s?\s*Contact\s*Details\s*:?$/i.test(lines[i])) {
+      for (let j = i + 1; j < Math.min(lines.length, i + 7); j++) {
+        const cand = lines[j];
+        if (/^(?:Buylead|Buy\s*Lead|Enquiry|Product)\s*Details/i.test(cand)) break;
+        if (isLocationOrBadgeLine_(cand)) continue;
+        if (cand.indexOf(':') === -1 && isValidBuyerNameCandidate_(cand)) {
+          return cand.replace(/[\(\<].*?[\)\>]/g, '').replace(/^["']|["']$/g, '').trim();
+        }
+      }
+    }
   }
 
   const subjMatch = String(subject || '').match(/(?:from|by)\s+([A-Za-z][A-Za-z0-9\s.&'\-]{1,50})(?:\s+for|\s+on|\s*\-|\s*\||$)/i);
@@ -2171,12 +2229,15 @@ function extractBuyerName_(lines, body, subject, fromHeader) {
     }
   }
 
-  // Fallback: look for a clean name line right before a mobile number or location line
+  // Fallback: look 1-3 lines before a mobile number, skipping location/badge lines
   for (let i = 1; i < lines.length; i++) {
     if (/(?:\+?91[\s\-]?|0)?[6-9]\d{4}[\s\-]?\d{5}/.test(lines[i])) {
-      const prev = lines[i - 1];
-      if (prev && prev.indexOf(':') === -1 && /^[A-Za-z][A-Za-z\s.&'\-]{1,45}$/.test(prev) && isValidBuyerNameCandidate_(prev)) {
-        return prev.trim();
+      for (let back = 1; back <= 3 && (i - back) >= 0; back++) {
+        const prev = lines[i - back];
+        if (!prev || prev.indexOf(':') !== -1 || isLocationOrBadgeLine_(prev)) continue;
+        if (/^[A-Za-z][A-Za-z0-9\s.&'\-]{1,50}$/.test(prev) && isValidBuyerNameCandidate_(prev)) {
+          return prev.trim();
+        }
       }
     }
   }
@@ -2185,6 +2246,20 @@ function extractBuyerName_(lines, body, subject, fromHeader) {
 }
 
 function extractProductName_(lines, body, subject) {
+  // Handle IndiaMART BuyLead "Buylead Details:" section where the product title is on the next line
+  for (let i = 0; i < lines.length; i++) {
+    if (/^(?:Buylead|Buy\s*Lead|Enquiry|Product)\s*Details\s*:?$/i.test(lines[i]) && i + 1 < lines.length) {
+      const nextLine = lines[i + 1].trim();
+      if (
+        nextLine &&
+        nextLine.length > 2 &&
+        !/^(?:Quantity|Packaging\s*Size|Type\s*of\s*Requirement|Need\s*Delivery|Buyer\s*Filled|Probable\s*Order|Member\s*Since|Reply\s*To)\b/i.test(nextLine)
+      ) {
+        return nextLine;
+      }
+    }
+  }
+
   const labeled = extractLabeledField_(lines, [
     'Product\\s*Name', 'Enquired\\s*(?:Product|For)', 'Product\\s*Required',
     'Requirement\\s*For', 'Looking\\s*For', 'Query\\s*For', 'Product', 'Item'
@@ -2193,7 +2268,7 @@ function extractProductName_(lines, body, subject) {
     return labeled;
   }
 
-  const subjMatch = subject.match(/(?:Enquiry|BuyLead|Buy\s*Lead|Query|Requirement|Call)\s*(?:for|on|regarding|:)\s*(.+?)(?:\s+from\s+|\s*\|\s*|$)/i);
+  const subjMatch = subject.match(/(?:Buyer\s*Details|Enquiry|BuyLead|Buy\s*Lead|Query|Requirement|Call)\s*(?:for|on|regarding|:)\s*(.+?)(?:\s+from\s+|\s*\|\s*|$)/i);
   if (subjMatch && subjMatch[1] && subjMatch[1].trim().length > 2) {
     return subjMatch[1].trim();
   }
@@ -2202,6 +2277,18 @@ function extractProductName_(lines, body, subject) {
 }
 
 function extractBuyerLocation_(lines, body) {
+  const stateCodeMap = {
+    ap: 'Andhra Pradesh', ar: 'Arunachal Pradesh', as: 'Assam', br: 'Bihar',
+    cg: 'Chhattisgarh', ct: 'Chhattisgarh', ga: 'Goa', gj: 'Gujarat',
+    hr: 'Haryana', hp: 'Himachal Pradesh', jh: 'Jharkhand', jk: 'Jammu and Kashmir',
+    ka: 'Karnataka', kl: 'Kerala', la: 'Ladakh', mp: 'Madhya Pradesh',
+    mh: 'Maharashtra', mn: 'Manipur', ml: 'Meghalaya', mz: 'Mizoram',
+    nl: 'Nagaland', od: 'Odisha', or: 'Odisha', pb: 'Punjab',
+    rj: 'Rajasthan', sk: 'Sikkim', tn: 'Tamil Nadu', ts: 'Telangana', tg: 'Telangana',
+    tr: 'Tripura', up: 'Uttar Pradesh', uk: 'Uttarakhand', ua: 'Uttarakhand',
+    wb: 'West Bengal', dl: 'Delhi', ch: 'Chandigarh', py: 'Puducherry',
+    an: 'Andaman and Nicobar Islands', dn: 'Dadra and Nagar Haveli', dd: 'Daman and Diu', ld: 'Lakshadweep'
+  };
   const indianStates = [
     'andhra pradesh', 'arunachal pradesh', 'assam', 'bihar', 'chhattisgarh', 'goa', 'gujarat',
     'haryana', 'himachal pradesh', 'jharkhand', 'karnataka', 'kerala', 'madhya pradesh',
@@ -2210,8 +2297,17 @@ function extractBuyerLocation_(lines, body) {
     'uttarakhand', 'west bengal', 'delhi', 'chandigarh', 'puducherry', 'jammu and kashmir', 'ladakh'
   ];
 
+  const resolveState_ = (rawPart) => {
+    const cleaned = String(rawPart || '').replace(/[\s\-–]+\d{6}$/, '').trim();
+    const low = cleaned.toLowerCase();
+    if (stateCodeMap[low]) return stateCodeMap[low];
+    const full = indianStates.find(s => low.indexOf(s) !== -1);
+    return full ? cleaned : '';
+  };
+
   let city = extractLabeledField_(lines, ['City', 'Buyer\\s*City']);
   let state = extractLabeledField_(lines, ['State', 'Buyer\\s*State']);
+  if (state) state = resolveState_(state) || state;
   if (city || state) {
     return { city: city, state: state };
   }
@@ -2222,15 +2318,15 @@ function extractBuyerLocation_(lines, body) {
   for (let i = 0; i < candidates.length; i++) {
     const line = candidates[i];
     if (line.indexOf(',') !== -1) {
-      const parts = line.split(',').map(p => p.trim()).filter(p => {
+      const parts = line.split(',').map(p => p.replace(/[\s\-–]+\d{6}$/, '').trim()).filter(p => {
         const low = p.toLowerCase();
         return low && low !== 'india' && !/^\d{6}$/.test(low) && low.indexOf('india -') !== 0 && !/^\d+$/.test(low);
       });
       if (parts.length >= 2) {
         const lastPart = parts[parts.length - 1];
-        const stateFound = indianStates.find(s => lastPart.toLowerCase().indexOf(s) !== -1);
-        if (stateFound) {
-          state = lastPart;
+        const matchedState = resolveState_(lastPart);
+        if (matchedState) {
+          state = matchedState;
           city = parts[parts.length - 2] || '';
           break;
         }
@@ -2238,14 +2334,33 @@ function extractBuyerLocation_(lines, body) {
     }
   }
 
+  if (!city) {
+    const deliveryCity = extractLabeledField_(lines, ['Need\\s*Delivery\\s*at', 'Delivery\\s*at', 'Delivery\\s*Location']);
+    if (deliveryCity && deliveryCity.length <= 50 && deliveryCity.indexOf(':') === -1) {
+      city = deliveryCity;
+    }
+  }
+
   return { city: city, state: state };
 }
 
 function extractBuyerMessage_(lines, body) {
-  const labeled = extractLabeledField_(lines, [
-    'Buyer\\s*Message', 'Requirement\\s*Details', 'Requirement', 'Message', 'Description', 'Enquiry\\s*Details', 'Query'
-  ]);
-  if (labeled) return labeled.slice(0, 300);
+  const details = [];
+  const addDetail_ = (label, patternList) => {
+    const val = extractLabeledField_(lines, patternList);
+    if (val) details.push(label + ': ' + val);
+  };
+
+  addDetail_('Requirement', ['Buyer\\s*Filled\\s*Details', 'Buyer\\s*Message', 'Requirement\\s*Details', 'Requirement', 'Message', 'Description', 'Query']);
+  addDetail_('Qty', ['Quantity']);
+  addDetail_('Pack', ['Packaging\\s*Size']);
+  addDetail_('Type', ['Type\\s*of\\s*Requirement']);
+  addDetail_('Delivery', ['Need\\s*Delivery\\s*at']);
+  addDetail_('Est. Value', ['Probable\\s*Order\\s*Value']);
+
+  if (details.length > 0) {
+    return details.join(' | ').slice(0, 450);
+  }
   return '';
 }
 
@@ -2506,6 +2621,12 @@ function enrichExistingLeadOnDup_(cfg, existingLead, incomingLead, authHeaders) 
       patchPayload.orderValue = incomingLead.orderValue;
       patchFields.push('orderValue');
     }
+    changed = true;
+  }
+  if (incomingLead.remarks && (!existingLead.remarks || (existingLead.remarks.indexOf('Subject:') === 0 && incomingLead.remarks.length > existingLead.remarks.length + 10))) {
+    patchPayload.remarks = incomingLead.remarks;
+    patchFields.push('remarks');
+    existingLead.remarks = incomingLead.remarks;
     changed = true;
   }
 

@@ -424,6 +424,17 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
     function parseLocation(lines) {
       var city = '';
       var state = '';
+      var stateCodeMap = {
+        ap: 'Andhra Pradesh', ar: 'Arunachal Pradesh', as: 'Assam', br: 'Bihar',
+        cg: 'Chhattisgarh', ct: 'Chhattisgarh', ga: 'Goa', gj: 'Gujarat',
+        hr: 'Haryana', hp: 'Himachal Pradesh', jh: 'Jharkhand', jk: 'Jammu and Kashmir',
+        ka: 'Karnataka', kl: 'Kerala', la: 'Ladakh', mp: 'Madhya Pradesh',
+        mh: 'Maharashtra', mn: 'Manipur', ml: 'Meghalaya', mz: 'Mizoram',
+        nl: 'Nagaland', od: 'Odisha', or: 'Odisha', pb: 'Punjab',
+        rj: 'Rajasthan', sk: 'Sikkim', tn: 'Tamil Nadu', ts: 'Telangana', tg: 'Telangana',
+        tr: 'Tripura', up: 'Uttar Pradesh', uk: 'Uttarakhand', ua: 'Uttarakhand',
+        wb: 'West Bengal', dl: 'Delhi', ch: 'Chandigarh', py: 'Puducherry'
+      };
       var indianStates = [
         'andhra pradesh', 'arunachal pradesh', 'assam', 'bihar', 'chhattisgarh', 'goa', 'gujarat',
         'haryana', 'himachal pradesh', 'jharkhand', 'karnataka', 'kerala', 'madhya pradesh',
@@ -431,20 +442,27 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
         'rajasthan', 'sikkim', 'tamil nadu', 'telangana', 'tripura', 'uttar pradesh',
         'uttarakhand', 'west bengal', 'delhi', 'chandigarh', 'puducherry', 'jammu and kashmir', 'ladakh'
       ];
+      var resolveState = function(part) {
+        var cleaned = String(part || '').replace(/[\\s\\-]+\\d{6}$/, '').trim();
+        var low = cleaned.toLowerCase();
+        if (stateCodeMap[low]) return stateCodeMap[low];
+        var found = indianStates.find(function(s) { return low.includes(s); });
+        return found ? cleaned : '';
+      };
 
       for (var lIdx = 0; lIdx < lines.length; lIdx++) {
         var line = lines[lIdx];
         var lLower = line.toLowerCase();
         if (line.includes(',')) {
-          var parts = line.split(',').map(function(p) { return p.trim(); }).filter(function(p) {
+          var parts = line.split(',').map(function(p) { return p.replace(/[\\s\\-]+\\d{6}$/, '').trim(); }).filter(function(p) {
             var low = p.toLowerCase();
-            return low !== 'india' && !/^\\d{6}$/.test(low) && !low.startsWith('india -') && !/^\\d+$/.test(low);
+            return low && low !== 'india' && !/^\\d{6}$/.test(low) && !low.startsWith('india -') && !/^\\d+$/.test(low);
           });
           if (parts.length >= 2) {
             var lastPart = parts[parts.length - 1];
-            var stateFound = indianStates.find(function(s) { return lastPart.toLowerCase().includes(s); });
+            var stateFound = resolveState(lastPart);
             if (stateFound) {
-              state = lastPart;
+              state = stateFound;
               city = parts[parts.length - 2] || '';
               break;
             } else {
@@ -453,15 +471,15 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
               break;
             }
           } else if (parts.length === 1) {
-            var st = indianStates.find(function(s) { return parts[0].toLowerCase().includes(s); });
-            if (st) { state = parts[0]; }
+            var st = resolveState(parts[0]);
+            if (st) { state = st; }
             else { city = parts[0]; }
             break;
           }
         } else {
-          var stSingle = indianStates.find(function(s) { return lLower === s || lLower.includes(s); });
+          var stSingle = resolveState(line);
           if (stSingle) {
-            state = line;
+            state = stSingle;
             break;
           }
         }
@@ -740,8 +758,8 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
           
           var candidateLines = lines.filter(function(line) {
             var lStr = line.toLowerCase();
-            var isName = lStr.includes(customerName.toLowerCase());
-            var isLoc = lStr.includes(city.toLowerCase()) || lStr.includes(state.toLowerCase()) || lStr.includes('india');
+            var isName = Boolean(customerName && lStr.includes(customerName.toLowerCase()));
+            var isLoc = (city && lStr.includes(city.toLowerCase())) || (state && lStr.includes(state.toLowerCase())) || lStr.includes('india');
             var isTime = /\\b(\\d{1,2}:\\d{2}|am|pm|yesterday|today|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\\b/i.test(lStr);
             var isGeneric = /^(hi|hello|dear|good|thank|enquir|interest|viewed|message|reply|contact|requirements|looking|additional|call|missed|duration|gst|outgoing|incoming)\\b/i.test(lStr);
             return !isName && !isLoc && !isTime && !isGeneric && lStr.length > 2;

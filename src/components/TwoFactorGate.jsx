@@ -432,8 +432,8 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
       const methodsUsed = [];
       const isRecoveryMode = needTotp && !totpDone && totpMode === 'recovery';
 
-      // Step 1: Verify Email OTP if required (skip separate check when recovery handles OTP)
-      if (needEmailOtp && !emailOtpDone && !isRecoveryMode) {
+      // Step 1: Verify Email OTP if required (skip when Authenticator 2FA is active or recovery handles OTP)
+      if (needEmailOtp && !emailOtpDone && !needTotp && !isRecoveryMode) {
         if (!otpSentTo) {
           setError('Verify your security email and click "Send Code" first.');
           setVerifying(false);
@@ -766,8 +766,8 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
         </div>
 
         <form onSubmit={handleVerifySubmit} style={{ padding: '1.5rem 1.75rem 1.75rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-          {/* Email OTP Section */}
-          {needEmailOtp && !(needTotp && totpMode === 'recovery') && (
+          {/* Email OTP Section (not asked when Authenticator App 2FA is active) */}
+          {needEmailOtp && !needTotp && (
             <div style={{ background: 'rgba(59,130,246,0.06)', border: '1px solid rgba(59,130,246,0.25)', borderRadius: '0.75rem', padding: '0.9rem' }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
                 <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#60a5fa', display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -882,7 +882,7 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
                   onChange={e => setTotpInput(totpMode === 'backup' ? e.target.value.toUpperCase() : e.target.value.replace(/\D/g, '').slice(0, 6))}
                   placeholder={totpMode === 'backup' ? 'XXXX-XXXX' : '6-digit Authenticator Code'}
                   style={{ width: '100%', boxSizing: 'border-box', fontFamily: totpInput ? 'monospace' : 'inherit', fontSize: totpInput ? '1.05rem' : '0.88rem', letterSpacing: totpInput ? '0.2em' : 'normal', textAlign: 'center', fontWeight: totpInput ? 700 : 500 }}
-                  autoFocus={!needEmailOtp}
+                  autoFocus
                 />
               )}
             </div>

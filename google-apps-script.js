@@ -1768,7 +1768,7 @@ function syncIndiaMartGmailLeads(fallbackIdToken) {
     const processedState = loadProcessedGmailMsgIds_();
     let processedListChanged = false;
     const props = PropertiesService.getScriptProperties();
-    const parserUpgradeNeeded = props.getProperty('GMAIL_PARSER_VERSION') !== '3';
+    const parserUpgradeNeeded = props.getProperty('GMAIL_PARSER_VERSION') !== '4';
 
     // Search unlabeled threads (up to 14d) AND recently updated labeled threads (last 3d, or 60d/100 threads during parser upgrade)
     const unlabeledThreads = GmailApp.search(GMAIL_SYNC_QUERY, 0, GMAIL_MAX_THREADS_PER_RUN) || [];
@@ -1788,7 +1788,7 @@ function syncIndiaMartGmailLeads(fallbackIdToken) {
     });
 
     if (threads.length === 0) {
-      if (parserUpgradeNeeded) props.setProperty('GMAIL_PARSER_VERSION', '3');
+      if (parserUpgradeNeeded) props.setProperty('GMAIL_PARSER_VERSION', '4');
       return { success: true, scanned: 0, synced: 0, enriched: 0, skipped: 0, errors: 0 };
     }
 
@@ -1907,7 +1907,7 @@ function syncIndiaMartGmailLeads(fallbackIdToken) {
       saveProcessedGmailMsgIds_(processedState.list);
     }
     if (parserUpgradeNeeded && errors === 0) {
-      props.setProperty('GMAIL_PARSER_VERSION', '3');
+      props.setProperty('GMAIL_PARSER_VERSION', '4');
     }
 
     const result = {
@@ -1948,7 +1948,8 @@ function parseIndiaMartEmail(message, options) {
 
   const subject = String(message.getSubject() || '').trim();
   const fromHeader = String(message.getFrom() || '').trim();
-  const plainBody = String(message.getPlainBody() || '');
+  const rawPlain = String(message.getPlainBody() || '');
+  const plainBody = /<[a-z][^>]*>/i.test(rawPlain) ? stripHtmlToText_(rawPlain) : rawPlain;
   const htmlText = stripHtmlToText_(String(message.getBody() || ''));
   const combinedText = (plainBody.trim().length >= 40 ? plainBody : htmlText) || plainBody || htmlText;
   const fullSearchText = subject + '\n' + combinedText + (htmlText && htmlText !== combinedText ? '\n' + htmlText : '');
@@ -1995,6 +1996,11 @@ function parseIndiaMartEmail(message, options) {
   if (rawProduct === 'IndiaMART Enquiry' && htmlLines !== lines) {
     rawProduct = extractProductName_(htmlLines, htmlText, subject);
   }
+  const cleanField_ = (v) => String(v || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  customerName = cleanField_(customerName) || 'IndiaMART Buyer';
+  location.city = cleanField_(location.city);
+  location.state = cleanField_(location.state);
+  rawProduct = cleanField_(rawProduct);
   const matchedCatalog = matchCatalogProduct_(rawProduct, catalogProducts);
 
   let displayProduct = rawProduct || 'IndiaMART Enquiry';
@@ -2610,25 +2616,27 @@ function enrichExistingLeadOnDup_(cfg, existingLead, incomingLead, authHeaders) 
   const patchPayload = { id: existingLead.id };
   let changed = false;
 
-  if (isGenericName_(existingLead.customerName) && !isGenericName_(incomingLead.customerName)) {
+  const hasHtml_ = (v) => /<[a-z\/][^>]*>/i.test(String(v || ''));
+
+  if ((isGenericName_(existingLead.customerName) || hasHtml_(existingLead.customerName)) && !isGenericName_(incomingLead.customerName)) {
     patchPayload.customerName = incomingLead.customerName;
     patchFields.push('customerName');
     existingLead.customerName = incomingLead.customerName;
     changed = true;
   }
-  if (!existingLead.city && incomingLead.city) {
+  if ((!existingLead.city || hasHtml_(existingLead.city)) && incomingLead.city) {
     patchPayload.city = incomingLead.city;
     patchFields.push('city');
     existingLead.city = incomingLead.city;
     changed = true;
   }
-  if (!existingLead.state && incomingLead.state) {
+  if ((!existingLead.state || hasHtml_(existingLead.state)) && incomingLead.state) {
     patchPayload.state = incomingLead.state;
     patchFields.push('state');
     existingLead.state = incomingLead.state;
     changed = true;
   }
-  if (isGenericProduct_(existingLead.product) && !isGenericProduct_(incomingLead.product)) {
+  if ((isGenericProduct_(existingLead.product) || hasHtml_(existingLead.product)) && !isGenericProduct_(incomingLead.product)) {
     patchPayload.product = incomingLead.product;
     patchFields.push('product');
     existingLead.product = incomingLead.product;

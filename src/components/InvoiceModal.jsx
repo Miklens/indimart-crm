@@ -298,16 +298,22 @@ export default function InvoiceModal(props) {
   const grandTotal = Math.max(0, rawTotal + roundOff);
 
   const effectiveUpiId = String(compUpiId || c?.upiId || '').trim();
-  useEffect(() => {
-    if (!effectiveUpiId || !showUpiQr) return;
+  const upiUri = useMemo(() => {
+    if (!effectiveUpiId) return '';
+    const cleanPn = String(compName || c?.name || 'Merchant').replace(/[^a-zA-Z0-9\s.&-]/g, '').trim() || 'Merchant';
+    const cleanTn = String(invNo || 'Invoice').replace(/[^a-zA-Z0-9\s-]/g, ' ').replace(/\s+/g, ' ').trim() || 'Invoice';
     const amPart = grandTotal > 0 ? `&am=${grandTotal.toFixed(2)}` : '';
-    const upiUri = `upi://pay?pa=${encodeURIComponent(effectiveUpiId)}&pn=${encodeURIComponent(compName || c?.name || 'Merchant')}${amPart}&cu=INR&tn=${encodeURIComponent(invNo || 'Invoice')}`;
+    return `upi://pay?pa=${encodeURIComponent(effectiveUpiId)}&pn=${encodeURIComponent(cleanPn)}${amPart}&cu=INR&tn=${encodeURIComponent(cleanTn)}`;
+  }, [effectiveUpiId, compName, c?.name, grandTotal, invNo]);
+
+  useEffect(() => {
+    if (!upiUri || !showUpiQr) return;
     let cancelled = false;
-    QRCode.toDataURL(upiUri, { width: 108, margin: 1 })
+    QRCode.toDataURL(upiUri, { width: 240, margin: 2, errorCorrectionLevel: 'M' })
       .then(url => { if (!cancelled) setUpiQrUrl(url); })
       .catch(() => { if (!cancelled) setUpiQrUrl(''); });
     return () => { cancelled = true; };
-  }, [effectiveUpiId, showUpiQr, c?.name, compName, grandTotal, invNo]);
+  }, [upiUri, showUpiQr]);
 
   const compStateClean = (c?.state || compAddress || '').toLowerCase().trim();
   const buyerStateClean = (buyerState || cust.state || '').toLowerCase().trim();
@@ -906,8 +912,17 @@ export default function InvoiceModal(props) {
                         </div>
                         {Boolean(showUpiQr && ((effectiveUpiId && upiQrUrl) || c?.paymentQr)) && (
                           <div style={{ textAlign: 'center', flexShrink: 0 }}>
-                            <img src={(effectiveUpiId && upiQrUrl) ? upiQrUrl : c.paymentQr} alt="UPI QR" style={{ width: 68, height: 68, objectFit: 'contain', display: 'block', border: '1px solid #cbd5e1', background: '#fff' }} />
-                            <div style={{ fontSize: '5.5pt', fontWeight: 'bold', marginTop: 1 }}>Scan to Pay</div>
+                            {upiUri ? (
+                              <a href={upiUri} title="Tap to open UPI App & Pay" style={{ display: 'inline-block', textDecoration: 'none', color: 'inherit' }}>
+                                <img src={(effectiveUpiId && upiQrUrl) ? upiQrUrl : c.paymentQr} alt="UPI QR" style={{ width: 72, height: 72, objectFit: 'contain', display: 'block', border: '1px solid #cbd5e1', background: '#fff' }} />
+                                <div style={{ fontSize: '5.5pt', fontWeight: 'bold', marginTop: 1 }}>Scan / Tap to Pay</div>
+                              </a>
+                            ) : (
+                              <>
+                                <img src={c.paymentQr} alt="UPI QR" style={{ width: 72, height: 72, objectFit: 'contain', display: 'block', border: '1px solid #cbd5e1', background: '#fff' }} />
+                                <div style={{ fontSize: '5.5pt', fontWeight: 'bold', marginTop: 1 }}>Scan to Pay</div>
+                              </>
+                            )}
                           </div>
                         )}
                       </div>

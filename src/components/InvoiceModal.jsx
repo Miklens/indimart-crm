@@ -900,13 +900,13 @@ export default function InvoiceModal(props) {
                               </div>
                             </>
                           )}
-                          {showUpiQr && (
-                            <div className={effectiveUpiId ? '' : 'no-print'} style={{ fontSize: '7pt', marginTop: showBankDetails ? 1 : 0 }}>
+                          {showUpiQr && (effectiveUpiId || !c?.paymentQr) && (
+                            <div style={{ fontSize: '7pt', marginTop: showBankDetails ? 1 : 0 }}>
                               UPI ID: <CE onBlur={e => {
                                 markDirty();
                                 const val = e.currentTarget.innerText.trim();
-                                setCompUpiId(val === 'Enter UPI ID' || val === '-' ? '' : val);
-                              }}>{effectiveUpiId || 'Enter UPI ID'}</CE>
+                                setCompUpiId(val === 'NA' || val === 'Enter UPI ID' || val === '-' ? '' : val);
+                              }}>{effectiveUpiId || 'NA'}</CE>
                             </div>
                           )}
                         </div>

@@ -4,7 +4,7 @@ import {
   getAuth, initializeAuth, indexedDBLocalPersistence, browserLocalPersistence,
   signInWithEmailAndPassword, signOut as fbSignOut,
   onAuthStateChanged as fbOnAuthStateChanged,
-  getMultiFactorResolver, TotpMultiFactorGenerator,
+  getMultiFactorResolver, TotpMultiFactorGenerator, sendEmailVerification,
 } from 'firebase/auth';
 import { isValidFirebaseConfig, purgeAllSensitiveBrowserCaches } from './utils/security';
 
@@ -178,4 +178,10 @@ export function onAuthStateChanged(callback) {
 export function getCurrentUser() {
   const auth = getFirebaseAuth();
   return auth?.currentUser || null;
+}
+
+export async function sendUserEmailVerification() {
+  const user = getCurrentUser();
+  if (!user) throw new Error('No signed-in Firebase user.');
+  await sendEmailVerification(user);
 }

@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { useApp } from '../context/AppContext';
-import { getCurrentUser } from '../firebase';
+import { getCurrentUser, sendUserEmailVerification } from '../firebase';
 import {
   fsGetMfaConfig, fsSaveMfaConfig, revokeTrustedDevice, revokeAllTrustedDevices,
   fsRecordSecurityEvent, gsRequestLoginOtp, gsVerifyLoginOtp, trustDeviceInMfa,
@@ -26,6 +26,8 @@ export default function SecuritySettings() {
   const { gsUrl, gsApiSecret, fbEnabled, showBanner } = useApp();
   const [mfa, setMfa] = useState(null);
   const [loading, setLoading] = useState(() => fbEnabled);
+  const [sendingEmailVerify, setSendingEmailVerify] = useState(false);
+  const [emailVerified, setEmailVerified] = useState(() => Boolean(getCurrentUser()?.emailVerified));
   const [device] = useState(() => getOrCreateDeviceIdentity());
 
   // TOTP Setup state
@@ -670,6 +672,9 @@ export default function SecuritySettings() {
           <ShieldCheck size={17} style={{ color: '#10b981' }} /> Account Security, Biometric Unlock &amp; 2FA
         </h3>
         <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+          <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '2px 8px', borderRadius: 999, background: emailVerified ? 'rgba(16,185,129,0.12)' : 'rgba(239,68,68,0.12)', color: emailVerified ? '#10b981' : '#f87171', border: `1px solid ${emailVerified ? 'rgba(16,185,129,0.3)' : 'rgba(239,68,68,0.3)'}` }}>
+            {emailVerified ? '✓ Email Verified' : '! Email Not Verified'}
+          </span>
           <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '2px 8px', borderRadius: 999, background: bioEnrolledHere ? 'rgba(16,185,129,0.12)' : 'rgba(100,116,139,0.12)', color: bioEnrolledHere ? '#10b981' : '#94a3b8', border: `1px solid ${bioEnrolledHere ? 'rgba(16,185,129,0.3)' : 'rgba(100,116,139,0.3)'}` }}>
             {bioEnrolledHere ? '● Biometric ON' : '○ Biometric OFF'}
           </span>
@@ -681,6 +686,47 @@ export default function SecuritySettings() {
           </span>
         </div>
       </div>
+
+      {!emailVerified && (
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: '0.65rem', padding: '0.7rem 0.9rem', marginBottom: '0.9rem' }}>
+          <div style={{ fontSize: '0.78rem', color: '#fca5a5' }}>
+            Firebase Auth Email Status: <strong>Not Verified</strong>. Verify your email before enforcing <code>email_verified</code> Firestore rules.
+          </div>
+          <div style={{ display: 'flex', gap: '0.45rem' }}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={sendingEmailVerify}
+              onClick={async () => {
+                setSendingEmailVerify(true);
+                try {
+                  await sendUserEmailVerification();
+                  showBanner('✅ Verification email sent! Check your inbox and click the link.', 'success');
+                } catch (err) {
+                  showBanner('❌ ' + (err?.message || 'Failed to send verification email.'), 'error');
+                } finally {
+                  setSendingEmailVerify(false);
+                }
+              }}
+              style={{ fontSize: '0.74rem', padding: '0.35rem 0.75rem', minHeight: 30 }}
+            >
+              {sendingEmailVerify ? 'Sending...' : 'Send Verification Email'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={async () => {
+                const u = getCurrentUser();
+                if (u?.reload) await u.reload().catch(() => {});
+                setEmailVerified(Boolean(getCurrentUser()?.emailVerified));
+              }}
+              style={{ fontSize: '0.74rem', padding: '0.35rem 0.65rem', minHeight: 30 }}
+            >
+              Refresh
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* 0. Fingerprint / Biometric & Quick PIN Unlock */}
       <div style={{ background: 'rgba(0,0,0,0.18)', border: '1px solid var(--glass-border)', borderRadius: '0.65rem', padding: '1rem', marginBottom: '1rem' }}>

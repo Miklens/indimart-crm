@@ -4,7 +4,7 @@ import QRCode from 'qrcode';
 import { useApp } from '../context/AppContext';
 import { numberToWords, formatDate, getWhatsAppLink } from '../utils/dataConfig';
 import { sanitizeSpreadsheetCell, safeOpenExternalUrl } from '../utils/security';
-import { downloadBlobFile, exportElementToPdf, shareOrDownloadBlobFile } from '../utils/exportReports';
+import { downloadBlobFile, shareOrDownloadBlobFile } from '../utils/exportReports';
 
 const CE = ({ id, style, children, onBlur }) => (
   <span id={id} contentEditable suppressContentEditableWarning onBlur={onBlur} style={{ outline: 'none', whiteSpace: 'pre-wrap', ...style }}>
@@ -400,74 +400,46 @@ export default function InvoiceModal(props) {
     }
   }, [saving, invNo, invDate, buyerName, buyerContact, buyerGst, buyerCity, buyerState, cust, targetLeadId, rawItems, grandTotal, freight, freightGst, roundOff, isDuplicate, activeVersion, consigneeName, consigneeAddr, consigneeState, consigneeMob, consigneeGst, compName, compAddress, compGst, compMobile, compEmail, compBankName, compAccNo, compBranch, compIfsc, compUpiId, showUpiQr, showBankDetails, compVat, compCst, compPan, deliveryNote, paymentTerms, supplierRef, otherRef, buyerOrderNo, buyerOrderDate, despatchedThrough, destination, termsOfDelivery, saveInvoiceToHistory, showBanner, allVersions.length]);
 
-  const buildPdfOptions = (safeFile) => ({
-    filename: `Proforma_Invoice_${safeFile}.pdf`,
-    backgroundColor: '#ffffff',
-    orientation: 'portrait',
-    margin: [6, 6, 6, 6],
-    html2canvasOptions: {
-      scale: 3.5,
-      windowWidth: 900,
-      scrollX: 0,
-      scrollY: 0,
-      ignoreElements: (el) => el?.id === 'root',
-    },
+  const latestPdfDataRef = useRef(null);
+  useEffect(() => {
+    latestPdfDataRef.current = {
+      invNo, invDate, deliveryNote, paymentTerms, supplierRef, otherRef,
+      buyerOrderNo, buyerOrderDate, despatchedThrough, destination, termsOfDelivery,
+      compName, compAddress, compGst, compMobile, compEmail,
+      compBankName: compBankName || c?.bankName || '-',
+      compAccNo: compAccNo || c?.accNo || '-',
+      compBranch: compBranch || c?.branch || '-',
+      compIfsc: compIfsc || c?.ifsc || '-',
+      compVat: compVat || c?.vat || '-',
+      compCst: compCst || c?.cst || '-',
+      compPan: compPan || c?.pan || '-',
+      buyerName, buyerCity, buyerState, buyerContact, buyerGst,
+      consigneeName, consigneeAddr, consigneeState, consigneeMob, consigneeGst,
+      items: rawItems,
+      subtotal, totalQty, taxGroups, isInterstate,
+      freight: freightNum, freightGst, roundOff, grandTotal,
+      showBankDetails, showUpiQr, effectiveUpiId, upiUri,
+      logoSrc: c?.logo || '',
+      sealSrc: c?.seal || '',
+      paymentQrSrc: c?.paymentQr || '',
+      contactFallback: buyerContact || cust.contact || '',
+    };
   });
 
-  const exportInvoicePdf = async (opts) => {
-    const src = document.getElementById('printRoot');
-    if (!src) throw new Error('Invoice preview not found.');
-    const pages = src.querySelectorAll('#invoiceContent, #invoiceContentPage2');
-    // Detached static container (no position:fixed / z-index:-1) so html2pdf's wrapper measures full height cleanly
-    const container = document.createElement('div');
-    container.style.width = '748px';
-    container.style.background = '#ffffff';
-    container.style.color = '#000000';
-    container.style.margin = '0';
-    container.style.padding = '0';
-
-    const nodes = pages.length > 0 ? Array.from(pages) : [src];
-    nodes.forEach((pg, idx) => {
-      const clone = pg.cloneNode(true);
-      const srcFields = pg.querySelectorAll('input, textarea, select');
-      const cloneFields = clone.querySelectorAll('input, textarea, select');
-      srcFields.forEach((field, i) => {
-        const target = cloneFields[i];
-        if (!target) return;
-        if (field.tagName === 'SELECT') {
-          target.selectedIndex = field.selectedIndex;
-        } else {
-          target.value = field.value;
-          target.setAttribute('value', field.value);
-        }
-      });
-      clone.querySelectorAll('.no-print').forEach(el => el.remove());
-      clone.style.width = '100%';
-      clone.style.maxWidth = '748px';
-      clone.style.minHeight = 'auto';
-      clone.style.margin = '0';
-      clone.style.padding = '10px 12px';
-      clone.style.boxShadow = 'none';
-      clone.style.boxSizing = 'border-box';
-      clone.style.background = '#ffffff';
-      clone.style.pageBreakAfter = idx < nodes.length - 1 ? 'always' : 'auto';
-      container.appendChild(clone);
-    });
-
-    const resolvedOpts = {
-      ...opts,
-      html2canvasOptions: {
-        ...(opts?.html2canvasOptions || {}),
-        scale: nodes.length > 1 ? 2.5 : 3.5,
-      },
-    };
-    return await exportElementToPdf(container, resolvedOpts);
-  };
+  const generateVectorInvoicePdf = useCallback(async () => {
+    if (document.activeElement && document.activeElement.isContentEditable) {
+      document.activeElement.blur();
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    const { generateProformaInvoicePdfBlob } = await import('../utils/invoicePdfGenerator');
+    return await generateProformaInvoicePdfBlob(latestPdfDataRef.current);
+  }, []);
 
   const handleDownloadPdf = async () => {
     try {
-      const safeFile = String(invNo || 'Proforma_Invoice').replace(/[/\\?%*:|"<>]/g, '_');
-      await exportInvoicePdf(buildPdfOptions(safeFile));
+      const safeFile = String(latestPdfDataRef.current?.invNo || 'Proforma_Invoice').replace(/[/\\?%*:|"<>]/g, '_');
+      const blob = await generateVectorInvoicePdf();
+      downloadBlobFile(blob, `Proforma_Invoice_${safeFile}.pdf`);
       showBanner(`📄 Proforma_Invoice_${safeFile}.pdf downloaded!`, 'success');
     } catch (e) {
       showBanner('❌ PDF export failed: ' + (e?.message || 'Unknown error'), 'error');
@@ -479,18 +451,19 @@ export default function InvoiceModal(props) {
     setSharingPdf(true);
     setSharePrompt(false);
     try {
-      const safeFile = String(invNo || 'Proforma_Invoice').replace(/[/\\?%*:|"<>]/g, '_');
+      const snap = latestPdfDataRef.current || {};
+      const safeFile = String(snap.invNo || 'Proforma_Invoice').replace(/[/\\?%*:|"<>]/g, '_');
       const filename = `Proforma_Invoice_${safeFile}.pdf`;
-      const shareText = `Hello ${buyerName || 'Customer'}, please find attached Proforma Invoice ${invNo || ''} for Rs.${Math.round(grandTotal).toLocaleString('en-IN')}.`;
-      const blob = await exportInvoicePdf({ ...buildPdfOptions(safeFile), returnBlob: true });
-      const res = await shareOrDownloadBlobFile(blob, filename, `Proforma Invoice ${invNo || ''}`, shareText);
+      const shareText = `Hello ${snap.buyerName || 'Customer'}, please find attached Proforma Invoice ${snap.invNo || ''} for Rs.${Math.round(snap.grandTotal || 0).toLocaleString('en-IN')}.`;
+      const blob = await generateVectorInvoicePdf();
+      const res = await shareOrDownloadBlobFile(blob, filename, `Proforma Invoice ${snap.invNo || ''}`, shareText);
       if (res.shared) {
         showBanner(`📤 ${filename} shared!`, 'success');
       } else if (res.blocked) {
         setSharePrompt(true);
         showBanner('📄 PDF ready! Tap "Send PDF on WhatsApp" above to attach & share.', 'info');
       } else if (!res.cancelled) {
-        const contact = buyerContact || cust.contact;
+        const contact = snap.contactFallback;
         if (contact) {
           safeOpenExternalUrl(getWhatsAppLink(contact, shareText));
           showBanner(`📄 ${filename} downloaded — attach & send it in the opened WhatsApp chat!`, 'success');
@@ -503,7 +476,7 @@ export default function InvoiceModal(props) {
     } finally {
       setSharingPdf(false);
     }
-  }, [sharingPdf, invNo, buyerName, grandTotal, buyerContact, cust.contact, showBanner]);
+  }, [sharingPdf, generateVectorInvoicePdf, showBanner]);
 
   useEffect(() => {
     if (!autoShareRequested || autoShareTriggeredRef.current) return;

@@ -206,7 +206,7 @@ export function AppProvider({ children, authUser }) {
   const [currentSection, setCurrentSection] = useState(() => {
     try {
       const sec = new URLSearchParams(window.location.search).get('section');
-      const allowed = ['dashboard', 'leads', 'followups', 'catalog', 'products', 'sales', 'invoices', 'bulk', 'templates', 'segments', 'settings'];
+      const allowed = ['dashboard', 'leads', 'followups', 'catalog', 'products', 'sales', 'invoices', 'bulk', 'templates', 'segments', 'security', 'settings'];
       return allowed.includes(sec) ? sec : 'dashboard';
     } catch {
       return 'dashboard';

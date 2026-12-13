@@ -3,7 +3,6 @@ import { Save, Upload, X, Wifi, Download, RefreshCw, Trash2, Flame, CheckCircle,
 import { useApp } from '../context/AppContext';
 import { clearFirebaseConfig, reinitFirebase, isFirebaseConfigured, getFirebaseConfig, getCurrentUser } from '../firebase';
 import MigrationWizard from '../components/MigrationWizard';
-import SecuritySettings from '../components/SecuritySettings';
 import { generateBookmarkletCode } from '../utils/bookmarklet';
 import { gsSyncFirebaseConfig, gsGetBookmarkletToken } from '../services/gsBackupService';
 import { isValidAppsScriptUrl } from '../utils/security';
@@ -278,9 +277,6 @@ export default function Settings() {
       </div>
 
       <div className="settings-grid">
-        {/* Account Security, 2FA, Email OTP & Trusted Devices */}
-        <SecuritySettings />
-
         {/* Company details */}
         <form onSubmit={handleSettingsSubmit} style={{ display: 'contents' }}>
           <div className="glass-card" style={{ gridColumn: '1 / -1' }}>

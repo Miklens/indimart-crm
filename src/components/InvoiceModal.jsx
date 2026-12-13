@@ -300,10 +300,11 @@ export default function InvoiceModal(props) {
   const effectiveUpiId = String(compUpiId || c?.upiId || '').trim();
   const upiUri = useMemo(() => {
     if (!effectiveUpiId) return '';
+    const cleanPa = effectiveUpiId.replace(/\s+/g, '');
     const cleanPn = String(compName || c?.name || 'Merchant').replace(/[^a-zA-Z0-9\s.&-]/g, '').trim() || 'Merchant';
     const cleanTn = String(invNo || 'Invoice').replace(/[^a-zA-Z0-9\s-]/g, ' ').replace(/\s+/g, ' ').trim() || 'Invoice';
     const amPart = grandTotal > 0 ? `&am=${grandTotal.toFixed(2)}` : '';
-    return `upi://pay?pa=${encodeURIComponent(effectiveUpiId)}&pn=${encodeURIComponent(cleanPn)}${amPart}&cu=INR&tn=${encodeURIComponent(cleanTn)}`;
+    return `upi://pay?pa=${cleanPa}&pn=${encodeURIComponent(cleanPn)}${amPart}&cu=INR&tn=${encodeURIComponent(cleanTn)}`;
   }, [effectiveUpiId, compName, c?.name, grandTotal, invNo]);
 
   useEffect(() => {

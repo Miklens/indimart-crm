@@ -13,10 +13,13 @@ service cloud.firestore {
         || request.auth.token.email.lower() in mfaDoc.data.allowedAuthEmails;
     }
 
+    // NOTE: Before deploying these rules, ensure the owner Firebase Auth email is verified
+    // (email_verified == true) so unverified accounts cannot access CRM collections.
     function isAuthorized() {
       return request.auth != null
         && request.auth.uid != null
         && request.auth.token.email != null
+        && request.auth.token.email_verified == true
         && (
           !exists(/databases/$(database)/documents/security/mfa)
           || isOwnerAllowed(get(/databases/$(database)/documents/security/mfa))

@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useMemo } from 'react';
 import { Plus, Search, Eye, FileText, Edit3, Trash2, MessageCircle, Filter, Upload, FolderPlus, Link, X, LayoutGrid, List, Phone } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
@@ -237,14 +237,16 @@ export default function Leads() {
   // normC is imported as normalizeContact from dataConfig — no local duplicate needed
   const normC = (raw) => normalizeContact(raw);
 
-  const leadCountsByContact = {};
-  leads.forEach(l => {
-    const key = normC(l.contact) || String(l.customerName || '').trim();
-    if (key) {
-      leadCountsByContact[key] = (leadCountsByContact[key] || 0) + 1;
-    }
-  });
-  const unpaidBilledLeadIds = new Set(
+  const leadCountsByContact = useMemo(() => {
+    const counts = {};
+    leads.forEach(l => {
+      const key = normalizeContact(l.contact) || String(l.customerName || '').trim();
+      if (key) counts[key] = (counts[key] || 0) + 1;
+    });
+    return counts;
+  }, [leads]);
+
+  const unpaidBilledLeadIds = useMemo(() => new Set(
     invoiceHistory
       .filter(inv => {
         const l = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
@@ -255,9 +257,9 @@ export default function Leads() {
         return lead ? lead.id : null;
       })
       .filter(Boolean)
-  );
+  ), [invoiceHistory, leads]);
 
-  const filtered = leads.filter(l => {
+  const filtered = useMemo(() => leads.filter(l => {
     const s = search.toLowerCase();
     const matchSearch = !search || String(l.customerName || '').toLowerCase().includes(s) || String(l.product || '').toLowerCase().includes(s) || String(l.contact || '').includes(s) || String(l.id || '').toLowerCase().includes(s) || String(l.trackingId || '').toLowerCase().includes(s);
     const matchStatus = statusFilter === 'all' || DATA_CONFIG.getStatusGroupStatuses(statusFilter).includes(l.status);
@@ -280,7 +282,7 @@ export default function Leads() {
     };
     const dateDiff = toDate(b.date) - toDate(a.date);
     if (dateDiff !== 0) return dateDiff;
-    
+
     const timeDiff = (b.timestamp || 0) - (a.timestamp || 0);
     if (timeDiff !== 0) return timeDiff;
 
@@ -289,7 +291,7 @@ export default function Leads() {
       return match ? parseInt(match[0], 10) : 0;
     };
     return getNum(b.id) - getNum(a.id);
-  });
+  }), [leads, search, statusFilter, sourceFilter, activeTab, unpaidBilledLeadIds]);
 
   const handleDelete = (id) => {
     if (window.confirm('Delete this lead?')) { deleteLead(id); showBanner('Lead deleted.', 'info'); }

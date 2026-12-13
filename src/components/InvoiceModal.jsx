@@ -1,11 +1,10 @@
 import { useState, useCallback, useEffect, useMemo } from 'react';
-import { X, Printer, Save, Edit3, Download, FileDown } from 'lucide-react';
-import ExcelJS from 'exceljs';
+import { X, Printer, Save, Edit3, Download, FileDown, Share2 } from 'lucide-react';
+import QRCode from 'qrcode';
 import { useApp } from '../context/AppContext';
 import { numberToWords, formatDate } from '../utils/dataConfig';
 import { sanitizeSpreadsheetCell } from '../utils/security';
-import { downloadBlobFile, exportElementToPdf } from '../utils/exportReports';
-import { useModalBackHistory } from '../hooks/useModalBackHistory';
+import { downloadBlobFile, exportElementToPdf, shareOrDownloadBlobFile } from '../utils/exportReports';
 
 const CE = ({ id, style, children, onBlur }) => (
   <span id={id} contentEditable suppressContentEditableWarning onBlur={onBlur} style={{ outline: 'none', whiteSpace: 'pre-wrap', ...style }}>
@@ -26,7 +25,6 @@ export default function InvoiceModal(props) {
   } = props;
 
   const { leads, invoiceHistory, products, companySettings: c, saveInvoiceToHistory, getNextInvoiceNumber, showBanner } = useApp();
-  useModalBackHistory(true, onClose, 'invoice-modal');
 
   // ── Unified prop resolution (handles all calling patterns across Leads, Invoices, LeadDetails, Customer360) ──
   const isDuplicate = isDupProp || !!duplicateFrom;
@@ -178,6 +176,8 @@ export default function InvoiceModal(props) {
   };
 
   const [freight, setFreight] = useState(() => activeVersion?.otherCharges ?? latest?.otherCharges ?? 0);
+  const [freightGst, setFreightGst] = useState(() => String(activeVersion?.freightGst ?? latest?.freightGst ?? '0'));
+  const [upiQrUrl, setUpiQrUrl] = useState('');
   const [roundOffOverride, setRoundOffOverride] = useState(null);
   const hasRealItems = rawItems.some(it => it.name?.trim());
   const [editMode, setEditMode] = useState(!hasRealItems);
@@ -278,11 +278,28 @@ export default function InvoiceModal(props) {
     taxGroups[rate] = (taxGroups[rate] || 0) + (base * (rate / 100));
   });
 
+  const freightNum = parseFloat(freight) || 0;
+  const freightGstRate = parseFloat(freightGst) || 0;
+  if (freightNum > 0 && freightGstRate > 0) {
+    taxGroups[freightGstRate] = (taxGroups[freightGstRate] || 0) + (freightNum * (freightGstRate / 100));
+  }
+
   const totalTax = Object.values(taxGroups).reduce((s, v) => s + v, 0);
-  const rawTotal = subtotal + totalTax + (parseFloat(freight) || 0);
+  const rawTotal = subtotal + totalTax + freightNum;
   const autoRoundOff = Math.round(rawTotal) - rawTotal;
   const roundOff = roundOffOverride !== null ? parseFloat(roundOffOverride) || 0 : autoRoundOff;
   const grandTotal = Math.max(0, rawTotal + roundOff);
+
+  useEffect(() => {
+    const upiId = String(c?.upiId || '').trim();
+    if (!upiId || grandTotal <= 0) return;
+    const upiUri = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(compName || c?.name || 'Merchant')}&am=${grandTotal.toFixed(2)}&cu=INR&tn=${encodeURIComponent(invNo || 'Invoice')}`;
+    let cancelled = false;
+    QRCode.toDataURL(upiUri, { width: 92, margin: 1 })
+      .then(url => { if (!cancelled) setUpiQrUrl(url); })
+      .catch(() => { if (!cancelled) setUpiQrUrl(''); });
+    return () => { cancelled = true; };
+  }, [c?.upiId, c?.name, compName, grandTotal, invNo]);
 
   const compStateClean = (c?.state || compAddress || '').toLowerCase().trim();
   const buyerStateClean = (buyerState || cust.state || '').toLowerCase().trim();
@@ -313,6 +330,7 @@ export default function InvoiceModal(props) {
           items: rawItems,
           totalAmount: grandTotal,
           otherCharges: parseFloat(freight) || 0,
+          freightGst: freightGst,
           roundOff,
           receivedAmount: isDuplicate ? 0 : (activeVersion?.receivedAmount || 0),
           paymentStatus: isDuplicate ? 'Pending' : (activeVersion?.paymentStatus || 'Pending'),
@@ -358,52 +376,71 @@ export default function InvoiceModal(props) {
     } finally {
       setSaving(false);
     }
-  }, [saving, invNo, invDate, buyerName, buyerContact, buyerGst, buyerCity, buyerState, cust, targetLeadId, rawItems, grandTotal, freight, roundOff, isDuplicate, activeVersion, consigneeName, consigneeAddr, consigneeState, consigneeMob, consigneeGst, compName, compAddress, compGst, compMobile, compEmail, compBankName, compAccNo, compBranch, compIfsc, compVat, compCst, compPan, deliveryNote, paymentTerms, supplierRef, otherRef, buyerOrderNo, buyerOrderDate, despatchedThrough, destination, termsOfDelivery, saveInvoiceToHistory, showBanner, allVersions.length]);
+  }, [saving, invNo, invDate, buyerName, buyerContact, buyerGst, buyerCity, buyerState, cust, targetLeadId, rawItems, grandTotal, freight, freightGst, roundOff, isDuplicate, activeVersion, consigneeName, consigneeAddr, consigneeState, consigneeMob, consigneeGst, compName, compAddress, compGst, compMobile, compEmail, compBankName, compAccNo, compBranch, compIfsc, compVat, compCst, compPan, deliveryNote, paymentTerms, supplierRef, otherRef, buyerOrderNo, buyerOrderDate, despatchedThrough, destination, termsOfDelivery, saveInvoiceToHistory, showBanner, allVersions.length]);
+
+  const buildPdfOptions = (safeFile) => ({
+    filename: `Invoice_${safeFile}.pdf`,
+    backgroundColor: '#ffffff',
+    orientation: 'portrait',
+    margin: [6, 6, 6, 6],
+    html2canvasOptions: {
+      width: 748,
+      windowWidth: 748,
+      scrollX: 0,
+      scrollY: 0,
+      onclone: (clonedDoc) => {
+        const root = clonedDoc.getElementById('printRoot');
+        if (root) {
+          root.style.width = '748px';
+          root.style.maxWidth = '748px';
+          root.style.margin = '0';
+          root.style.padding = '0';
+          root.style.maxHeight = 'none';
+          root.style.overflow = 'visible';
+          root.style.background = '#ffffff';
+          root.querySelectorAll('.no-print').forEach(el => el.remove());
+          const pages = root.querySelectorAll('#invoiceContent, #invoiceContentPage2');
+          pages.forEach((pg, idx) => {
+            pg.style.width = '100%';
+            pg.style.maxWidth = '748px';
+            pg.style.minHeight = 'auto';
+            pg.style.margin = '0';
+            pg.style.padding = '12px 14px';
+            pg.style.boxShadow = 'none';
+            pg.style.boxSizing = 'border-box';
+            pg.style.pageBreakAfter = idx < pages.length - 1 ? 'always' : 'auto';
+          });
+        }
+      },
+    },
+  });
 
   const handleDownloadPdf = async () => {
     const src = document.getElementById('printRoot');
     if (!src) return;
     try {
       const safeFile = String(invNo || 'Invoice').replace(/[/\\?%*:|"<>]/g, '_');
-      await exportElementToPdf(src, {
-        filename: `Invoice_${safeFile}.pdf`,
-        backgroundColor: '#ffffff',
-        orientation: 'portrait',
-        margin: [6, 6, 6, 6],
-        html2canvasOptions: {
-          width: 748,
-          windowWidth: 748,
-          scrollX: 0,
-          scrollY: 0,
-          onclone: (clonedDoc) => {
-            const root = clonedDoc.getElementById('printRoot');
-            if (root) {
-              root.style.width = '748px';
-              root.style.maxWidth = '748px';
-              root.style.margin = '0';
-              root.style.padding = '0';
-              root.style.maxHeight = 'none';
-              root.style.overflow = 'visible';
-              root.style.background = '#ffffff';
-              root.querySelectorAll('.no-print').forEach(el => el.remove());
-              const pages = root.querySelectorAll('#invoiceContent, #invoiceContentPage2');
-              pages.forEach((pg, idx) => {
-                pg.style.width = '100%';
-                pg.style.maxWidth = '748px';
-                pg.style.minHeight = 'auto';
-                pg.style.margin = '0';
-                pg.style.padding = '12px 14px';
-                pg.style.boxShadow = 'none';
-                pg.style.boxSizing = 'border-box';
-                pg.style.pageBreakAfter = idx < pages.length - 1 ? 'always' : 'auto';
-              });
-            }
-          },
-        },
-      });
+      await exportElementToPdf(src, buildPdfOptions(safeFile));
       showBanner(`📄 Invoice_${safeFile}.pdf downloaded!`, 'success');
     } catch (e) {
       showBanner('❌ PDF export failed: ' + (e?.message || 'Unknown error'), 'error');
+    }
+  };
+
+  const handleSharePdf = async () => {
+    const src = document.getElementById('printRoot');
+    if (!src) return;
+    try {
+      const safeFile = String(invNo || 'Invoice').replace(/[/\\?%*:|"<>]/g, '_');
+      const blob = await exportElementToPdf(src, { ...buildPdfOptions(safeFile), returnBlob: true });
+      const res = await shareOrDownloadBlobFile(blob, `Invoice_${safeFile}.pdf`, `Invoice ${invNo || ''}`);
+      if (res.shared) {
+        showBanner(`📤 Invoice_${safeFile}.pdf shared!`, 'success');
+      } else if (!res.cancelled) {
+        showBanner(`📄 Invoice_${safeFile}.pdf downloaded!`, 'success');
+      }
+    } catch (e) {
+      showBanner('❌ Share PDF failed: ' + (e?.message || 'Unknown error'), 'error');
     }
   };
 
@@ -492,6 +529,7 @@ export default function InvoiceModal(props) {
 
   const handleExcelExport = async () => {
     try {
+      const ExcelJS = (await import('exceljs')).default;
       const wb = new ExcelJS.Workbook();
       wb.creator = compName || 'IndiaMART CRM';
       wb.created = new Date();
@@ -782,8 +820,22 @@ export default function InvoiceModal(props) {
               ))
             )}
             {/* Other charges + round off + grand total */}
-            <div style={{ borderBottom: '1px solid #000', display: 'grid', gridTemplateColumns: '1fr 110px', padding: '2px 6px', fontSize: '8.5pt' }}>
-              <div style={{ textAlign: 'right' }}>Other Charges (Freight/Pkg)</div>
+            <div style={{ borderBottom: '1px solid #000', display: 'grid', gridTemplateColumns: '1fr 110px', padding: '2px 6px', fontSize: '8.5pt', alignItems: 'center' }}>
+              <div style={{ textAlign: 'right', display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 6 }}>
+                <span>Other Charges (Freight/Pkg){Number(freightGst) > 0 ? ` + ${freightGst}% GST` : ''}</span>
+                <select
+                  className="no-print"
+                  value={freightGst}
+                  onChange={e => { markDirty(); setFreightGst(e.target.value); }}
+                  title="GST% on Freight / Other Charges"
+                  style={{ width: 'auto', padding: '1px 4px', fontSize: '7pt', borderRadius: 3, border: '1px solid #94a3b8', background: '#f8fafc', color: '#0f172a' }}
+                >
+                  <option value="0">0% GST</option>
+                  <option value="5">5% GST</option>
+                  <option value="12">12% GST</option>
+                  <option value="18">18% GST</option>
+                </select>
+              </div>
               <div
                 contentEditable suppressContentEditableWarning
                 onBlur={e => { markDirty(); setFreight(parseFloat(e.currentTarget.innerText.trim()) || 0); }}
@@ -817,12 +869,23 @@ export default function InvoiceModal(props) {
               <tbody>
                 <tr>
                   <td style={{ width: '50%', padding: '4px 6px', borderRight: '1px solid #000', verticalAlign: 'top' }}>
-                    <div style={{ fontWeight: 'bold', marginBottom: 2 }}>Company's Bank Details</div>
-                    <div style={{ fontSize: '7pt' }}>
-                      <div>Bank Name: <CE onBlur={e => { markDirty(); setCompBankName(e.target.innerText.trim()); }}>{compBankName || c.bankName || '-'}</CE></div>
-                      <div>A/c No.: <CE onBlur={e => { markDirty(); setCompAccNo(e.target.innerText.trim()); }}>{compAccNo || c.accNo || '-'}</CE></div>
-                      <div>Branch: <CE onBlur={e => { markDirty(); setCompBranch(e.target.innerText.trim()); }}>{compBranch || c.branch || '-'}</CE></div>
-                      <div>IFS Code: <CE onBlur={e => { markDirty(); setCompIfsc(e.target.innerText.trim()); }}>{compIfsc || c.ifsc || '-'}</CE></div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6 }}>
+                      <div>
+                        <div style={{ fontWeight: 'bold', marginBottom: 2 }}>Company's Bank Details</div>
+                        <div style={{ fontSize: '7pt' }}>
+                          <div>Bank Name: <CE onBlur={e => { markDirty(); setCompBankName(e.target.innerText.trim()); }}>{compBankName || c.bankName || '-'}</CE></div>
+                          <div>A/c No.: <CE onBlur={e => { markDirty(); setCompAccNo(e.target.innerText.trim()); }}>{compAccNo || c.accNo || '-'}</CE></div>
+                          <div>Branch: <CE onBlur={e => { markDirty(); setCompBranch(e.target.innerText.trim()); }}>{compBranch || c.branch || '-'}</CE></div>
+                          <div>IFS Code: <CE onBlur={e => { markDirty(); setCompIfsc(e.target.innerText.trim()); }}>{compIfsc || c.ifsc || '-'}</CE></div>
+                          {c?.upiId && <div>UPI ID: <strong>{c.upiId}</strong></div>}
+                        </div>
+                      </div>
+                      {Boolean(String(c?.upiId || '').trim() && grandTotal > 0 && upiQrUrl) && (
+                        <div style={{ textAlign: 'center', flexShrink: 0 }}>
+                          <img src={upiQrUrl} alt="UPI QR" style={{ width: 62, height: 62, display: 'block', border: '1px solid #cbd5e1' }} />
+                          <div style={{ fontSize: '5.5pt', fontWeight: 'bold', marginTop: 1 }}>Scan to Pay</div>
+                        </div>
+                      )}
                     </div>
                   </td>
                   <td style={{ width: '50%', padding: '4px 6px', verticalAlign: 'top' }}>
@@ -897,6 +960,7 @@ export default function InvoiceModal(props) {
           </button>
           <button className="btn btn-secondary" onClick={handleExcelExport}><Download size={14} /> Excel</button>
           <button className="btn btn-secondary" onClick={handleDownloadPdf}><FileDown size={14} /> PDF</button>
+          <button className="btn btn-secondary" onClick={handleSharePdf} title="Share PDF (WhatsApp / Mobile)"><Share2 size={14} /> Share</button>
           <button className="btn btn-primary" onClick={handlePrint}><Printer size={14} /> Print / PDF</button>
           <button className="btn-icon" onClick={onClose}><X size={18} /></button>
         </div>

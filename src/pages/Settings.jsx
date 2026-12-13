@@ -8,6 +8,7 @@ import { generateBookmarkletCode } from '../utils/bookmarklet';
 import { gsSyncFirebaseConfig, gsGetBookmarkletToken } from '../services/gsBackupService';
 import { isValidAppsScriptUrl } from '../utils/security';
 import { downloadBlobFile, exportExecutiveExcel } from '../utils/exportReports';
+import { getLocalYmd } from '../utils/dataConfig';
 
 export default function Settings() {
   const { companySettings, saveSettings, gsUrl, saveGsUrl, gsApiSecret, saveGsApiSecret, autoSyncEnabled, lastGsBackup, toggleAutoSync, testConnection, pushToSheets, clearLocalCache, isSyncing, showBanner, leads, invoiceHistory, products, importCompleteData, messageTemplates, gmailSyncing, lastGmailSync, syncGmailLeadsNow } = useApp();
@@ -184,7 +185,7 @@ export default function Settings() {
         leads,
         invoiceHistory,
         reportTitle: 'IndiaMART CRM — Dashboard Report',
-        filename: `indiamart_CRM_REPORT_${new Date().toISOString().split('T')[0]}.xlsx`,
+        filename: `indiamart_CRM_REPORT_${getLocalYmd()}.xlsx`,
       });
       showBanner('✅ Data exported to Excel!', 'success');
     } catch (err) {
@@ -203,7 +204,7 @@ export default function Settings() {
         gsUrl
       }, null, 2);
       const blob = new Blob([dataStr], { type: 'application/json' });
-      downloadBlobFile(blob, `indiamart_CRM_FULL_BACKUP_${new Date().toISOString().split('T')[0]}.json`);
+      downloadBlobFile(blob, `indiamart_CRM_FULL_BACKUP_${getLocalYmd()}.json`);
       showBanner('✅ Complete app backup downloaded!', 'success');
     } catch (err) {
       showBanner('❌ Backup failed: ' + (err?.message || 'Unknown error'), 'error');
@@ -308,6 +309,10 @@ export default function Settings() {
 
             <h4 style={{ margin: '1rem 0 0.75rem', fontSize: '0.85rem', color: 'var(--text-dim)' }}>Invoice Settings</h4>
             <div className="form-row">
+              <div className="form-group">
+                <label>UPI ID <span style={{ color: 'var(--text-dim)', fontSize: '0.75rem' }}>(for Proforma QR Code)</span></label>
+                <input value={form.upiId || ''} onChange={e => setForm(f => ({ ...f, upiId: e.target.value.trim() }))} placeholder="e.g. business@upi" />
+              </div>
               <div className="form-group">
                 <label>Invoice Format</label>
                 <select value={form.invoiceFormat || 'standard'} onChange={e => setForm(f => ({ ...f, invoiceFormat: e.target.value }))}>

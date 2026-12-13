@@ -1,6 +1,6 @@
 /* eslint-disable react-hooks/set-state-in-effect, react-refresh/only-export-components */
 import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
-import { generateInvoiceNumber, DATA_CONFIG, normalizeContact, getLeadForInvoice } from '../utils/dataConfig';
+import { generateInvoiceNumber, DATA_CONFIG, normalizeContact, getLeadForInvoice, getLocalYmd } from '../utils/dataConfig';
 import { findDuplicateLeadInList, mergeLeadEnrichment } from '../utils/deduplication';
 import { isFirebaseConfigured, initFirebaseIfConfigured, getFirebaseConfig, getCurrentUser } from '../firebase';
 import {
@@ -9,7 +9,7 @@ import {
   fsSetProduct, fsDeleteProduct, fsGetProducts,
   fsSetTemplate, fsDeleteTemplate, fsGetTemplates,
   fsGetSettings, fsSetSettings, fsGetMaxInvoiceNumber,
-  fsSetMeta, fsListenMeta,
+  fsSetMeta, fsListenMeta, fsMigrateAll,
 } from '../services/firestoreService';
 import { scheduleGsBackup, flushGsBackupNow, gsTestConnection, gsSyncAll, gsSyncFirebaseConfig, gsTriggerGmailSync } from '../services/gsBackupService';
 import { isValidAppsScriptUrl, sanitizeJsonObject, purgeAllSensitiveBrowserCaches } from '../utils/security';
@@ -19,12 +19,12 @@ const AppContext = createContext(null);
 const DEFAULT_SETTINGS = {
   name: '', gst: '', companyGst: '', vat: '', cst: '', pan: '',
   state: '', address: '', email: '', mobile: '',
-  bankName: '', accNo: '', branch: '', ifsc: '',
+  bankName: '', accNo: '', branch: '', ifsc: '', upiId: '',
   invoicePrefix: '', invoiceFormat: 'standard', seal: '',
   invoiceFinYear: 'auto', invoiceStartNumber: ''
 };
 
-function sanitizeInvoiceNumbers(history) {
+export function sanitizeInvoiceNumbers(history) {
   const fix = str => {
     if (!str) return str;
     const customMatches = [...str.matchAll(/([A-Z]+\/\d{2}-\d{2}\/I?N?\d+)/gi)];
@@ -171,8 +171,8 @@ function sanitizeInvoiceNumbers(history) {
         deliveryStatus: latest.deliveryStatus ?? inv.deliveryStatus ?? 'Converted',
         versions: fixedVersions,
         latestVersion: fixedVersions.length,
-        createdAt: inv.createdAt ?? latest.createdAt ?? new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
+        createdAt: inv.createdAt ?? latest.createdAt ?? '',
+        updatedAt: inv.updatedAt ?? latest.createdAt ?? '',
       };
     }
     return normalized;
@@ -223,8 +223,13 @@ export function AppProvider({ children, authUser }) {
   const gsApiSecretRef = useRef(gsApiSecret);
   const autoSyncRef = useRef(autoSyncEnabled);
   const sellerMobileRef = useRef(companySettings.mobile || '');
+  const leadsRef = useRef(leads);
+  const invoiceHistoryRef = useRef(invoiceHistory);
+  const productsRef = useRef(products);
+  const messageTemplatesRef = useRef(messageTemplates);
   const lastFbSyncedSigRef = useRef('');
-  const mirroredSnapshotRef = useRef(null);
+  const [dataRevision, setDataRevision] = useState(0);
+  const mirroredRevisionRef = useRef(0);
   const prevGsUrlForBackupRef = useRef('');
   useEffect(() => {
     gsUrlRef.current = gsUrl;
@@ -232,12 +237,18 @@ export function AppProvider({ children, authUser }) {
     autoSyncRef.current = autoSyncEnabled;
     sellerMobileRef.current = companySettings.mobile || '';
   }, [gsUrl, gsApiSecret, autoSyncEnabled, companySettings.mobile]);
+  useEffect(() => { leadsRef.current = leads; }, [leads]);
+  useEffect(() => { invoiceHistoryRef.current = invoiceHistory; }, [invoiceHistory]);
+  useEffect(() => { productsRef.current = products; }, [products]);
+  useEffect(() => { messageTemplatesRef.current = messageTemplates; }, [messageTemplates]);
   // Ref-based ID counter: always tracks the highest IM-number seen across Firestore pushes,
   // preventing collisions when leads arrive via listener while addLead() is also called.
   const nextLeadNumRef = useRef(1);
 
-  // ── Helpers (no-op persist — zero disk/cache persistence) ─────────────────
-  const persist = useCallback(() => {}, []);
+  // ── Helpers (lightweight revision bump for throttled GS backup — zero disk/cache persistence) ──
+  const persist = useCallback(() => {
+    setDataRevision(r => r + 1);
+  }, []);
 
   const showBanner = useCallback((msg, type = 'info') => {
     setSyncBanner({ msg, type });
@@ -279,7 +290,8 @@ export function AppProvider({ children, authUser }) {
       setLeadsLoaded(false);
       setInvoicesLoaded(false);
       setCatalogLoaded(false);
-      mirroredSnapshotRef.current = '';
+      mirroredRevisionRef.current = 0;
+      setDataRevision(0);
       return;
     }
     try { initFirebaseIfConfigured(); } catch (e) { console.error('Firebase init:', e); return; }
@@ -537,462 +549,447 @@ export function AppProvider({ children, authUser }) {
   }, [leads, persist, fbEnabled, showBanner]);
 
   const updateLead = useCallback((id, updates) => {
-    // Normalize contact if being updated; mark manualStatus when status is explicitly edited
     const normalizedUpdates = {
       ...updates,
       ...(updates.contact !== undefined ? { contact: normalizeContact(updates.contact) } : {}),
       ...(updates.status !== undefined ? { manualStatus: true } : {}),
     };
 
-    setLeads(prev => {
-      const updated = prev.map(l => l.id === id ? { ...l, ...normalizedUpdates } : l);
-      persist('indimart_leads', updated);
-      if (fbEnabled) fsUpdateLead(id, normalizedUpdates).catch(console.error);
-      return updated;
-    });
+    const nextLeads = leadsRef.current.map(l => (l.id === id ? { ...l, ...normalizedUpdates } : l));
+    leadsRef.current = nextLeads;
+    setLeads(nextLeads);
+    persist('indimart_leads', nextLeads);
+    if (fbEnabled) fsUpdateLead(id, normalizedUpdates).catch(console.error);
 
-    // If name or contact changed, propagate to all linked invoices (outside setLeads to avoid nested updaters)
     if (normalizedUpdates.customerName !== undefined || normalizedUpdates.contact !== undefined) {
-      setInvoiceHistory(prevInv => {
-        const hasLinked = prevInv.some(inv => inv.leadId === id);
-        if (!hasLinked) return prevInv;
-        const changed = prevInv.map(inv => {
+      const curInv = invoiceHistoryRef.current;
+      if (curInv.some(inv => inv.leadId === id)) {
+        const changedInv = [];
+        const nextInv = curInv.map(inv => {
           if (inv.leadId !== id) return inv;
           const patch = {};
           if (normalizedUpdates.customerName !== undefined) patch.customerName = normalizedUpdates.customerName;
           if (normalizedUpdates.contact !== undefined) patch.customerContact = normalizeContact(normalizedUpdates.contact);
           const updatedInv = { ...inv, ...patch };
-          if (fbEnabled) fsSetInvoice(updatedInv).catch(console.error);
+          changedInv.push(updatedInv);
           return updatedInv;
         });
-        persist('indimart_invoice_history', changed);
-        return changed;
-      });
+        invoiceHistoryRef.current = nextInv;
+        setInvoiceHistory(nextInv);
+        persist('indimart_invoice_history', nextInv);
+        if (fbEnabled) {
+          changedInv.forEach(u => fsSetInvoice(u).catch(console.error));
+        }
+      }
     }
   }, [persist, fbEnabled]);
 
   const updateLeadStatus = useCallback((id, newStatus) => {
-    setLeads(prev => {
-      const updated = prev.map(l => {
-        if (l.id !== id) return l;
-        const history = [...(l.history || []), { status: newStatus, timestamp: Date.now(), note: `Quick update from ${l.status}` }];
-        const extra = {};
-        if (newStatus === 'Material Dispatched' && !l.dispatchDate) extra.dispatchDate = new Date().toISOString().split('T')[0];
-        if (newStatus === 'Material Reached' && !l.materialReachedDate) extra.materialReachedDate = new Date().toISOString().split('T')[0];
-        return { ...l, status: newStatus, manualStatus: true, history, ...extra };
-      });
-      persist('indimart_leads', updated);
-      const lead = updated.find(l => l.id === id);
-      if (fbEnabled && lead) fsSetLead(lead).catch(console.error);
-      return updated;
+    const todayYmd = getLocalYmd();
+    let updatedTarget = null;
+    const nextLeads = leadsRef.current.map(l => {
+      if (l.id !== id) return l;
+      const history = [...(l.history || []), { status: newStatus, timestamp: Date.now(), note: `Quick update from ${l.status}` }];
+      const extra = {};
+      if (newStatus === 'Material Dispatched' && !l.dispatchDate) extra.dispatchDate = todayYmd;
+      if (newStatus === 'Material Reached' && !l.materialReachedDate) extra.materialReachedDate = todayYmd;
+      updatedTarget = { ...l, status: newStatus, manualStatus: true, history, ...extra };
+      return updatedTarget;
     });
+    leadsRef.current = nextLeads;
+    setLeads(nextLeads);
+    persist('indimart_leads', nextLeads);
+    if (fbEnabled && updatedTarget) fsSetLead(updatedTarget).catch(console.error);
   }, [persist, fbEnabled]);
 
   const deleteLead = useCallback((id) => {
-    setLeads(prev => {
-      const u = prev.filter(l => l.id !== id);
-      persist('indimart_leads', u);
-      if (fbEnabled) fsDeleteLead(id).catch(console.error);
-      return u;
-    });
+    const nextLeads = leadsRef.current.filter(l => l.id !== id);
+    leadsRef.current = nextLeads;
+    setLeads(nextLeads);
+    persist('indimart_leads', nextLeads);
+    if (fbEnabled) fsDeleteLead(id).catch(console.error);
   }, [persist, fbEnabled]);
 
   // ── Product operations ────────────────────────────────────────────────────
   const addProduct = useCallback((productData) => {
-    setProducts(prev => {
-      const newProduct = { ...productData, id: 'P' + Date.now().toString().slice(-6) };
-      const updated = [...prev, newProduct];
-      persist('indimart_products', updated);
-      if (fbEnabled) fsSetProduct(newProduct).catch(console.error);
-      return updated;
-    });
+    const newProduct = { ...productData, id: 'P' + Date.now().toString().slice(-6) };
+    const nextProducts = [...productsRef.current, newProduct];
+    productsRef.current = nextProducts;
+    setProducts(nextProducts);
+    persist('indimart_products', nextProducts);
+    if (fbEnabled) fsSetProduct(newProduct).catch(console.error);
   }, [persist, fbEnabled]);
 
   const updateProduct = useCallback((id, updates) => {
-    setProducts(prev => {
-      const updated = prev.map(p => p.id === id ? { ...p, ...updates } : p);
-      persist('indimart_products', updated);
-      if (fbEnabled) fsSetProduct(updated.find(p => p.id === id)).catch(console.error);
-      return updated;
+    let updatedProd = null;
+    const nextProducts = productsRef.current.map(p => {
+      if (p.id !== id) return p;
+      updatedProd = { ...p, ...updates };
+      return updatedProd;
     });
+    productsRef.current = nextProducts;
+    setProducts(nextProducts);
+    persist('indimart_products', nextProducts);
+    if (fbEnabled && updatedProd) fsSetProduct(updatedProd).catch(console.error);
   }, [persist, fbEnabled]);
 
   const deleteProduct = useCallback((id) => {
-    setProducts(prev => {
-      const u = prev.filter(p => p.id !== id);
-      persist('indimart_products', u);
-      if (fbEnabled) fsDeleteProduct(id).catch(console.error);
-      return u;
-    });
+    const nextProducts = productsRef.current.filter(p => p.id !== id);
+    productsRef.current = nextProducts;
+    setProducts(nextProducts);
+    persist('indimart_products', nextProducts);
+    if (fbEnabled) fsDeleteProduct(id).catch(console.error);
   }, [persist, fbEnabled]);
 
   // ── Template operations ───────────────────────────────────────────────────
   const saveTemplate = useCallback((templateData) => {
-    setMessageTemplates(prev => {
-      let updated;
-      if (templateData.id && prev.find(t => t.id === templateData.id)) {
-        updated = prev.map(t => t.id === templateData.id ? { ...t, ...templateData } : t);
-      } else {
-        updated = [...prev, { ...templateData, id: 'TPL' + Date.now() }];
-      }
-      const tpl = updated.find(t => t.id === (templateData.id || updated[updated.length - 1]?.id));
-      persist('indimart_templates', updated);
-      if (fbEnabled && tpl) fsSetTemplate(tpl).catch(console.error);
-      return updated;
-    });
+    const prev = messageTemplatesRef.current;
+    let savedTpl = null;
+    let nextTemplates;
+    if (templateData.id && prev.find(t => t.id === templateData.id)) {
+      nextTemplates = prev.map(t => {
+        if (t.id !== templateData.id) return t;
+        savedTpl = { ...t, ...templateData };
+        return savedTpl;
+      });
+    } else {
+      savedTpl = { ...templateData, id: 'TPL' + Date.now() };
+      nextTemplates = [...prev, savedTpl];
+    }
+    messageTemplatesRef.current = nextTemplates;
+    setMessageTemplates(nextTemplates);
+    persist('indimart_templates', nextTemplates);
+    if (fbEnabled && savedTpl) fsSetTemplate(savedTpl).catch(console.error);
   }, [persist, fbEnabled]);
 
   const deleteTemplate = useCallback((id) => {
-    setMessageTemplates(prev => {
-      const u = prev.filter(t => t.id !== id);
-      persist('indimart_templates', u);
-      if (fbEnabled) fsDeleteTemplate(id).catch(console.error);
-      return u;
-    });
+    const nextTemplates = messageTemplatesRef.current.filter(t => t.id !== id);
+    messageTemplatesRef.current = nextTemplates;
+    setMessageTemplates(nextTemplates);
+    persist('indimart_templates', nextTemplates);
+    if (fbEnabled) fsDeleteTemplate(id).catch(console.error);
   }, [persist, fbEnabled]);
 
   // ── Invoice operations ────────────────────────────────────────────────────
-  const saveInvoiceToHistory = useCallback((invoiceData) => {
-    setInvoiceHistory(prev => {
-      if (!invoiceData.totalAmount && invoiceData.items) {
-        invoiceData.totalAmount = invoiceData.items.reduce((s, it) => s + ((parseFloat(it.price) || 0) * (parseFloat(it.qty) || 1)), 0);
-      }
-      // Normalize contact for consistent cross-device matching
-      const normContact = normalizeContact(invoiceData.customerContact || '');
-      
-      // Use getLeadForInvoice to find the correct lead based on customer contact
-      const matchedLead = getLeadForInvoice({ ...invoiceData, customerContact: normContact }, leads);
-      const resolvedLeadId = matchedLead ? matchedLead.id : '';
-
-      const existing = prev.find(inv => inv.invoiceNumber === invoiceData.invoiceNumber);
-      let updated, upserted;
-      if (existing) {
-        let existingVersions = existing.versions;
-        if (typeof existingVersions === 'string') {
-          try { existingVersions = JSON.parse(existingVersions); } catch { existingVersions = []; }
-        }
-        if (!Array.isArray(existingVersions)) {
-          existingVersions = [];
-        }
-        const maxV = existingVersions.reduce((m, v) => Math.max(m, parseInt(v.version, 10) || 0), 0);
-        const nextVersion = Math.max(maxV + 1, existingVersions.length + 1);
-        const versionEntry = {
-          ...invoiceData,
-          customerContact: normContact,
-          leadId: resolvedLeadId,
-          version: nextVersion,
-          createdAt: new Date().toISOString(),
-          id: `INV${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          deliveryStatus: invoiceData.deliveryStatus || existing.deliveryStatus || 'Converted'
-        };
-        let versions;
-        if (existingVersions.length > 0) {
-          versions = [...existingVersions, versionEntry];
-        } else {
-          const existingHadData = (existing.items && existing.items.length > 0) || (parseFloat(existing.totalAmount) || 0) > 0;
-          if (existingHadData) {
-            const v1 = {
-              ...existing,
-              version: 1,
-              createdAt: existing.createdAt || new Date().toISOString(),
-              id: existing.id || `INV${Date.now()}_v1`
-            };
-            versions = [v1, versionEntry];
-          } else {
-            versionEntry.version = 1;
-            versions = [versionEntry];
-          }
-        }
-        const rootCreatedAt = existing.createdAt || invoiceData.createdAt || (versions[0] && versions[0].createdAt) || new Date().toISOString();
-        upserted = { ...existing,
-          customerName: invoiceData.customerName,
-          customerContact: normContact,
-          customerGst: invoiceData.customerGst,
-          customerCity: invoiceData.customerCity,
-          customerState: invoiceData.customerState,
-          leadId: resolvedLeadId || existing.leadId || '',
-          deliveryStatus: invoiceData.deliveryStatus || existing.deliveryStatus || 'Converted',
-          consigneeName: invoiceData.consigneeName || '',
-          consigneeAddr: invoiceData.consigneeAddr || '',
-          consigneeState: invoiceData.consigneeState || '',
-          consigneeMob: invoiceData.consigneeMob || '',
-          consigneeGst: invoiceData.consigneeGst || '',
-          invoiceDate: invoiceData.invoiceDate,
-          items: invoiceData.items,
-          totalAmount: invoiceData.totalAmount,
-          otherCharges: invoiceData.otherCharges,
-          roundOff: invoiceData.roundOff,
-          receivedAmount: invoiceData.receivedAmount,
-          paymentStatus: invoiceData.paymentStatus,
-          status: invoiceData.status,
-          companyName: invoiceData.companyName || '',
-          companyAddress: invoiceData.companyAddress || '',
-          companyGst: invoiceData.companyGst || '',
-          companyMobile: invoiceData.companyMobile || '',
-          companyEmail: invoiceData.companyEmail || '',
-          companyBankName: invoiceData.companyBankName || '',
-          companyAccNo: invoiceData.companyAccNo || '',
-          companyBranch: invoiceData.companyBranch || '',
-          companyIfsc: invoiceData.companyIfsc || '',
-          companyVat: invoiceData.companyVat || '',
-          companyCst: invoiceData.companyCst || '',
-          companyPan: invoiceData.companyPan || '',
-          deliveryNote: invoiceData.deliveryNote || '',
-          paymentTerms: invoiceData.paymentTerms || '',
-          supplierRef: invoiceData.supplierRef || '',
-          otherRef: invoiceData.otherRef || '',
-          buyerOrderNo: invoiceData.buyerOrderNo || '',
-          buyerOrderDate: invoiceData.buyerOrderDate || '',
-          despatchedThrough: invoiceData.despatchedThrough || '',
-          destination: invoiceData.destination || '',
-          termsOfDelivery: invoiceData.termsOfDelivery || '',
-          createdAt: rootCreatedAt,
-          updatedAt: new Date().toISOString(),
-          versions,
-          latestVersion: versions.length
-        };
-        updated = prev.map(inv => inv.invoiceNumber === invoiceData.invoiceNumber ? upserted : inv);
-      } else {
-        const initialDeliveryStatus = invoiceData.deliveryStatus || 'Converted';
-        upserted = {
-          invoiceNumber: invoiceData.invoiceNumber,
-          customerName: invoiceData.customerName,
-          customerContact: normContact,
-          customerGst: invoiceData.customerGst,
-          customerCity: invoiceData.customerCity,
-          customerState: invoiceData.customerState,
-          leadId: resolvedLeadId, latestVersion: 1,
-          deliveryStatus: initialDeliveryStatus,
-          consigneeName: invoiceData.consigneeName || '',
-          consigneeAddr: invoiceData.consigneeAddr || '',
-          consigneeState: invoiceData.consigneeState || '',
-          consigneeMob: invoiceData.consigneeMob || '',
-          consigneeGst: invoiceData.consigneeGst || '',
-          invoiceDate: invoiceData.invoiceDate,
-          items: invoiceData.items,
-          totalAmount: invoiceData.totalAmount,
-          otherCharges: invoiceData.otherCharges,
-          roundOff: invoiceData.roundOff,
-          receivedAmount: invoiceData.receivedAmount,
-          paymentStatus: invoiceData.paymentStatus,
-          status: invoiceData.status,
-          companyName: invoiceData.companyName || '',
-          companyAddress: invoiceData.companyAddress || '',
-          companyGst: invoiceData.companyGst || '',
-          companyMobile: invoiceData.companyMobile || '',
-          companyEmail: invoiceData.companyEmail || '',
-          companyBankName: invoiceData.companyBankName || '',
-          companyAccNo: invoiceData.companyAccNo || '',
-          companyBranch: invoiceData.companyBranch || '',
-          companyIfsc: invoiceData.companyIfsc || '',
-          companyVat: invoiceData.companyVat || '',
-          companyCst: invoiceData.companyCst || '',
-          companyPan: invoiceData.companyPan || '',
-          deliveryNote: invoiceData.deliveryNote || '',
-          paymentTerms: invoiceData.paymentTerms || '',
-          supplierRef: invoiceData.supplierRef || '',
-          otherRef: invoiceData.otherRef || '',
-          buyerOrderNo: invoiceData.buyerOrderNo || '',
-          buyerOrderDate: invoiceData.buyerOrderDate || '',
-          despatchedThrough: invoiceData.despatchedThrough || '',
-          destination: invoiceData.destination || '',
-          termsOfDelivery: invoiceData.termsOfDelivery || '',
-          createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
-          versions: [{ ...invoiceData, customerContact: normContact, leadId: resolvedLeadId, version: 1, createdAt: new Date().toISOString(), id: `INV${Date.now()}`, deliveryStatus: initialDeliveryStatus }],
-        };
-        updated = [...prev, upserted];
-      }
-      persist('indimart_invoice_history', updated);
-      if (fbEnabled) fsSetInvoice(upserted).catch(console.error);
-
-      // Auto update lead status when invoice is generated
-      if (resolvedLeadId) {
-        setLeads(prevLeads => {
-          const updatedLeads = prevLeads.map(l => {
-            if (l.id !== resolvedLeadId) return l;
-            const newPayStatus = invoiceData.paymentStatus || 'Pending';
-            let newStatus = l.status;
-            if (['Paid', 'Partial'].includes(newPayStatus)) {
-              if (!DATA_CONFIG.getWonStatusLabels().includes(l.status)) {
-                newStatus = 'Won';
-              }
-            } else {
-              // If payment is pending/0, set it to Quoted if it was in early pipeline stages
-              if (['New Enquiry', 'Contacted', 'Requirement Discussed'].includes(l.status)) {
-                newStatus = 'Quoted';
-              }
-            }
-            
-            const updatedLead = { ...l, paymentStatus: newPayStatus, status: newStatus };
-            if (fbEnabled) fsSetLead(updatedLead).catch(console.error);
-            return updatedLead;
-          });
-          persist('indimart_leads', updatedLeads);
-          return updatedLeads;
-        });
-      }
-
-      return updated;
-    });
-  }, [persist, fbEnabled, leads]);
-
-  function syncPaymentToLead(updatedHistory, invoiceNumber) {
+  const syncPaymentToLead = useCallback((updatedHistory, invoiceNumber) => {
     const inv = updatedHistory.find(i => i.invoiceNumber === invoiceNumber);
     if (!inv) return;
-    setLeads(prevLeads => {
-      const matchedLead = getLeadForInvoice(inv, prevLeads);
-      if (!matchedLead) return prevLeads;
-      
-      const leadInvoices = updatedHistory.filter(i => {
-        if (i.leadId && matchedLead.id) return i.leadId === matchedLead.id;
-        const targetLead = getLeadForInvoice(i, prevLeads);
-        return targetLead && targetLead.id === matchedLead.id;
-      });
-      const totalReceived = leadInvoices.reduce((sum, i) => {
-        const v = i.versions?.length ? i.versions[i.versions.length - 1] : i;
-        return sum + (parseFloat(v.receivedAmount) || 0);
-      }, 0);
-      const totalValue = leadInvoices.reduce((sum, i) => {
-        const v = i.versions?.length ? i.versions[i.versions.length - 1] : i;
-        return sum + (parseFloat(v.totalAmount) || 0);
-      }, 0);
-      const newPayStatus = totalReceived >= totalValue && totalValue > 0 ? 'Paid' : totalReceived > 0 ? 'Partial' : 'Pending';
-      
-      const updatedLeads = prevLeads.map(l => {
-        if (l.id !== matchedLead.id) return l;
-        let newStatus = l.status;
-        if (totalReceived > 0 && !DATA_CONFIG.getWonStatusLabels().includes(l.status)) {
-          newStatus = 'Won';
-        }
-        const extra = {};
-        if (newStatus !== l.status) {
-          extra.status = newStatus;
-          extra.history = [...(l.history || []), { status: newStatus, timestamp: Date.now(), note: `Status auto-synced to ${newStatus} based on invoice payments` }];
-        }
-        return { ...l, paymentReceivedAmount: totalReceived, paymentStatus: newPayStatus, ...extra };
-      });
-      persist('indimart_leads', updatedLeads);
-      const updatedLead = updatedLeads.find(l => l.id === matchedLead.id);
-      if (fbEnabled && updatedLead) {
-        fsUpdateLead(matchedLead.id, { 
-          paymentReceivedAmount: updatedLead.paymentReceivedAmount, 
-          paymentStatus: updatedLead.paymentStatus,
-          status: updatedLead.status,
-          history: updatedLead.history
-        }).catch(console.error);
-      }
-      return updatedLeads;
+    const prevLeads = leadsRef.current;
+    const matchedLead = getLeadForInvoice(inv, prevLeads);
+    if (!matchedLead) return;
+
+    const leadInvoices = updatedHistory.filter(i => {
+      if (i.leadId && matchedLead.id) return i.leadId === matchedLead.id;
+      const targetLead = getLeadForInvoice(i, prevLeads);
+      return targetLead && targetLead.id === matchedLead.id;
     });
-  }
+    const totalReceived = leadInvoices.reduce((sum, i) => {
+      const v = i.versions?.length ? i.versions[i.versions.length - 1] : i;
+      return sum + (parseFloat(v.receivedAmount) || 0);
+    }, 0);
+    const totalValue = leadInvoices.reduce((sum, i) => {
+      const v = i.versions?.length ? i.versions[i.versions.length - 1] : i;
+      return sum + (parseFloat(v.totalAmount) || 0);
+    }, 0);
+    const newPayStatus = totalReceived >= totalValue && totalValue > 0 ? 'Paid' : totalReceived > 0 ? 'Partial' : 'Pending';
+
+    let updatedLeadObj = null;
+    const nextLeads = prevLeads.map(l => {
+      if (l.id !== matchedLead.id) return l;
+      let newStatus = l.status;
+      if (totalReceived > 0 && !DATA_CONFIG.getWonStatusLabels().includes(l.status)) {
+        newStatus = 'Won';
+      }
+      const extra = {};
+      if (newStatus !== l.status) {
+        extra.status = newStatus;
+        extra.history = [...(l.history || []), { status: newStatus, timestamp: Date.now(), note: `Status auto-synced to ${newStatus} based on invoice payments` }];
+      }
+      updatedLeadObj = { ...l, paymentReceivedAmount: totalReceived, paymentStatus: newPayStatus, ...extra };
+      return updatedLeadObj;
+    });
+    leadsRef.current = nextLeads;
+    setLeads(nextLeads);
+    persist('indimart_leads', nextLeads);
+    if (fbEnabled && updatedLeadObj) {
+      fsUpdateLead(matchedLead.id, {
+        paymentReceivedAmount: updatedLeadObj.paymentReceivedAmount,
+        paymentStatus: updatedLeadObj.paymentStatus,
+        status: updatedLeadObj.status,
+        history: updatedLeadObj.history,
+      }).catch(console.error);
+    }
+  }, [persist, fbEnabled]);
+
+  const saveInvoiceToHistory = useCallback((invoiceData) => {
+    const invPayload = { ...invoiceData };
+    if (!invPayload.totalAmount && invPayload.items) {
+      invPayload.totalAmount = invPayload.items.reduce((s, it) => s + ((parseFloat(it.price) || 0) * (parseFloat(it.qty) || 1)), 0);
+    }
+    const normContact = normalizeContact(invPayload.customerContact || '');
+    const currentLeads = leadsRef.current;
+    const matchedLead = getLeadForInvoice({ ...invPayload, customerContact: normContact }, currentLeads);
+    const resolvedLeadId = matchedLead ? matchedLead.id : '';
+
+    const prev = invoiceHistoryRef.current;
+    const existing = prev.find(inv => inv.invoiceNumber === invPayload.invoiceNumber);
+    let updated, upserted;
+    if (existing) {
+      let existingVersions = existing.versions;
+      if (typeof existingVersions === 'string') {
+        try { existingVersions = JSON.parse(existingVersions); } catch { existingVersions = []; }
+      }
+      if (!Array.isArray(existingVersions)) existingVersions = [];
+      const maxV = existingVersions.reduce((m, v) => Math.max(m, parseInt(v.version, 10) || 0), 0);
+      const nextVersion = Math.max(maxV + 1, existingVersions.length + 1);
+      const versionEntry = {
+        ...invPayload,
+        customerContact: normContact,
+        leadId: resolvedLeadId,
+        version: nextVersion,
+        createdAt: new Date().toISOString(),
+        id: `INV${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        deliveryStatus: invPayload.deliveryStatus || existing.deliveryStatus || 'Converted'
+      };
+      let versions;
+      if (existingVersions.length > 0) {
+        versions = [...existingVersions, versionEntry];
+      } else {
+        const existingHadData = (existing.items && existing.items.length > 0) || (parseFloat(existing.totalAmount) || 0) > 0;
+        if (existingHadData) {
+          const v1 = {
+            ...existing,
+            version: 1,
+            createdAt: existing.createdAt || new Date().toISOString(),
+            id: existing.id || `INV${Date.now()}_v1`
+          };
+          versions = [v1, versionEntry];
+        } else {
+          versionEntry.version = 1;
+          versions = [versionEntry];
+        }
+      }
+      const rootCreatedAt = existing.createdAt || invPayload.createdAt || (versions[0] && versions[0].createdAt) || new Date().toISOString();
+      upserted = {
+        ...existing,
+        customerName: invPayload.customerName,
+        customerContact: normContact,
+        customerGst: invPayload.customerGst,
+        customerCity: invPayload.customerCity,
+        customerState: invPayload.customerState,
+        leadId: resolvedLeadId || existing.leadId || '',
+        deliveryStatus: invPayload.deliveryStatus || existing.deliveryStatus || 'Converted',
+        consigneeName: invPayload.consigneeName || '',
+        consigneeAddr: invPayload.consigneeAddr || '',
+        consigneeState: invPayload.consigneeState || '',
+        consigneeMob: invPayload.consigneeMob || '',
+        consigneeGst: invPayload.consigneeGst || '',
+        invoiceDate: invPayload.invoiceDate,
+        items: invPayload.items,
+        totalAmount: invPayload.totalAmount,
+        otherCharges: invPayload.otherCharges,
+        roundOff: invPayload.roundOff,
+        receivedAmount: invPayload.receivedAmount,
+        paymentStatus: invPayload.paymentStatus,
+        status: invPayload.status,
+        companyName: invPayload.companyName || '',
+        companyAddress: invPayload.companyAddress || '',
+        companyGst: invPayload.companyGst || '',
+        companyMobile: invPayload.companyMobile || '',
+        companyEmail: invPayload.companyEmail || '',
+        companyBankName: invPayload.companyBankName || '',
+        companyAccNo: invPayload.companyAccNo || '',
+        companyBranch: invPayload.companyBranch || '',
+        companyIfsc: invPayload.companyIfsc || '',
+        companyVat: invPayload.companyVat || '',
+        companyCst: invPayload.companyCst || '',
+        companyPan: invPayload.companyPan || '',
+        deliveryNote: invPayload.deliveryNote || '',
+        paymentTerms: invPayload.paymentTerms || '',
+        supplierRef: invPayload.supplierRef || '',
+        otherRef: invPayload.otherRef || '',
+        buyerOrderNo: invPayload.buyerOrderNo || '',
+        buyerOrderDate: invPayload.buyerOrderDate || '',
+        despatchedThrough: invPayload.despatchedThrough || '',
+        destination: invPayload.destination || '',
+        termsOfDelivery: invPayload.termsOfDelivery || '',
+        createdAt: rootCreatedAt,
+        updatedAt: new Date().toISOString(),
+        versions,
+        latestVersion: versions.length
+      };
+      updated = prev.map(inv => (inv.invoiceNumber === invPayload.invoiceNumber ? upserted : inv));
+    } else {
+      const initialDeliveryStatus = invPayload.deliveryStatus || 'Converted';
+      upserted = {
+        invoiceNumber: invPayload.invoiceNumber,
+        customerName: invPayload.customerName,
+        customerContact: normContact,
+        customerGst: invPayload.customerGst,
+        customerCity: invPayload.customerCity,
+        customerState: invPayload.customerState,
+        leadId: resolvedLeadId, latestVersion: 1,
+        deliveryStatus: initialDeliveryStatus,
+        consigneeName: invPayload.consigneeName || '',
+        consigneeAddr: invPayload.consigneeAddr || '',
+        consigneeState: invPayload.consigneeState || '',
+        consigneeMob: invPayload.consigneeMob || '',
+        consigneeGst: invPayload.consigneeGst || '',
+        invoiceDate: invPayload.invoiceDate,
+        items: invPayload.items,
+        totalAmount: invPayload.totalAmount,
+        otherCharges: invPayload.otherCharges,
+        roundOff: invPayload.roundOff,
+        receivedAmount: invPayload.receivedAmount,
+        paymentStatus: invPayload.paymentStatus,
+        status: invPayload.status,
+        companyName: invPayload.companyName || '',
+        companyAddress: invPayload.companyAddress || '',
+        companyGst: invPayload.companyGst || '',
+        companyMobile: invPayload.companyMobile || '',
+        companyEmail: invPayload.companyEmail || '',
+        companyBankName: invPayload.companyBankName || '',
+        companyAccNo: invPayload.companyAccNo || '',
+        companyBranch: invPayload.companyBranch || '',
+        companyIfsc: invPayload.companyIfsc || '',
+        companyVat: invPayload.companyVat || '',
+        companyCst: invPayload.companyCst || '',
+        companyPan: invPayload.companyPan || '',
+        deliveryNote: invPayload.deliveryNote || '',
+        paymentTerms: invPayload.paymentTerms || '',
+        supplierRef: invPayload.supplierRef || '',
+        otherRef: invPayload.otherRef || '',
+        buyerOrderNo: invPayload.buyerOrderNo || '',
+        buyerOrderDate: invPayload.buyerOrderDate || '',
+        despatchedThrough: invPayload.despatchedThrough || '',
+        destination: invPayload.destination || '',
+        termsOfDelivery: invPayload.termsOfDelivery || '',
+        createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+        versions: [{ ...invPayload, customerContact: normContact, leadId: resolvedLeadId, version: 1, createdAt: new Date().toISOString(), id: `INV${Date.now()}`, deliveryStatus: initialDeliveryStatus }],
+      };
+      updated = [...prev, upserted];
+    }
+
+    invoiceHistoryRef.current = updated;
+    setInvoiceHistory(updated);
+    persist('indimart_invoice_history', updated);
+    if (fbEnabled) fsSetInvoice(upserted).catch(console.error);
+
+    if (resolvedLeadId) {
+      syncPaymentToLead(updated, invPayload.invoiceNumber);
+    }
+  }, [persist, fbEnabled, syncPaymentToLead]);
 
   const updateInvoiceField = useCallback((invoiceNumber, field, value) => {
-    setInvoiceHistory(prev => {
-      const updated = prev.map(inv => {
-        if (inv.invoiceNumber !== invoiceNumber) return inv;
-        const versions = [...(inv.versions || [])];
-        if (versions.length > 0) versions[versions.length - 1] = { ...versions[versions.length - 1], [field]: value };
-        return { ...inv, [field]: value, versions };
-      });
-      persist('indimart_invoice_history', updated);
-      syncPaymentToLead(updated, invoiceNumber);
-      const upserted = updated.find(i => i.invoiceNumber === invoiceNumber);
-      if (fbEnabled && upserted) fsSetInvoice(upserted).catch(console.error);
-      return updated;
+    let upserted = null;
+    const updated = invoiceHistoryRef.current.map(inv => {
+      if (inv.invoiceNumber !== invoiceNumber) return inv;
+      const versions = [...(inv.versions || [])];
+      if (versions.length > 0) versions[versions.length - 1] = { ...versions[versions.length - 1], [field]: value };
+      upserted = { ...inv, [field]: value, versions };
+      return upserted;
     });
-  }, [persist, fbEnabled]); // eslint-disable-line
-  
+    invoiceHistoryRef.current = updated;
+    setInvoiceHistory(updated);
+    persist('indimart_invoice_history', updated);
+    syncPaymentToLead(updated, invoiceNumber);
+    if (fbEnabled && upserted) fsSetInvoice(upserted).catch(console.error);
+  }, [persist, fbEnabled, syncPaymentToLead]);
+
   const updateInvoicePayment = useCallback((invoiceNumber, receivedAmount, totalAmount) => {
     const amt = parseFloat(receivedAmount) || 0;
     const total = parseFloat(totalAmount) || 0;
     const paymentStatus = amt >= total && total > 0 ? 'Paid' : amt > 0 ? 'Partial' : 'Pending';
-    setInvoiceHistory(prev => {
-      const updated = prev.map(inv => {
-        if (inv.invoiceNumber !== invoiceNumber) return inv;
-        const versions = [...(inv.versions || [])];
-        if (versions.length > 0) versions[versions.length - 1] = { ...versions[versions.length - 1], receivedAmount: amt, paymentStatus };
-        return { ...inv, receivedAmount: amt, paymentStatus, versions };
-      });
-      persist('indimart_invoice_history', updated);
-      syncPaymentToLead(updated, invoiceNumber);
-      const upserted = updated.find(i => i.invoiceNumber === invoiceNumber);
-      if (fbEnabled && upserted) fsSetInvoice(upserted).catch(console.error);
-      return updated;
+    let upserted = null;
+    const updated = invoiceHistoryRef.current.map(inv => {
+      if (inv.invoiceNumber !== invoiceNumber) return inv;
+      const versions = [...(inv.versions || [])];
+      if (versions.length > 0) versions[versions.length - 1] = { ...versions[versions.length - 1], receivedAmount: amt, paymentStatus };
+      upserted = { ...inv, receivedAmount: amt, paymentStatus, versions };
+      return upserted;
     });
-  }, [persist, fbEnabled]); // eslint-disable-line
+    invoiceHistoryRef.current = updated;
+    setInvoiceHistory(updated);
+    persist('indimart_invoice_history', updated);
+    syncPaymentToLead(updated, invoiceNumber);
+    if (fbEnabled && upserted) fsSetInvoice(upserted).catch(console.error);
+  }, [persist, fbEnabled, syncPaymentToLead]);
 
   const deleteInvoice = useCallback((invoiceNumber) => {
-    setInvoiceHistory(prev => {
-      const u = prev.filter(inv => inv.invoiceNumber !== invoiceNumber);
-      persist('indimart_invoice_history', u);
-      if (fbEnabled) fsDeleteInvoice(invoiceNumber).catch(console.error);
-      return u;
-    });
+    const updated = invoiceHistoryRef.current.filter(inv => inv.invoiceNumber !== invoiceNumber);
+    invoiceHistoryRef.current = updated;
+    setInvoiceHistory(updated);
+    persist('indimart_invoice_history', updated);
+    if (fbEnabled) fsDeleteInvoice(invoiceNumber).catch(console.error);
   }, [persist, fbEnabled]);
 
   const deleteInvoiceVersion = useCallback((invoiceNumber, versionIndex) => {
-    setInvoiceHistory(prev => {
-      const inv = prev.find(i => i.invoiceNumber === invoiceNumber);
-      if (!inv) return prev;
-      const versions = (inv.versions || []).filter((_, i) => i !== versionIndex);
-      let updated;
-      if (versions.length === 0) {
-        // No versions left — delete whole invoice
-        updated = prev.filter(i => i.invoiceNumber !== invoiceNumber);
-        if (fbEnabled) fsDeleteInvoice(invoiceNumber).catch(console.error);
-      } else {
-        const latest = versions[versions.length - 1];
-        // Sync ALL top-level fields from the new latest version
-        const upserted = {
-          ...inv,
-          versions,
-          latestVersion: versions.length,
-          updatedAt: new Date().toISOString(),
-          customerName: latest.customerName ?? inv.customerName ?? '',
-          customerContact: latest.customerContact ?? inv.customerContact ?? '',
-          customerGst: latest.customerGst ?? inv.customerGst ?? '',
-          customerCity: latest.customerCity ?? inv.customerCity ?? '',
-          customerState: latest.customerState ?? inv.customerState ?? '',
-          consigneeName: latest.consigneeName ?? '',
-          consigneeAddr: latest.consigneeAddr ?? '',
-          consigneeState: latest.consigneeState ?? '',
-          consigneeMob: latest.consigneeMob ?? '',
-          consigneeGst: latest.consigneeGst ?? '',
-          invoiceDate: latest.invoiceDate ?? inv.invoiceDate ?? '',
-          items: latest.items ?? [],
-          totalAmount: parseFloat(latest.totalAmount) || 0,
-          otherCharges: parseFloat(latest.otherCharges) || 0,
-          roundOff: parseFloat(latest.roundOff) || 0,
-          receivedAmount: parseFloat(latest.receivedAmount) || 0,
-          paymentStatus: latest.paymentStatus || 'Pending',
-          status: latest.status || 'Pending',
-          companyName: latest.companyName || inv.companyName || '',
-          companyAddress: latest.companyAddress || inv.companyAddress || '',
-          companyGst: latest.companyGst || inv.companyGst || '',
-          companyMobile: latest.companyMobile || inv.companyMobile || '',
-          companyEmail: latest.companyEmail || inv.companyEmail || '',
-          companyBankName: latest.companyBankName || inv.companyBankName || '',
-          companyAccNo: latest.companyAccNo || inv.companyAccNo || '',
-          companyBranch: latest.companyBranch || inv.companyBranch || '',
-          companyIfsc: latest.companyIfsc || inv.companyIfsc || '',
-          companyVat: latest.companyVat || inv.companyVat || '',
-          companyCst: latest.companyCst || inv.companyCst || '',
-          companyPan: latest.companyPan || inv.companyPan || '',
-          deliveryNote: latest.deliveryNote || '',
-          paymentTerms: latest.paymentTerms || '',
-          supplierRef: latest.supplierRef || '',
-          otherRef: latest.otherRef || '',
-          buyerOrderNo: latest.buyerOrderNo || '',
-          buyerOrderDate: latest.buyerOrderDate || '',
-          despatchedThrough: latest.despatchedThrough || '',
-          destination: latest.destination || '',
-          termsOfDelivery: latest.termsOfDelivery || '',
-        };
-        updated = prev.map(i => i.invoiceNumber === invoiceNumber ? upserted : i);
-        if (fbEnabled) fsSetInvoice(upserted).catch(console.error);
-      }
-      persist('indimart_invoice_history', updated);
-      return updated;
-    });
+    const prev = invoiceHistoryRef.current;
+    const inv = prev.find(i => i.invoiceNumber === invoiceNumber);
+    if (!inv) return;
+    const versions = (inv.versions || []).filter((_, i) => i !== versionIndex);
+    let updated;
+    let deletedWhole = false;
+    let upserted = null;
+    if (versions.length === 0) {
+      updated = prev.filter(i => i.invoiceNumber !== invoiceNumber);
+      deletedWhole = true;
+    } else {
+      const latest = versions[versions.length - 1];
+      upserted = {
+        ...inv,
+        versions,
+        latestVersion: versions.length,
+        updatedAt: new Date().toISOString(),
+        customerName: latest.customerName ?? inv.customerName ?? '',
+        customerContact: latest.customerContact ?? inv.customerContact ?? '',
+        customerGst: latest.customerGst ?? inv.customerGst ?? '',
+        customerCity: latest.customerCity ?? inv.customerCity ?? '',
+        customerState: latest.customerState ?? inv.customerState ?? '',
+        consigneeName: latest.consigneeName ?? '',
+        consigneeAddr: latest.consigneeAddr ?? '',
+        consigneeState: latest.consigneeState ?? '',
+        consigneeMob: latest.consigneeMob ?? '',
+        consigneeGst: latest.consigneeGst ?? '',
+        invoiceDate: latest.invoiceDate ?? inv.invoiceDate ?? '',
+        items: latest.items ?? [],
+        totalAmount: parseFloat(latest.totalAmount) || 0,
+        otherCharges: parseFloat(latest.otherCharges) || 0,
+        roundOff: parseFloat(latest.roundOff) || 0,
+        receivedAmount: parseFloat(latest.receivedAmount) || 0,
+        paymentStatus: latest.paymentStatus || 'Pending',
+        status: latest.status || 'Pending',
+        companyName: latest.companyName || inv.companyName || '',
+        companyAddress: latest.companyAddress || inv.companyAddress || '',
+        companyGst: latest.companyGst || inv.companyGst || '',
+        companyMobile: latest.companyMobile || inv.companyMobile || '',
+        companyEmail: latest.companyEmail || inv.companyEmail || '',
+        companyBankName: latest.companyBankName || inv.companyBankName || '',
+        companyAccNo: latest.companyAccNo || inv.companyAccNo || '',
+        companyBranch: latest.companyBranch || inv.companyBranch || '',
+        companyIfsc: latest.companyIfsc || inv.companyIfsc || '',
+        companyVat: latest.companyVat || inv.companyVat || '',
+        companyCst: latest.companyCst || inv.companyCst || '',
+        companyPan: latest.companyPan || inv.companyPan || '',
+        deliveryNote: latest.deliveryNote || '',
+        paymentTerms: latest.paymentTerms || '',
+        supplierRef: latest.supplierRef || '',
+        otherRef: latest.otherRef || '',
+        buyerOrderNo: latest.buyerOrderNo || '',
+        buyerOrderDate: latest.buyerOrderDate || '',
+        despatchedThrough: latest.despatchedThrough || '',
+        destination: latest.destination || '',
+        termsOfDelivery: latest.termsOfDelivery || '',
+      };
+      updated = prev.map(i => (i.invoiceNumber === invoiceNumber ? upserted : i));
+    }
+    invoiceHistoryRef.current = updated;
+    setInvoiceHistory(updated);
+    persist('indimart_invoice_history', updated);
+    if (fbEnabled) {
+      if (deletedWhole) fsDeleteInvoice(invoiceNumber).catch(console.error);
+      else if (upserted) fsSetInvoice(upserted).catch(console.error);
+    }
   }, [persist, fbEnabled]);
 
   // ── Settings ──────────────────────────────────────────────────────────────
@@ -1260,33 +1257,17 @@ export function AppProvider({ children, authUser }) {
       setGsUrl(data.gsUrl);
     }
 
-    // 2. If Firebase is active, sync all imported data to Firestore
+    // 2. If Firebase is active, batch-sync all imported data to Firestore
     if (fbEnabled) {
       showBanner('Syncing imported data to Firebase...', 'info');
       try {
-        if (data.companySettings && typeof data.companySettings === 'object') {
-          await fsSetSettings(data.companySettings);
-        }
-        if (Array.isArray(data.leads)) {
-          for (const l of data.leads) {
-            if (l && l.id) await fsSetLead(l);
-          }
-        }
-        if (Array.isArray(data.products)) {
-          for (const p of data.products) {
-            if (p && p.id) await fsSetProduct(p);
-          }
-        }
-        if (Array.isArray(data.messageTemplates)) {
-          for (const t of data.messageTemplates) {
-            if (t && t.id) await fsSetTemplate(t);
-          }
-        }
-        if (mappedInvoices) {
-          for (const inv of mappedInvoices) {
-            if (inv && inv.invoiceNumber) await fsSetInvoice(inv);
-          }
-        }
+        await fsMigrateAll({
+          leads: Array.isArray(data.leads) ? data.leads.filter(l => l && l.id) : [],
+          invoices: mappedInvoices ? mappedInvoices.filter(inv => inv && inv.invoiceNumber) : [],
+          products: Array.isArray(data.products) ? data.products.filter(p => p && p.id) : [],
+          templates: Array.isArray(data.messageTemplates) ? data.messageTemplates.filter(t => t && t.id) : [],
+          settings: (data.companySettings && typeof data.companySettings === 'object') ? data.companySettings : null,
+        });
         showBanner('✅ Backup restored & synced to Firebase!', 'success');
       } catch (err) {
         showBanner('⚠️ In-memory restore succeeded, but Firebase sync failed: ' + err.message, 'warning');
@@ -1296,37 +1277,24 @@ export function AppProvider({ children, authUser }) {
     }
   }, [fbEnabled, showBanner]);
 
-  // ── Auto GS backup whenever any Firebase-backed data changes ─────────────
+  // ── Auto GS backup (debounced 20s on local mutations — avoids JSON.stringify on every render) ─
   useEffect(() => {
     const dataReady = !fbEnabled || (leadsLoaded && invoicesLoaded && catalogLoaded);
     if (!dataReady) return;
 
-    const currentSnapshot = JSON.stringify({
-      leads,
-      invoiceHistory,
-      products,
-      companySettings,
-      messageTemplates,
-    });
-
-    // Establish initial hydrated baseline without firing an unnecessary rewrite on read-only open
-    if (mirroredSnapshotRef.current === null) {
-      mirroredSnapshotRef.current = currentSnapshot;
-      prevGsUrlForBackupRef.current = gsUrl;
-      return;
-    }
-
     const urlJustConfigured = gsUrl && gsUrl !== prevGsUrlForBackupRef.current;
     prevGsUrlForBackupRef.current = gsUrl;
 
-    if (currentSnapshot === mirroredSnapshotRef.current && !urlJustConfigured) {
-      return;
-    }
+    if (dataRevision === 0 && !urlJustConfigured) return;
+    if (dataRevision === mirroredRevisionRef.current && !urlJustConfigured) return;
 
-    mirroredSnapshotRef.current = currentSnapshot;
     if (!autoSyncEnabled || !gsUrl || !isValidAppsScriptUrl(gsUrl)) return;
-    gsBackup();
-  }, [fbEnabled, leadsLoaded, invoicesLoaded, catalogLoaded, autoSyncEnabled, gsUrl, leads, invoiceHistory, products, companySettings, messageTemplates, gsBackup]);
+    const t = setTimeout(() => {
+      mirroredRevisionRef.current = dataRevision;
+      gsBackup();
+    }, 20000);
+    return () => clearTimeout(t);
+  }, [fbEnabled, leadsLoaded, invoicesLoaded, catalogLoaded, autoSyncEnabled, gsUrl, dataRevision, gsBackup]);
 
   // Flush any pending Sheets backup cleanly when switching away or closing tab
   useEffect(() => {

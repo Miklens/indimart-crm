@@ -13,7 +13,7 @@
 import {
   collection, doc, setDoc, getDoc, getDocs, updateDoc,
   deleteDoc, writeBatch, onSnapshot, serverTimestamp,
-  query, orderBy, limit
+  query, orderBy, limit, runTransaction
 } from 'firebase/firestore';
 import { getDb } from '../firebase';
 
@@ -162,11 +162,32 @@ export async function fsGetSettings() {
   return snap.exists() ? snap.data() : null;
 }
 
+export async function fsGetMeta() {
+  const db = getDb();
+  if (!db) return null;
+  const snap = await getDoc(ref('meta', 'app'));
+  return snap.exists() ? snap.data() : null;
+}
+
 export async function fsSetSettings(settings) {
   await setDoc(ref('settings', 'company'), clean({ ...settings, _updatedAt: serverTimestamp() }), { merge: true });
 }
 
 // ─── Invoice number sequencing ───────────────────────────────────────────────
+
+export async function fsAllocateNextLeadId(minFallbackNum = 1) {
+  const db = getDb();
+  if (!db) return 'IM' + String(minFallbackNum).padStart(3, '0');
+  const metaRef = ref('meta', 'app');
+  const nextNum = await runTransaction(db, async (tx) => {
+    const snap = await tx.get(metaRef);
+    const cur = snap.exists() ? (parseInt(snap.data()?.lastLeadNumber, 10) || 0) : 0;
+    const allocated = Math.max(cur + 1, minFallbackNum);
+    tx.set(metaRef, { lastLeadNumber: allocated, _updatedAt: serverTimestamp() }, { merge: true });
+    return allocated;
+  });
+  return 'IM' + String(nextNum).padStart(3, '0');
+}
 
 export async function fsGetMaxInvoiceNumber() {
   let max = 100;

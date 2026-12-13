@@ -24,7 +24,7 @@
   --mobile-nav-h: 60px;
 
   /* Typography */
-  font-family: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, sans-serif;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   font-size: 14px;
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
@@ -54,6 +54,7 @@
   --shadow-card-hover: 0 20px 40px -12px rgba(0,0,0,0.65), 0 0 0 1px rgba(16,185,129,0.25);
   --shadow-modal: 0 25px 60px -15px rgba(0,0,0,0.8), 0 0 0 1px rgba(255,255,255,0.1);
   --shadow-btn: 0 4px 16px rgba(16,185,129,0.35);
+  --glass-shadow: 0 10px 30px -10px rgba(0,0,0,0.5), 0 0 0 1px rgba(255,255,255,0.06);
   --row-hover: rgba(255, 255, 255, 0.035);
   --th-bg: rgba(255, 255, 255, 0.025);
   --td-border: rgba(255, 255, 255, 0.04);

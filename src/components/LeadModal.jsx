@@ -1,15 +1,13 @@
 import { useState } from 'react';
 import { X, Plus, Trash2, Globe } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { DATA_CONFIG, COUNTRIES, detectCountry, normalizeContact } from '../utils/dataConfig';
+import { DATA_CONFIG, COUNTRIES, detectCountry, normalizeContact, getLocalYmd } from '../utils/dataConfig';
 import { findDuplicateLeadInList } from '../utils/deduplication';
-import { useModalBackHistory } from '../hooks/useModalBackHistory';
 
 const EMPTY_ROW = { name: '', qty: 1, price: 0, gst: '5', hsn: '', _lastHint: null };
 
 export default function LeadModal({ leadId, onClose }) {
   const { leads, products, addLead, updateLead, showBanner } = useApp();
-  useModalBackHistory(true, onClose, 'lead-modal');
   const [autofillToast, setAutofillToast] = useState(false);
   const [allowDuplicateAnyway, setAllowDuplicateAnyway] = useState(false);
   const existing = leadId ? leads.find(l => l.id === leadId) : null;
@@ -33,7 +31,7 @@ export default function LeadModal({ leadId, onClose }) {
       };
     }
     return {
-      date: new Date().toISOString().split('T')[0],
+      date: getLocalYmd(),
       customerName: '', contact: '', city: '', state: '', country: 'India', gst: '',
       source: 'IndiaMART Direct', status: 'New Enquiry',
       followUpDate: '', remarks: '', lostReason: '',

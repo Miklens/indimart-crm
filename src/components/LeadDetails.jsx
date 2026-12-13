@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ArrowLeft, Edit, RefreshCw, Truck, PackageCheck, FileText, MessageCircle, Eye, Phone } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { DATA_CONFIG, detectCountry, getWhatsAppLink, getTelLink, stripHtmlTags } from '../utils/dataConfig';
+import { DATA_CONFIG, detectCountry, getWhatsAppLink, getTelLink, stripHtmlTags, getLocalYmd } from '../utils/dataConfig';
 import { safeOpenExternalUrl } from '../utils/security';
 import InvoiceModal from './InvoiceModal';
 import ProductPicker from './ProductPicker';
@@ -47,7 +47,7 @@ export default function LeadDetails({ leadId, onBack, onEdit }) {
     delete rest.history;
     addLead({
       ...rest,
-      date: new Date().toISOString().split('T')[0],
+      date: getLocalYmd(),
       status: 'New Enquiry',
       paymentStatus: 'Pending',
       paymentReceivedAmount: 0,
@@ -225,7 +225,7 @@ export default function LeadDetails({ leadId, onBack, onEdit }) {
             <div>
               <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)', marginBottom: 3 }}>Follow-up Date</div>
               <input type="date" value={lead.followUpDate || ''} onChange={e => updateLead(leadId, { followUpDate: e.target.value })}
-                className="table-inline-input" style={{ width: '100%', color: lead.followUpDate && lead.followUpDate < new Date().toISOString().split('T')[0] ? '#ef4444' : undefined }} />
+                className="table-inline-input" style={{ width: '100%', color: lead.followUpDate && lead.followUpDate < getLocalYmd() ? '#ef4444' : undefined }} />
             </div>
           </div>
           <div style={{ marginTop: '0.75rem' }}>

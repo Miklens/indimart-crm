@@ -26,8 +26,26 @@ const ChartCard = ({ title, canvasRef, height = 220, hasData = true }) => (
 );
 
 export default function Dashboard() {
-  const { leads, invoiceHistory, setCurrentSection, products, showBanner } = useApp();
-  const [monthlyCost, setMonthlyCost] = useState(50000);
+  const { leads, invoiceHistory, setCurrentSection, products, showBanner, companySettings, saveSettings } = useApp();
+  const [monthlyCostDraft, setMonthlyCostDraft] = useState(null);
+  const monthlyCost = typeof monthlyCostDraft === 'number'
+    ? monthlyCostDraft
+    : (typeof companySettings?.monthlyCost === 'number' ? companySettings.monthlyCost : 50000);
+  const [themeMode, setThemeMode] = useState(() => (
+    typeof document !== 'undefined' ? (document.documentElement.getAttribute('data-theme') || 'dark') : 'dark'
+  ));
+  useEffect(() => {
+    if (typeof MutationObserver === 'undefined') return undefined;
+    const obs = new MutationObserver(() => {
+      setThemeMode(document.documentElement.getAttribute('data-theme') || 'dark');
+    });
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    return () => obs.disconnect();
+  }, []);
+  const persistMonthlyCost = (val) => {
+    setMonthlyCostDraft(null);
+    saveSettings({ ...companySettings, monthlyCost: val });
+  };
   const dashboardRef = useRef(null);
   const [exporting, setExporting] = useState(false);
   const chartsRef = useRef({});
@@ -105,7 +123,11 @@ export default function Dashboard() {
     Object.values(chartsRef.current).forEach(c => c?.destroy());
     chartsRef.current = {};
 
-    const chartColor = { grid: 'rgba(255,255,255,0.05)', text: '#94a3b8' };
+    const isLight = themeMode === 'light';
+    const chartColor = {
+      grid: isLight ? 'rgba(15,23,42,0.08)' : 'rgba(255,255,255,0.05)',
+      text: isLight ? '#475569' : '#94a3b8',
+    };
 
     // 1. Status distribution donut
     const statusCounts = {};
@@ -246,22 +268,31 @@ export default function Dashboard() {
         data: { 
           labels: months, 
           datasets: [
-            { label: 'Revenue (₹)', data: months.map(m => monthlyData[m].revenue), borderColor: '#10b981', backgroundColor: 'rgba(16,185,129,0.1)', fill: true, tension: 0.4 },
-            { label: 'Total Enquiries', data: months.map(m => monthlyData[m].count), borderColor: '#38bdf8', backgroundColor: 'transparent', fill: false, tension: 0.4, borderDash: [4, 4] }
+            { label: 'Revenue (₹)', data: months.map(m => monthlyData[m].revenue), borderColor: '#10b981', backgroundColor: 'rgba(16,185,129,0.1)', fill: true, tension: 0.4, yAxisID: 'y' },
+            { label: 'Total Enquiries', data: months.map(m => monthlyData[m].count), borderColor: '#38bdf8', backgroundColor: 'transparent', fill: false, tension: 0.4, borderDash: [4, 4], yAxisID: 'y1' }
           ] 
         },
-        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { labels: { color: chartColor.text } } }, scales: { y: { grid: { color: chartColor.grid }, ticks: { color: chartColor.text } }, x: { grid: { display: false }, ticks: { color: chartColor.text } } } },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { labels: { color: chartColor.text } } },
+          scales: {
+            y: { position: 'left', grid: { color: chartColor.grid }, ticks: { color: chartColor.text } },
+            y1: { position: 'right', grid: { drawOnChartArea: false }, ticks: { color: '#38bdf8', precision: 0 } },
+            x: { grid: { display: false }, ticks: { color: chartColor.text } },
+          },
+        },
       });
     }
 
     return () => { Object.values(chartsRef.current).forEach(c => c?.destroy()); };
-  }, [leads, invoiceHistory, products, paidInvoices, contacted, billedLeadIds, canvasRefs]);
+  }, [leads, invoiceHistory, products, paidInvoices, contacted, billedLeadIds, canvasRefs, themeMode]);
 
   const exportPDF = useCallback(async () => {
     setExporting(true);
     try {
       await exportElementToPdf(dashboardRef.current, {
-        filename: `IndiaMART_Dashboard_${new Date().toISOString().split('T')[0]}.pdf`,
+        filename: `IndiaMART_Dashboard_${getLocalYmd()}.pdf`,
         orientation: 'landscape',
       });
       showBanner('📄 Dashboard PDF exported successfully!', 'success');
@@ -395,7 +426,7 @@ export default function Dashboard() {
             {[25000, 50000, 75000, 100000].map(amt => (
               <button 
                 key={amt}
-                onClick={() => setMonthlyCost(amt)}
+                onClick={() => persistMonthlyCost(amt)}
                 style={{
                   fontSize: '0.68rem', padding: '2px 7px', borderRadius: '4px',
                   background: monthlyCost === amt ? 'var(--primary)' : 'var(--bg-input)',
@@ -411,7 +442,7 @@ export default function Dashboard() {
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '0.85rem', alignItems: 'flex-end' }}>
           <div>
             <label style={{ display: 'block', fontSize: '0.7rem', color: 'var(--text-dim)', marginBottom: 4, fontWeight: 700 }}>INDIA MART MONTHLY COST (₹)</label>
-            <input type="number" value={monthlyCost} onChange={e => { const v = parseFloat(e.target.value) || 0; setMonthlyCost(v); }}
+            <input type="number" value={monthlyCost} onChange={e => { const v = parseFloat(e.target.value) || 0; setMonthlyCostDraft(v); }} onBlur={e => persistMonthlyCost(parseFloat(e.target.value) || 0)}
               placeholder="e.g. 50000" />
           </div>
           <div className="kpi-card" style={{ borderLeft: '4px solid #10b981', margin: 0, padding: '0.9rem' }}>

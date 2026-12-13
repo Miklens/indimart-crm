@@ -1,6 +1,4 @@
-import ExcelJS from 'exceljs';
-import html2pdf from 'html2pdf.js';
-import { DATA_CONFIG, normalizeDisplayDate, isConfirmedOrderInvoice } from './dataConfig';
+import { DATA_CONFIG, normalizeDisplayDate, isConfirmedOrderInvoice, getLocalYmd } from './dataConfig';
 import { sanitizeSpreadsheetCell } from './security';
 
 const INDIAN_STATES = [
@@ -10,6 +8,22 @@ const INDIAN_STATES = [
   'rajasthan', 'sikkim', 'tamil nadu', 'telangana', 'tripura', 'uttar pradesh',
   'uttarakhand', 'west bengal', 'delhi'
 ];
+
+export async function shareOrDownloadBlobFile(blob, filename, title = filename) {
+  try {
+    if (typeof navigator !== 'undefined' && typeof File !== 'undefined' && navigator.canShare) {
+      const file = new File([blob], filename, { type: blob.type || 'application/octet-stream' });
+      if (navigator.canShare({ files: [file] })) {
+        await navigator.share({ title, files: [file] });
+        return { shared: true };
+      }
+    }
+  } catch (err) {
+    if (err?.name === 'AbortError') return { shared: false, cancelled: true };
+  }
+  downloadBlobFile(blob, filename);
+  return { shared: false };
+}
 
 export function downloadBlobFile(blob, filename) {
   const url = URL.createObjectURL(blob);
@@ -26,25 +40,31 @@ export function downloadBlobFile(blob, filename) {
 }
 
 export async function exportElementToPdf(element, {
-  filename = `IndiaMART_Export_${new Date().toISOString().split('T')[0]}.pdf`,
+  filename = `IndiaMART_Export_${getLocalYmd()}.pdf`,
   backgroundColor,
   orientation = 'landscape',
   margin = [8, 8, 8, 8],
   html2canvasOptions = {},
+  returnBlob = false,
 } = {}) {
   if (!element) {
     throw new Error('Nothing to export.');
   }
+  const html2pdf = (await import('html2pdf.js')).default;
   const activeTheme = document.documentElement.getAttribute('data-theme') || 'dark';
   const resolvedBg = backgroundColor || (activeTheme === 'light' ? '#f8fafc' : '#070d18');
-  await html2pdf().set({
+  const worker = html2pdf().set({
     margin,
     filename,
     image: { type: 'jpeg', quality: 0.96 },
     html2canvas: { scale: 2, useCORS: true, backgroundColor: resolvedBg, ...html2canvasOptions },
     jsPDF: { unit: 'mm', format: 'a4', orientation },
     pagebreak: { mode: ['avoid-all', 'css'] },
-  }).from(element).save();
+  }).from(element);
+  if (returnBlob) {
+    return worker.outputPdf('blob');
+  }
+  await worker.save();
 }
 
 function cleanCityName(rawCity, rawState) {
@@ -75,8 +95,9 @@ export async function exportExecutiveExcel({
   leads = [],
   invoiceHistory = [],
   reportTitle = 'IndiaMART CRM — Executive Report',
-  filename = `IndiaMART_Executive_Report_${new Date().toISOString().slice(0, 10)}.xlsx`,
+  filename = `IndiaMART_Executive_Report_${getLocalYmd()}.xlsx`,
 }) {
+  const ExcelJS = (await import('exceljs')).default;
   const wb = new ExcelJS.Workbook();
   const safeLeads = Array.isArray(leads) ? leads : [];
   const safeInvoices = Array.isArray(invoiceHistory) ? invoiceHistory : [];

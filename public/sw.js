@@ -8,7 +8,7 @@
  * - Provides a branded offline reconnect fallback page when offline navigation fails.
  */
 
-const SHELL_CACHE = 'indimart-shell-v4';
+const SHELL_CACHE = 'indimart-shell-v5';
 const STATIC_ASSET_PATHS = new Set([
   '/favicon.svg',
   '/apple-touch-icon.png',
@@ -67,7 +67,7 @@ const OFFLINE_HTML = `<!doctype html>
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(SHELL_CACHE)
-      .then((cache) => cache.addAll(['/favicon.svg', '/icon-192.png', '/icon-512.png', '/manifest.json']).catch(() => {}))
+      .then((cache) => cache.addAll(['/favicon.svg', '/icon-192.png', '/icon-512.png']).catch(() => {}))
       .then(() => self.skipWaiting())
   );
 });
@@ -84,6 +84,7 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
 
   const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin) return;
 
   // Navigation requests: strictly network-only for fresh auth/HTML, branded offline fallback on failure
   if (event.request.mode === 'navigate') {

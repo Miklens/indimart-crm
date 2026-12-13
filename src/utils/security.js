@@ -59,10 +59,10 @@ export async function purgeAllSensitiveBrowserCaches({ preserveSessionAuth = fal
         const k = localStorage.key(i);
         if (!k) continue;
         if (preserveSessionAuth) {
-          if (k.startsWith('indimart_') && !preservedOnLock.has(k)) {
+          if (k.startsWith('indimart_') && !preservedOnLock.has(k) && !k.startsWith('indimart_mfa_lockout_')) {
             lsKeys.push(k);
           }
-        } else if (k.startsWith('firebase:') || (k.startsWith('indimart_') && !preservedOnSignOut.has(k))) {
+        } else if (k.startsWith('firebase:') || (k.startsWith('indimart_') && !preservedOnSignOut.has(k) && !k.startsWith('indimart_mfa_lockout_'))) {
           lsKeys.push(k);
         }
       }
@@ -75,10 +75,16 @@ export async function purgeAllSensitiveBrowserCaches({ preserveSessionAuth = fal
         const k = sessionStorage.key(i);
         if (!k) continue;
         if (preserveSessionAuth) {
-          if (k.startsWith('indimart_') && k !== 'indimart_local_session' && k !== 'indimart_local_session_v2' && k !== 'indimart_mfa_tab_verified') {
+          if (
+            k.startsWith('indimart_') &&
+            k !== 'indimart_local_session' &&
+            k !== 'indimart_local_session_v2' &&
+            k !== 'indimart_mfa_tab_verified' &&
+            !k.startsWith('indimart_mfa_lockout_')
+          ) {
             ssKeys.push(k);
           }
-        } else if (k.startsWith('firebase:') || k.startsWith('indimart_')) {
+        } else if ((k.startsWith('firebase:') || k.startsWith('indimart_')) && !k.startsWith('indimart_mfa_lockout_')) {
           ssKeys.push(k);
         }
       }

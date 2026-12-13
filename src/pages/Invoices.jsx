@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Search, Trash2, Download, RefreshCw, Eye, Copy, MessageCircle } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
-import { getWhatsAppLink } from '../utils/dataConfig';
+import { getWhatsAppLink, getLocalYmd } from '../utils/dataConfig';
 import { sanitizeSpreadsheetCell, safeOpenExternalUrl } from '../utils/security';
 import { downloadBlobFile } from '../utils/exportReports';
 import { useModalBackHistory } from '../hooks/useModalBackHistory';
@@ -66,7 +66,7 @@ export default function Invoices() {
     return m ? parseInt(m[1]) : 0;
   };
 
-  const payCounts = invoiceHistory.reduce((acc, inv) => {
+  const payCounts = useMemo(() => invoiceHistory.reduce((acc, inv) => {
     const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
     const ps = latest.paymentStatus || 'Pending';
     acc.all++;
@@ -74,9 +74,9 @@ export default function Invoices() {
     else if (ps === 'Partial') acc.Partial++;
     else acc.Pending++;
     return acc;
-  }, { all: 0, Pending: 0, Partial: 0, Paid: 0 });
+  }, { all: 0, Pending: 0, Partial: 0, Paid: 0 }), [invoiceHistory]);
 
-  const filtered = invoiceHistory
+  const filtered = useMemo(() => invoiceHistory
     .filter(inv => {
       const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
       const ps = latest.paymentStatus || 'Pending';
@@ -92,7 +92,7 @@ export default function Invoices() {
       const nd = getInvNum(b) - getInvNum(a);
       if (nd !== 0) return nd;
       return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
-    });
+    }), [invoiceHistory, payFilter, search]);
 
   const handlePaymentStatus = (invNo, val) => {
     const inv = invoiceHistory.find(i => i.invoiceNumber === invNo);
@@ -112,7 +112,7 @@ export default function Invoices() {
     });
     const csv = [header, ...rows].map(row => row.map(v => `"${String(sanitizeSpreadsheetCell(v)).replace(/"/g, '""')}"`).join(',')).join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    downloadBlobFile(blob, `invoices_${new Date().toISOString().slice(0, 10)}.csv`);
+    downloadBlobFile(blob, `invoices_${getLocalYmd()}.csv`);
   };
 
   const payColor = (ps) => ps === 'Paid' ? '#10b981' : ps === 'Partial' ? '#f59e0b' : '#ef4444';

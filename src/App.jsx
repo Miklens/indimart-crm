@@ -1,18 +1,19 @@
 import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
-import { LayoutDashboard, Users, Bell, FileText, Menu, Sun, Moon, Search, ArrowLeft, Mail, RefreshCw, LogOut, WifiOff, Lock } from 'lucide-react';
+import { LayoutDashboard, Users, Bell, FileText, Menu, Sun, Moon, Search, ArrowLeft, Mail, RefreshCw, WifiOff, Lock } from 'lucide-react';
 import { AppProvider, useApp } from './context/AppContext';
 import Sidebar from './components/Sidebar';
 import SyncBanner from './components/SyncBanner';
 import GlobalSearch from './components/GlobalSearch';
 import Customer360 from './components/Customer360';
 import PwaInstallPrompt from './components/PwaInstallPrompt';
+import ErrorBoundary from './components/ErrorBoundary';
 import LoginPage from './pages/LoginPage';
 import TwoFactorGate from './components/TwoFactorGate';
 import { clearMfaTabSession, clearMfaTrustedPass, getLocalSecurityPrefs } from './services/mfaService';
 import { getLocalSession, clearLocalSession, touchLocalSession } from './utils/localAuth';
 import { isFirebaseConfigured, onAuthStateChanged, initFirebaseIfConfigured, signOutUser } from './firebase';
 import { purgeAllSensitiveBrowserCaches } from './utils/security';
-import { DATA_CONFIG } from './utils/dataConfig';
+import { DATA_CONFIG, getLocalYmd } from './utils/dataConfig';
 import { consumeIgnoredPop } from './hooks/useModalBackHistory';
 
 import Dashboard from './pages/Dashboard';
@@ -178,11 +179,11 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut, onLock }) {
 
   const handleSystemBack = () => {
     if (customer360) {
-      setCustomer360(null);
+      openCustomer360WithHistory(null);
     } else if (searchOpen) {
-      setSearchOpen(false);
+      openSearchWithHistory(false);
     } else if (drawerOpen) {
-      setDrawerOpen(false);
+      openDrawerWithHistory(false);
     } else if (currentSection !== 'dashboard') {
       window.history.back();
     }
@@ -231,7 +232,7 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut, onLock }) {
     return () => document.removeEventListener('keydown', handler);
   }, [searchOpen, openSearchWithHistory]);
 
-  const today = new Date().toISOString().split('T')[0];
+  const today = getLocalYmd();
   const overdueCount = leads.filter(l =>
     l.followUpDate && l.followUpDate <= today &&
     !DATA_CONFIG.getDeadStatusLabels().includes(l.status)
@@ -302,6 +303,20 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut, onLock }) {
     }
   };
 
+  useEffect(() => {
+    const onSwUpdate = () => {
+      showBanner('🔄 App update ready — refresh the page to load the latest version.', 'info');
+    };
+    window.addEventListener('app:sw-update', onSwUpdate);
+    return () => window.removeEventListener('app:sw-update', onSwUpdate);
+  }, [showBanner]);
+
+  const confirmAndSignOut = () => {
+    if (window.confirm('Sign out of IndiaMART CRM? This will clear your trusted device pass and require re-verification on next login.')) {
+      onSignOut();
+    }
+  };
+
   const isHome = currentSection === 'dashboard';
 
   return (
@@ -335,7 +350,7 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut, onLock }) {
         onMobileClose={() => openDrawerWithHistory(false)}
         theme={theme}
         onThemeToggle={onThemeToggle}
-        onSignOut={onSignOut}
+        onSignOut={confirmAndSignOut}
         onLock={onLock}
       />
 
@@ -432,9 +447,6 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut, onLock }) {
                 <Lock size={17} />
               </button>
             )}
-            <button className="btn-icon" onClick={onSignOut} title="Sign Out" style={{ color: '#f87171' }}>
-              <LogOut size={17} />
-            </button>
           </div>
         </header>
 
@@ -455,13 +467,15 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut, onLock }) {
         )}
 
         <SyncBanner />
-        <Suspense fallback={
-          <div style={{ padding: '3rem', textAlign: 'center', color: 'var(--text-dim)', fontSize: '0.85rem' }}>
-            Loading section...
-          </div>
-        }>
-          <Page />
-        </Suspense>
+        <ErrorBoundary key={currentSection}>
+          <Suspense fallback={
+            <div style={{ padding: '3rem', textAlign: 'center', color: 'var(--text-dim)', fontSize: '0.85rem' }}>
+              Loading section...
+            </div>
+          }>
+            <Page />
+          </Suspense>
+        </ErrorBoundary>
       </main>
 
       <PwaInstallPrompt />
@@ -469,11 +483,10 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut, onLock }) {
       {/* Mobile bottom navigation dock */}
       <nav className="mobile-nav">
         {MOBILE_NAV.map(({ id, label, icon: Icon }) => {
-          const isActive = id === 'settings' ? drawerOpen : currentSection === id;
-          const showDot = id === 'followups' && overdueCount > 0;
+          const drawerSections = ['catalog', 'products', 'sales', 'bulk', 'templates', 'segments', 'settings'];
+          const isActive = id === 'settings' ? (drawerOpen || drawerSections.includes(currentSection)) : currentSection === id;
           return (
             <button key={id} className={`mobile-nav-item${isActive ? ' active' : ''}`} onClick={() => handleMobileNav(id)}>
-              {showDot && <span className="nav-dot" />}
               <Icon size={20} />
               <span>{label}</span>
               {id === 'followups' && overdueCount > 0 && (
@@ -488,7 +501,17 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut, onLock }) {
       {searchOpen && (
         <GlobalSearch
           onClose={() => openSearchWithHistory(false)}
-          onOpenCustomer360={(c) => { openCustomer360WithHistory(c); openSearchWithHistory(false); }}
+          onOpenCustomer360={(c) => {
+            setSearchOpen(false);
+            if (c) {
+              if (window.history.state?.overlay === 'search') {
+                window.history.replaceState({ overlay: 'customer360', section: currentSection }, '');
+              } else {
+                window.history.pushState({ overlay: 'customer360', section: currentSection }, '');
+              }
+              setCustomer360(c);
+            }
+          }}
         />
       )}
 

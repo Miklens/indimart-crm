@@ -19,8 +19,12 @@ export function consumeIgnoredPop() {
  * Push a browser history entry while a modal/overlay is open so Android
  * Back pops the modal instead of changing tabs or exiting the PWA.
  */
-export function useModalBackHistory(isOpen) {
+export function useModalBackHistory(isOpen, onBackClose) {
   const tokenRef = useRef(null);
+  const onBackCloseRef = useRef(onBackClose);
+  useEffect(() => {
+    onBackCloseRef.current = onBackClose;
+  }, [onBackClose]);
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -35,7 +39,17 @@ export function useModalBackHistory(isOpen) {
       window.history.pushState({ ...curState, overlayModal: token }, '');
     } catch { /* ignore in restricted history contexts */ }
 
+    const handleSystemBack = (e) => {
+      if (typeof onBackCloseRef.current === 'function') {
+        e.preventDefault();
+        tokenRef.current = null;
+        onBackCloseRef.current();
+      }
+    };
+    window.addEventListener('app:system-back', handleSystemBack);
+
     return () => {
+      window.removeEventListener('app:system-back', handleSystemBack);
       const pushedToken = tokenRef.current;
       tokenRef.current = null;
       try {

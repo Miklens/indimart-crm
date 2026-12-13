@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { RefreshCw, Search, Phone } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { normalizeContact, getTelLink } from '../utils/dataConfig';
+import { normalizeContact, getTelLink, getLocalYmd } from '../utils/dataConfig';
 
 const nowTimestamp = () => Date.now();
 
@@ -25,7 +25,7 @@ export default function SalesHistory() {
     delete rest.manualStatus;
     addLead({
       ...rest,
-      date: new Date().toISOString().split('T')[0],
+      date: getLocalYmd(),
       status: 'New Enquiry',
       paymentStatus: 'Pending',
       paymentReceivedAmount: 0,

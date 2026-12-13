@@ -1,4 +1,4 @@
-import { normalizeContact } from './dataConfig';
+import { normalizeContact, getLocalYmd } from './dataConfig';
 
 export const DUPLICATE_WINDOW_MS = 72 * 60 * 60 * 1000; // 72 hours across midnight/timezones
 export const ACTIVE_GENERIC_WINDOW_MS = 14 * 24 * 60 * 60 * 1000; // 14 days for open generic enquiries
@@ -199,6 +199,6 @@ export function mergeLeadEnrichment(existing, incoming) {
     productList: bestProductList,
     orderValue: bestOrderValue,
     remarks: mergedRemarks.slice(0, 1500),
-    date: existing.date || incoming.date || new Date().toISOString().split('T')[0],
+    date: existing.date || incoming.date || getLocalYmd(),
   };
 }

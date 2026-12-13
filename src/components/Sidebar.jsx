@@ -3,7 +3,7 @@ import { LayoutDashboard, Users, ShoppingBag, Package, FileText, Repeat, ListChe
 import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
 import { getCurrentUser } from '../firebase';
-import { DATA_CONFIG } from '../utils/dataConfig';
+import { DATA_CONFIG, getLocalYmd } from '../utils/dataConfig';
 import { findDuplicateLeadInList } from '../utils/deduplication';
 import { exportExecutiveExcel } from '../utils/exportReports';
 import { usePwaInstall } from '../utils/pwaInstall';
@@ -47,9 +47,17 @@ const NAV_ITEMS = [
 ];
 
 export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onThemeToggle, onSignOut, onLock }) {
-  const { currentSection, setCurrentSection, leads, addLead, showBanner, invoiceHistory, gsUrl, gmailSyncing, lastGmailSync, syncGmailLeadsNow } = useApp();
+  const { currentSection, setCurrentSection, leads, addLead, showBanner, invoiceHistory, gsUrl, gmailSyncing, lastGmailSync, syncGmailLeadsNow, syncStatus } = useApp();
   const { navigateToSection } = useAppUI() || {};
   const goToSection = (sec) => (navigateToSection ? navigateToSection(sec) : setCurrentSection(sec));
+  const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
+  useEffect(() => {
+    const on = () => setIsOnline(true);
+    const off = () => setIsOnline(false);
+    window.addEventListener('online', on);
+    window.addEventListener('offline', off);
+    return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); };
+  }, []);
   const { canPromptInstall, promptInstall } = usePwaInstall();
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -57,7 +65,16 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onTh
     const timer = setInterval(() => setNowMs(Date.now()), 60000);
     return () => clearInterval(timer);
   }, []);
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => (
+    typeof window !== 'undefined' ? (window.innerWidth >= 640 && window.innerWidth <= 900) : false
+  ));
+  useEffect(() => {
+    const onResize = () => {
+      if (window.innerWidth >= 640 && window.innerWidth <= 900) setCollapsed(true);
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
   const csvRef = useRef(null);
 
   const handleQuickGmailSync = () => {
@@ -110,7 +127,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onTh
           contact: row.contact || row.mobile || row.phone || '',
           product: row.product || '',
           city: row.city || '', state: row.state || '',
-          date: row.date || new Date().toISOString().split('T')[0],
+          date: row.date || getLocalYmd(),
           status: row.status || 'New Enquiry',
           source: row.source || 'Other',
           orderValue: parseFloat(String(row.ordervalue || row['order value'] || 0).replace(/[^0-9.-]/g, '')) || 0,
@@ -146,7 +163,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onTh
         leads,
         invoiceHistory,
         reportTitle: 'IndiaMART CRM — Executive Report',
-        filename: `IndiaMART_Executive_Report_${new Date().toISOString().slice(0, 10)}.xlsx`,
+        filename: `IndiaMART_Executive_Report_${getLocalYmd()}.xlsx`,
       });
       showBanner('📊 Professional Excel Report exported successfully!', 'success');
     } catch (err) {
@@ -154,7 +171,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onTh
     }
   };
 
-  const today = new Date().toISOString().split('T')[0];
+  const today = getLocalYmd();
   const overdueFollowups = leads.filter(l => l.followUpDate && l.followUpDate <= today && !DATA_CONFIG.getDeadStatusLabels().includes(l.status)).length;
 
   return (
@@ -191,12 +208,21 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onTh
                 <span style={{ fontSize: '0.58rem', background: 'rgba(16,185,129,0.18)', color: '#10b981', padding: '1px 5px', borderRadius: 4, fontWeight: 700 }}>PRO</span>
               </div>
               <div style={{ fontSize: '0.68rem', color: 'var(--text-dim)', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#10b981', boxShadow: '0 0 6px #10b981' }}></span> Live Connected
+                {(() => {
+                  const dotColor = !isOnline ? '#ef4444' : syncStatus?.status === 'error' ? '#ef4444' : syncStatus?.status === 'syncing' ? '#f59e0b' : '#10b981';
+                  const statusLabel = !isOnline ? 'Offline' : syncStatus?.status === 'error' ? 'Sync Error' : syncStatus?.status === 'syncing' ? 'Syncing...' : 'Live Connected';
+                  return (
+                    <>
+                      <span style={{ width: 6, height: 6, borderRadius: '50%', background: dotColor, boxShadow: `0 0 6px ${dotColor}` }} />
+                      {statusLabel}
+                    </>
+                  );
+                })()}
               </div>
             </div>
           </div>
         )}
-        <button className="btn-icon" onClick={() => { if (onMobileClose) onMobileClose(); else setCollapsed(c => !c); }} style={{ marginLeft: collapsed ? 'auto' : 0, color: 'var(--text-dim)' }}>
+        <button className="btn-icon" onClick={() => { if (mobileOpen && onMobileClose) onMobileClose(); else setCollapsed(c => !c); }} style={{ marginLeft: collapsed ? 'auto' : 0, color: 'var(--text-dim)' }}>
           {mobileOpen ? <X size={18} /> : collapsed ? <ChevronRight size={18} /> : <ChevronLeft size={18} />}
         </button>
       </div>
@@ -234,7 +260,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onTh
           return (
             <button
               key={id}
-              onClick={() => { goToSection(id); if (onMobileClose) onMobileClose(); }}
+              onClick={() => { goToSection(id); if (mobileOpen && onMobileClose) onMobileClose(); }}
               title={collapsed ? label : ''}
               style={{
                 display: 'flex', alignItems: 'center', gap: '0.75rem',

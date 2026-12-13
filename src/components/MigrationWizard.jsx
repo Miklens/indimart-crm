@@ -38,7 +38,7 @@ export default function MigrationWizard({ onClose }) {
   const [migData, setMigData] = useState(null);
   const [progress, setProgress] = useState({ done: 0, total: 0, label: '' });
   const [errorMsg, setErrorMsg] = useState('');
-  useModalBackHistory(true, onClose, 'migration-wizard');
+  useModalBackHistory(true, onClose);
   const [result, setResult] = useState(null);
 
   const localData = {

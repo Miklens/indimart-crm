@@ -402,10 +402,12 @@ export default function InvoiceModal(props) {
     orientation: 'portrait',
     margin: [6, 6, 6, 6],
     html2canvasOptions: {
+      scale: 1.5,
       width: 794,
       windowWidth: 794,
       scrollX: 0,
       scrollY: 0,
+      ignoreElements: (el) => el?.id === 'root',
     },
   });
 
@@ -414,13 +416,12 @@ export default function InvoiceModal(props) {
     if (!src) throw new Error('Invoice preview not found.');
     const pages = src.querySelectorAll('#invoiceContent, #invoiceContentPage2');
     const container = document.createElement('div');
-    container.style.position = 'absolute';
+    container.style.position = 'fixed';
     container.style.top = '0';
     container.style.left = '0';
     container.style.width = '794px';
     container.style.background = '#ffffff';
     container.style.color = '#000000';
-    container.style.zIndex = '-1';
     container.style.pointerEvents = 'none';
     container.style.margin = '0';
     container.style.padding = '0';

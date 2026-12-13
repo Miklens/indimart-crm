@@ -210,6 +210,7 @@ export default function InvoiceModal(props) {
   const [compIfsc, setCompIfsc] = useState(() => activeVersion?.companyIfsc || latest?.companyIfsc || c.ifsc || '');
   const [compUpiId, setCompUpiId] = useState(() => activeVersion?.companyUpiId ?? latest?.companyUpiId ?? c.upiId ?? '');
   const [showUpiQr, setShowUpiQr] = useState(() => Boolean(activeVersion?.showUpiQr ?? latest?.showUpiQr ?? true));
+  const [showBankDetails, setShowBankDetails] = useState(() => Boolean(activeVersion?.showBankDetails ?? latest?.showBankDetails ?? true));
   const [compVat, setCompVat] = useState(() => activeVersion?.companyVat || latest?.companyVat || c.vat || '');
   const [compCst, setCompCst] = useState(() => activeVersion?.companyCst || latest?.companyCst || c.cst || '');
   const [compPan, setCompPan] = useState(() => activeVersion?.companyPan || latest?.companyPan || c.pan || '');
@@ -242,6 +243,10 @@ export default function InvoiceModal(props) {
     }
     if (v.invoiceDate) setInvDate(v.invoiceDate);
     if (v.otherCharges !== undefined) setFreight(parseFloat(v.otherCharges) || 0);
+    if (v.freightGst !== undefined) setFreightGst(String(v.freightGst));
+    if (v.companyUpiId !== undefined) setCompUpiId(v.companyUpiId || '');
+    if (v.showUpiQr !== undefined) setShowUpiQr(Boolean(v.showUpiQr));
+    if (v.showBankDetails !== undefined) setShowBankDetails(Boolean(v.showBankDetails));
     if (v.customerName) setBuyerName(v.customerName);
     if (v.customerContact) setBuyerContact(v.customerContact);
     if (v.customerGst) setBuyerGst(v.customerGst);
@@ -355,6 +360,7 @@ export default function InvoiceModal(props) {
           companyIfsc: compIfsc,
           companyUpiId: compUpiId,
           showUpiQr: showUpiQr,
+          showBankDetails: showBankDetails,
           companyVat: compVat,
           companyCst: compCst,
           companyPan: compPan,
@@ -381,7 +387,7 @@ export default function InvoiceModal(props) {
     } finally {
       setSaving(false);
     }
-  }, [saving, invNo, invDate, buyerName, buyerContact, buyerGst, buyerCity, buyerState, cust, targetLeadId, rawItems, grandTotal, freight, freightGst, roundOff, isDuplicate, activeVersion, consigneeName, consigneeAddr, consigneeState, consigneeMob, consigneeGst, compName, compAddress, compGst, compMobile, compEmail, compBankName, compAccNo, compBranch, compIfsc, compUpiId, showUpiQr, compVat, compCst, compPan, deliveryNote, paymentTerms, supplierRef, otherRef, buyerOrderNo, buyerOrderDate, despatchedThrough, destination, termsOfDelivery, saveInvoiceToHistory, showBanner, allVersions.length]);
+  }, [saving, invNo, invDate, buyerName, buyerContact, buyerGst, buyerCity, buyerState, cust, targetLeadId, rawItems, grandTotal, freight, freightGst, roundOff, isDuplicate, activeVersion, consigneeName, consigneeAddr, consigneeState, consigneeMob, consigneeGst, compName, compAddress, compGst, compMobile, compEmail, compBankName, compAccNo, compBranch, compIfsc, compUpiId, showUpiQr, showBankDetails, compVat, compCst, compPan, deliveryNote, paymentTerms, supplierRef, otherRef, buyerOrderNo, buyerOrderDate, despatchedThrough, destination, termsOfDelivery, saveInvoiceToHistory, showBanner, allVersions.length]);
 
   const buildPdfOptions = (safeFile) => ({
     filename: `Invoice_${safeFile}.pdf`,
@@ -873,33 +879,41 @@ export default function InvoiceModal(props) {
             <table style={{ width: '100%', borderCollapse: 'collapse', borderBottom: '1px solid #000', fontSize: '7.5pt' }}>
               <tbody>
                 <tr>
-                  <td style={{ width: '50%', padding: '4px 6px', borderRight: '1px solid #000', verticalAlign: 'top' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6 }}>
-                      <div>
-                        <div style={{ fontWeight: 'bold', marginBottom: 2 }}>Company's Bank Details</div>
-                        <div style={{ fontSize: '7pt' }}>
-                          <div>Bank Name: <CE onBlur={e => { markDirty(); setCompBankName(e.target.innerText.trim()); }}>{compBankName || c.bankName || '-'}</CE></div>
-                          <div>A/c No.: <CE onBlur={e => { markDirty(); setCompAccNo(e.target.innerText.trim()); }}>{compAccNo || c.accNo || '-'}</CE></div>
-                          <div>Branch: <CE onBlur={e => { markDirty(); setCompBranch(e.target.innerText.trim()); }}>{compBranch || c.branch || '-'}</CE></div>
-                          <div>IFS Code: <CE onBlur={e => { markDirty(); setCompIfsc(e.target.innerText.trim()); }}>{compIfsc || c.ifsc || '-'}</CE></div>
-                          <div className={effectiveUpiId ? '' : 'no-print'}>
-                            UPI ID: <CE onBlur={e => {
-                              markDirty();
-                              const val = e.currentTarget.innerText.trim();
-                              setCompUpiId(val === 'Enter UPI ID' || val === '-' ? '' : val);
-                            }}>{effectiveUpiId || 'Enter UPI ID'}</CE>
+                  {(showBankDetails || showUpiQr) && (
+                    <td style={{ width: '50%', padding: '4px 6px', borderRight: '1px solid #000', verticalAlign: 'top' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6 }}>
+                        <div>
+                          {showBankDetails && (
+                            <>
+                              <div style={{ fontWeight: 'bold', marginBottom: 2 }}>Company's Bank Details</div>
+                              <div style={{ fontSize: '7pt' }}>
+                                <div>Bank Name: <CE onBlur={e => { markDirty(); setCompBankName(e.target.innerText.trim()); }}>{compBankName || c.bankName || '-'}</CE></div>
+                                <div>A/c No.: <CE onBlur={e => { markDirty(); setCompAccNo(e.target.innerText.trim()); }}>{compAccNo || c.accNo || '-'}</CE></div>
+                                <div>Branch: <CE onBlur={e => { markDirty(); setCompBranch(e.target.innerText.trim()); }}>{compBranch || c.branch || '-'}</CE></div>
+                                <div>IFS Code: <CE onBlur={e => { markDirty(); setCompIfsc(e.target.innerText.trim()); }}>{compIfsc || c.ifsc || '-'}</CE></div>
+                              </div>
+                            </>
+                          )}
+                          {showUpiQr && (
+                            <div className={effectiveUpiId ? '' : 'no-print'} style={{ fontSize: '7pt', marginTop: showBankDetails ? 1 : 0 }}>
+                              UPI ID: <CE onBlur={e => {
+                                markDirty();
+                                const val = e.currentTarget.innerText.trim();
+                                setCompUpiId(val === 'Enter UPI ID' || val === '-' ? '' : val);
+                              }}>{effectiveUpiId || 'Enter UPI ID'}</CE>
+                            </div>
+                          )}
+                        </div>
+                        {Boolean(effectiveUpiId && showUpiQr && upiQrUrl) && (
+                          <div style={{ textAlign: 'center', flexShrink: 0 }}>
+                            <img src={upiQrUrl} alt="UPI QR" style={{ width: 68, height: 68, display: 'block', border: '1px solid #cbd5e1', background: '#fff' }} />
+                            <div style={{ fontSize: '5.5pt', fontWeight: 'bold', marginTop: 1 }}>Scan to Pay</div>
                           </div>
-                        </div>
+                        )}
                       </div>
-                      {Boolean(effectiveUpiId && showUpiQr && upiQrUrl) && (
-                        <div style={{ textAlign: 'center', flexShrink: 0 }}>
-                          <img src={upiQrUrl} alt="UPI QR" style={{ width: 68, height: 68, display: 'block', border: '1px solid #cbd5e1', background: '#fff' }} />
-                          <div style={{ fontSize: '5.5pt', fontWeight: 'bold', marginTop: 1 }}>Scan to Pay</div>
-                        </div>
-                      )}
-                    </div>
-                  </td>
-                  <td style={{ width: '50%', padding: '4px 6px', verticalAlign: 'top' }}>
+                    </td>
+                  )}
+                  <td style={{ width: (showBankDetails || showUpiQr) ? '50%' : '100%', padding: '4px 6px', verticalAlign: 'top' }}>
                     <div style={{ fontWeight: 'bold', marginBottom: 2 }}>Company's Tax Registration</div>
                     <div style={{ fontSize: '7pt' }}>
                       <div>VAT TIN: <CE onBlur={e => { markDirty(); setCompVat(e.target.innerText.trim()); }}>{compVat || c.vat || '-'}</CE></div>
@@ -960,7 +974,15 @@ export default function InvoiceModal(props) {
               </div>
             )}
           </div>
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: '0.78rem', fontWeight: 700, color: showUpiQr ? '#10b981' : 'var(--text-dim)', cursor: 'pointer', padding: '0.35rem 0.6rem', borderRadius: '0.5rem', border: '1px solid var(--glass-border)', background: 'var(--bg-input)' }} title="Show/Hide UPI Payment QR Code on Invoice">
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: '0.78rem', fontWeight: 700, color: showBankDetails ? '#10b981' : 'var(--text-dim)', cursor: 'pointer', padding: '0.35rem 0.6rem', borderRadius: '0.5rem', border: '1px solid var(--glass-border)', background: 'var(--bg-input)' }} title="Show/Hide Bank Details on Invoice">
+            <input
+              type="checkbox"
+              checked={showBankDetails}
+              onChange={e => { markDirty(); setShowBankDetails(e.target.checked); }}
+            />
+            <span>Bank Details</span>
+          </label>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: '0.78rem', fontWeight: 700, color: showUpiQr ? '#10b981' : 'var(--text-dim)', cursor: 'pointer', padding: '0.35rem 0.6rem', borderRadius: '0.5rem', border: '1px solid var(--glass-border)', background: 'var(--bg-input)' }} title="Show/Hide UPI ID & Payment QR Code on Invoice">
             <input
               type="checkbox"
               checked={showUpiQr}

@@ -309,8 +309,8 @@ export default function Settings() {
             <h4 style={{ margin: '1rem 0 0.75rem', fontSize: '0.85rem', color: 'var(--text-dim)' }}>Invoice Settings</h4>
             <div className="form-row">
               <div className="form-group">
-                <label>UPI ID <span style={{ color: 'var(--text-dim)', fontSize: '0.75rem' }}>(for Proforma QR Code)</span></label>
-                <input value={form.upiId || ''} onChange={e => setForm(f => ({ ...f, upiId: e.target.value.trim() }))} placeholder="e.g. business@upi" />
+                <label>UPI ID <span style={{ color: '#10b981', fontSize: '0.72rem' }}>(Recommended — works with Google Lens, GPay, PhonePe &amp; Paytm)</span></label>
+                <input value={form.upiId || ''} onChange={e => setForm(f => ({ ...f, upiId: e.target.value.trim() }))} placeholder="e.g. Q12345678@ybl or business@hdfcbank" />
               </div>
               <div className="form-group">
                 <label>Invoice Format</label>
@@ -406,7 +406,7 @@ export default function Settings() {
                 </div>
               </div>
               <div>
-                <h4 style={{ margin: '1rem 0 0.75rem', fontSize: '0.85rem', color: 'var(--text-dim)' }}>Payment QR Code <span style={{ fontWeight: 400, fontSize: '0.75rem' }}>(optional — or auto-generated from UPI ID)</span></h4>
+                <h4 style={{ margin: '1rem 0 0.75rem', fontSize: '0.85rem', color: 'var(--text-dim)' }}>Payment QR Code <span style={{ fontWeight: 400, fontSize: '0.73rem' }}>(static fallback — use UPI ID above for universal Google Lens redirect)</span></h4>
                 <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap' }}>
                   {form.paymentQr && <img src={form.paymentQr} alt="payment qr" style={{ width: 80, height: 80, objectFit: 'contain', borderRadius: '0.5rem', border: '1px solid var(--glass-border)', background: '#fff' }} />}
                   <input ref={paymentQrRef} type="file" accept="image/png,image/jpeg,image/webp" style={{ display: 'none' }} onChange={handlePaymentQrUpload} />

@@ -208,6 +208,8 @@ export default function InvoiceModal(props) {
   const [compAccNo, setCompAccNo] = useState(() => activeVersion?.companyAccNo || latest?.companyAccNo || c.accNo || '');
   const [compBranch, setCompBranch] = useState(() => activeVersion?.companyBranch || latest?.companyBranch || c.branch || '');
   const [compIfsc, setCompIfsc] = useState(() => activeVersion?.companyIfsc || latest?.companyIfsc || c.ifsc || '');
+  const [compUpiId, setCompUpiId] = useState(() => activeVersion?.companyUpiId ?? latest?.companyUpiId ?? c.upiId ?? '');
+  const [showUpiQr, setShowUpiQr] = useState(() => Boolean(activeVersion?.showUpiQr ?? latest?.showUpiQr ?? true));
   const [compVat, setCompVat] = useState(() => activeVersion?.companyVat || latest?.companyVat || c.vat || '');
   const [compCst, setCompCst] = useState(() => activeVersion?.companyCst || latest?.companyCst || c.cst || '');
   const [compPan, setCompPan] = useState(() => activeVersion?.companyPan || latest?.companyPan || c.pan || '');
@@ -290,16 +292,17 @@ export default function InvoiceModal(props) {
   const roundOff = roundOffOverride !== null ? parseFloat(roundOffOverride) || 0 : autoRoundOff;
   const grandTotal = Math.max(0, rawTotal + roundOff);
 
+  const effectiveUpiId = String(compUpiId || c?.upiId || '').trim();
   useEffect(() => {
-    const upiId = String(c?.upiId || '').trim();
-    if (!upiId || grandTotal <= 0) return;
-    const upiUri = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(compName || c?.name || 'Merchant')}&am=${grandTotal.toFixed(2)}&cu=INR&tn=${encodeURIComponent(invNo || 'Invoice')}`;
+    if (!effectiveUpiId || !showUpiQr) return;
+    const amPart = grandTotal > 0 ? `&am=${grandTotal.toFixed(2)}` : '';
+    const upiUri = `upi://pay?pa=${encodeURIComponent(effectiveUpiId)}&pn=${encodeURIComponent(compName || c?.name || 'Merchant')}${amPart}&cu=INR&tn=${encodeURIComponent(invNo || 'Invoice')}`;
     let cancelled = false;
-    QRCode.toDataURL(upiUri, { width: 92, margin: 1 })
+    QRCode.toDataURL(upiUri, { width: 108, margin: 1 })
       .then(url => { if (!cancelled) setUpiQrUrl(url); })
       .catch(() => { if (!cancelled) setUpiQrUrl(''); });
     return () => { cancelled = true; };
-  }, [c?.upiId, c?.name, compName, grandTotal, invNo]);
+  }, [effectiveUpiId, showUpiQr, c?.name, compName, grandTotal, invNo]);
 
   const compStateClean = (c?.state || compAddress || '').toLowerCase().trim();
   const buyerStateClean = (buyerState || cust.state || '').toLowerCase().trim();
@@ -350,6 +353,8 @@ export default function InvoiceModal(props) {
           companyAccNo: compAccNo,
           companyBranch: compBranch,
           companyIfsc: compIfsc,
+          companyUpiId: compUpiId,
+          showUpiQr: showUpiQr,
           companyVat: compVat,
           companyCst: compCst,
           companyPan: compPan,
@@ -376,7 +381,7 @@ export default function InvoiceModal(props) {
     } finally {
       setSaving(false);
     }
-  }, [saving, invNo, invDate, buyerName, buyerContact, buyerGst, buyerCity, buyerState, cust, targetLeadId, rawItems, grandTotal, freight, freightGst, roundOff, isDuplicate, activeVersion, consigneeName, consigneeAddr, consigneeState, consigneeMob, consigneeGst, compName, compAddress, compGst, compMobile, compEmail, compBankName, compAccNo, compBranch, compIfsc, compVat, compCst, compPan, deliveryNote, paymentTerms, supplierRef, otherRef, buyerOrderNo, buyerOrderDate, despatchedThrough, destination, termsOfDelivery, saveInvoiceToHistory, showBanner, allVersions.length]);
+  }, [saving, invNo, invDate, buyerName, buyerContact, buyerGst, buyerCity, buyerState, cust, targetLeadId, rawItems, grandTotal, freight, freightGst, roundOff, isDuplicate, activeVersion, consigneeName, consigneeAddr, consigneeState, consigneeMob, consigneeGst, compName, compAddress, compGst, compMobile, compEmail, compBankName, compAccNo, compBranch, compIfsc, compUpiId, showUpiQr, compVat, compCst, compPan, deliveryNote, paymentTerms, supplierRef, otherRef, buyerOrderNo, buyerOrderDate, despatchedThrough, destination, termsOfDelivery, saveInvoiceToHistory, showBanner, allVersions.length]);
 
   const buildPdfOptions = (safeFile) => ({
     filename: `Invoice_${safeFile}.pdf`,
@@ -877,12 +882,18 @@ export default function InvoiceModal(props) {
                           <div>A/c No.: <CE onBlur={e => { markDirty(); setCompAccNo(e.target.innerText.trim()); }}>{compAccNo || c.accNo || '-'}</CE></div>
                           <div>Branch: <CE onBlur={e => { markDirty(); setCompBranch(e.target.innerText.trim()); }}>{compBranch || c.branch || '-'}</CE></div>
                           <div>IFS Code: <CE onBlur={e => { markDirty(); setCompIfsc(e.target.innerText.trim()); }}>{compIfsc || c.ifsc || '-'}</CE></div>
-                          {c?.upiId && <div>UPI ID: <strong>{c.upiId}</strong></div>}
+                          <div className={effectiveUpiId ? '' : 'no-print'}>
+                            UPI ID: <CE onBlur={e => {
+                              markDirty();
+                              const val = e.currentTarget.innerText.trim();
+                              setCompUpiId(val === 'Enter UPI ID' || val === '-' ? '' : val);
+                            }}>{effectiveUpiId || 'Enter UPI ID'}</CE>
+                          </div>
                         </div>
                       </div>
-                      {Boolean(String(c?.upiId || '').trim() && grandTotal > 0 && upiQrUrl) && (
+                      {Boolean(effectiveUpiId && showUpiQr && upiQrUrl) && (
                         <div style={{ textAlign: 'center', flexShrink: 0 }}>
-                          <img src={upiQrUrl} alt="UPI QR" style={{ width: 62, height: 62, display: 'block', border: '1px solid #cbd5e1' }} />
+                          <img src={upiQrUrl} alt="UPI QR" style={{ width: 68, height: 68, display: 'block', border: '1px solid #cbd5e1', background: '#fff' }} />
                           <div style={{ fontSize: '5.5pt', fontWeight: 'bold', marginTop: 1 }}>Scan to Pay</div>
                         </div>
                       )}
@@ -949,6 +960,14 @@ export default function InvoiceModal(props) {
               </div>
             )}
           </div>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: '0.78rem', fontWeight: 700, color: showUpiQr ? '#10b981' : 'var(--text-dim)', cursor: 'pointer', padding: '0.35rem 0.6rem', borderRadius: '0.5rem', border: '1px solid var(--glass-border)', background: 'var(--bg-input)' }} title="Show/Hide UPI Payment QR Code on Invoice">
+            <input
+              type="checkbox"
+              checked={showUpiQr}
+              onChange={e => { markDirty(); setShowUpiQr(e.target.checked); }}
+            />
+            <span>UPI QR</span>
+          </label>
           <button className="btn btn-secondary" onClick={() => setEditMode(e => !e)}
             title={editMode ? 'Click anywhere on the invoice to edit any text. Click Lock Edits when done.' : 'Makes every field on the invoice directly editable — click any text to change it'}
             style={{ background: editMode ? 'rgba(245,158,11,0.25)' : undefined, borderColor: editMode ? '#f59e0b' : undefined, color: editMode ? '#f59e0b' : undefined, fontWeight: editMode ? 700 : undefined }}>

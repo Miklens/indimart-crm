@@ -46,6 +46,7 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
 
   // Biometric / Quick PIN unlock state
   const [bioAvailable, setBioAvailable] = useState(false);
+  const [passkeyAvailable, setPasskeyAvailable] = useState(false);
   const [bioPrompting, setBioPrompting] = useState(false);
   const [hasQuickPin, setHasQuickPin] = useState(false);
   const [pinInput, setPinInput] = useState('');
@@ -262,7 +263,9 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
           getLocalBiometricCred(uid, device.deviceId) &&
           isBiometricEnrolledForDevice(cfg, device.deviceId)
         );
+        const hasAnyEnrolledBio = Array.isArray(cfg?.biometricDevices) && cfg.biometricDevices.length > 0;
         const bioSupportedNow = bioEnrolledHere ? await isBiometricSupported() : false;
+        const webAuthnCapable = typeof window !== 'undefined' && Boolean(window.PublicKeyCredential);
         if (cancelled) return;
 
         const hasPin = Boolean(cfg.quickPinHash);
@@ -272,6 +275,7 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
         setAppMeta(meta);
         setIsNewDevice(newDev);
         setBioAvailable(bioSupportedNow);
+        setPasskeyAvailable(Boolean(webAuthnCapable && hasAnyEnrolledBio));
         setHasQuickPin(hasPin);
         setNeedEmailOtp(reqEmail);
         setNeedTotp(reqTotp);
@@ -420,6 +424,36 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
       saveMfaTrustedPass(uid, device.deviceId);
     }
     onVerified();
+  };
+
+  const handlePasskeyChallengeUnlock = async () => {
+    if (bioPrompting || verifying || phase === 'locked' || phase === 'denied') return;
+    const allCredIds = (mfaConfig?.biometricDevices || []).map(d => d.credId).filter(Boolean);
+    if (allCredIds.length === 0) {
+      setError('No saved passkey or fingerprint found for this account.');
+      return;
+    }
+    setError('');
+    setBioPrompting(true);
+    try {
+      const res = await verifyBiometricCredential({
+        uid,
+        deviceId: device.deviceId,
+        fallbackCredIds: allCredIds,
+        allowCrossDevice: true,
+      });
+      if (res.ok) {
+        await finishVerification(['Passkey / Fingerprint']);
+        return;
+      }
+      if (!res.cancelled) {
+        setError(res.error || 'Passkey / fingerprint did not match.');
+      }
+    } catch (err) {
+      setError(err?.message || 'Passkey verification failed.');
+    } finally {
+      setBioPrompting(false);
+    }
   };
 
   const handleVerifySubmit = async (e) => {
@@ -785,6 +819,31 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
         </div>
 
         <form onSubmit={handleVerifySubmit} style={{ padding: '1.5rem 1.75rem 1.75rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          {/* Passkey / Fingerprint Login Option (works on new devices if saved passkey matches) */}
+          {passkeyAvailable && (
+            <div style={{ background: 'rgba(16,185,129,0.08)', border: '1px solid rgba(16,185,129,0.3)', borderRadius: '0.75rem', padding: '0.9rem', display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#34d399', display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <Fingerprint size={15} /> Passkey / Fingerprint
+                </span>
+                <span style={{ fontSize: '0.68rem', color: '#94a3b8' }}>Instant Verify</span>
+              </div>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)', lineHeight: 1.4 }}>
+                Use your saved passkey or fingerprint to verify this {isNewDevice ? 'new device' : 'login'} without OTP.
+              </div>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={bioPrompting || verifying || phase === 'locked'}
+                onClick={handlePasskeyChallengeUnlock}
+                style={{ width: '100%', padding: '0.65rem', fontWeight: 700, fontSize: '0.84rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, borderColor: 'rgba(16,185,129,0.45)', color: '#34d399' }}
+              >
+                <Fingerprint size={16} />
+                {bioPrompting ? 'Waiting for Passkey / Fingerprint...' : 'Login with Passkey / Fingerprint'}
+              </button>
+            </div>
+          )}
+
           {/* Email OTP Section */}
           {needEmailOtp && !(needTotp && totpMode === 'recovery') && (
             <div style={{ background: 'rgba(59,130,246,0.06)', border: '1px solid rgba(59,130,246,0.25)', borderRadius: '0.75rem', padding: '0.9rem' }}>

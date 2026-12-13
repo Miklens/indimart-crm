@@ -133,10 +133,14 @@ export async function registerBiometricCredential({ uid, email, deviceId, device
  * Prompts the OS biometric sensor (Fingerprint / Face ID / Windows Hello)
  * and verifies the returned WebAuthn assertion (challenge + User Verified flag).
  */
-export async function verifyBiometricCredential({ uid, deviceId, fallbackCredIds = [] }) {
-  const supported = await isBiometricSupported();
-  if (!supported) {
-    return { ok: false, error: 'Biometric authentication is not available on this device.' };
+export async function verifyBiometricCredential({ uid, deviceId, fallbackCredIds = [], allowCrossDevice = false }) {
+  if (!allowCrossDevice) {
+    const supported = await isBiometricSupported();
+    if (!supported) {
+      return { ok: false, error: 'Biometric authentication is not available on this device.' };
+    }
+  } else if (typeof window === 'undefined' || !window.PublicKeyCredential) {
+    return { ok: false, error: 'Passkeys / WebAuthn are not supported in this browser.' };
   }
 
   const localCred = getLocalBiometricCred(uid, deviceId);
@@ -146,7 +150,7 @@ export async function verifyBiometricCredential({ uid, deviceId, fallbackCredIds
     if (id && !credIds.includes(id)) credIds.push(id);
   }
   if (credIds.length === 0) {
-    return { ok: false, error: 'No biometric credential enrolled on this device.' };
+    return { ok: false, error: 'No biometric credential enrolled on this account.' };
   }
 
   const challenge = new Uint8Array(32);
@@ -161,7 +165,7 @@ export async function verifyBiometricCredential({ uid, deviceId, fallbackCredIds
         allowCredentials: credIds.map(id => ({
           id: fromBase64Url(id),
           type: 'public-key',
-          transports: ['internal'],
+          ...(allowCrossDevice ? {} : { transports: ['internal'] }),
         })),
         userVerification: 'required',
         timeout: 60000,
@@ -185,6 +189,11 @@ export async function verifyBiometricCredential({ uid, deviceId, fallbackCredIds
     const userVerified = Boolean(flags & 0x04);
     if (!userPresent || !userVerified) {
       return { ok: false, error: 'Device did not confirm user biometric verification.' };
+    }
+
+    const returnedId = assertion.rawId ? toBase64Url(assertion.rawId) : assertion.id;
+    if (!credIds.includes(returnedId) && !credIds.includes(assertion.id)) {
+      return { ok: false, error: 'Saved passkey / fingerprint does not match this account.' };
     }
 
     if (localCred) {

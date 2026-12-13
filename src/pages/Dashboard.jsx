@@ -45,9 +45,17 @@ export default function Dashboard() {
 
   // KPI calculations (only confirmed/paid/dispatched orders — exclude unsold quotations & proforma invoices)
   const paidInvoices = useMemo(
-    () => invoiceHistory.filter(inv => isConfirmedOrderInvoice(inv, leads)),
-    [invoiceHistory, leads]
+    () => invoiceHistory.filter(inv => isConfirmedOrderInvoice(inv)),
+    [invoiceHistory]
   );
+  const proformaInvoices = useMemo(
+    () => invoiceHistory.filter(inv => !isConfirmedOrderInvoice(inv)),
+    [invoiceHistory]
+  );
+  const proformaTotal = proformaInvoices.reduce((sum, inv) => {
+    const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
+    return sum + (parseFloat(latest.totalAmount) || 0);
+  }, 0);
   const confirmedRevenue = paidInvoices.reduce((sum, inv) => {
     const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
     return sum + (parseFloat(latest.totalAmount) || 0);
@@ -87,6 +95,7 @@ export default function Dashboard() {
     { label: 'Pipeline Leads', value: leads.length, sub: `${contactRate}% Contacted`, color: '#38bdf8', icon: Users, onClick: () => setCurrentSection('leads'), bgGlow: 'rgba(56,189,248,0.1)' },
     { label: 'ACTUAL BILLED SALES', value: `₹${confirmedRevenue.toLocaleString()}`, sub: `From ${paidOrderCount} Orders`, color: '#10b981', icon: TrendingUp, bgGlow: 'rgba(16,185,129,0.12)' },
     { label: 'Outstanding Balance', value: `₹${Math.max(0, pendingPaymentTotal).toLocaleString()}`, sub: `Collected: ₹${totalReceived.toLocaleString()}`, color: pendingPaymentTotal > 0 ? '#ef4444' : '#10b981', icon: AlertCircle, onClick: () => setCurrentSection('invoices'), bgGlow: 'rgba(239,68,68,0.1)' },
+    { label: 'Open Proforma Quotes', value: `₹${proformaTotal.toLocaleString()}`, sub: `${proformaInvoices.length} Unpaid Quote${proformaInvoices.length !== 1 ? 's' : ''}`, color: '#a855f7', icon: FileText, onClick: () => setCurrentSection('invoices'), bgGlow: 'rgba(168,85,247,0.1)' },
     { label: 'In-Transit Shipments', value: inTransitCount, sub: 'Active Deliveries', color: '#6366f1', icon: Truck, onClick: () => setCurrentSection('invoices'), bgGlow: 'rgba(99,102,241,0.1)' },
     { label: 'Projected Pipeline', value: `₹${projectedRevenue.toLocaleString()}`, sub: 'Unbilled Enquiries', color: '#f59e0b', icon: DollarSign, bgGlow: 'rgba(245,158,11,0.1)' },
     { label: 'Conversion Success', value: `${conversionRate}%`, sub: `${billedLeadIds.size} Billed / ${validLeads} Valid`, color: '#10b981', icon: Zap, bgGlow: 'rgba(16,185,129,0.12)' },

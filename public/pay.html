@@ -21,7 +21,7 @@
     }
     .card {
       width: 100%;
-      max-width: 400px;
+      max-width: 410px;
       background: #0e172a;
       border: 1px solid rgba(255, 255, 255, 0.12);
       border-radius: 20px;
@@ -44,7 +44,7 @@
     }
     h1 {
       margin: 0 0 4px;
-      font-size: 18px;
+      font-size: 19px;
       font-weight: 800;
       color: #ffffff;
     }
@@ -53,13 +53,14 @@
       color: #94a3b8;
       margin-bottom: 16px;
       word-break: break-word;
+      font-weight: 600;
     }
     .amount-box {
       background: rgba(255, 255, 255, 0.04);
-      border: 1px solid rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.1);
       border-radius: 14px;
-      padding: 14px 12px;
-      margin-bottom: 16px;
+      padding: 14px 14px 12px;
+      margin-bottom: 12px;
     }
     .amount-label {
       font-size: 11px;
@@ -68,39 +69,57 @@
       color: #94a3b8;
       font-weight: 700;
     }
+    .amount-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      margin-top: 6px;
+      flex-wrap: wrap;
+    }
     .amount-val {
       font-size: 28px;
       font-weight: 800;
       color: #10b981;
-      margin-top: 4px;
+      line-height: 1.1;
+    }
+    .copy-amt-btn {
+      background: rgba(16, 185, 129, 0.16);
+      border: 1px solid rgba(16, 185, 129, 0.4);
+      color: #34d399;
+      border-radius: 8px;
+      padding: 5px 10px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
     }
     .upi-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      background: rgba(255, 255, 255, 0.04);
-      border: 1px dashed rgba(255, 255, 255, 0.16);
-      border-radius: 10px;
+      background: rgba(56, 189, 248, 0.07);
+      border: 1px solid rgba(56, 189, 248, 0.28);
+      border-radius: 12px;
       padding: 10px 12px;
       margin-bottom: 16px;
-      font-size: 13px;
+      font-size: 13.5px;
     }
     .upi-id {
       font-weight: 700;
-      color: #e2e8f0;
+      color: #f8fafc;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
     .copy-btn {
-      background: rgba(56, 189, 248, 0.16);
-      border: 1px solid rgba(56, 189, 248, 0.35);
-      color: #38bdf8;
+      background: #0284c7;
+      border: 1px solid #38bdf8;
+      color: #ffffff;
       border-radius: 8px;
-      padding: 5px 10px;
-      font-size: 12px;
-      font-weight: 700;
+      padding: 6px 12px;
+      font-size: 12.5px;
+      font-weight: 800;
       cursor: pointer;
       flex-shrink: 0;
     }
@@ -121,28 +140,38 @@
     }
     .apps-grid {
       display: grid;
-      grid-template-columns: repeat(3, 1fr);
+      grid-template-columns: repeat(2, 1fr);
       gap: 8px;
-      margin-bottom: 12px;
+      margin-bottom: 14px;
+      border-radius: 12px;
+      transition: box-shadow 0.3s ease;
+    }
+    .apps-grid.highlight {
+      box-shadow: 0 0 0 2px #10b981;
+      padding: 4px;
     }
     .app-btn {
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 10px 6px;
+      padding: 11px 8px;
       border-radius: 10px;
       background: rgba(255, 255, 255, 0.06);
-      border: 1px solid rgba(255, 255, 255, 0.12);
+      border: 1px solid rgba(255, 255, 255, 0.14);
       color: #f8fafc;
       text-decoration: none;
-      font-size: 12.5px;
+      font-size: 13px;
       font-weight: 700;
     }
     .hint {
-      font-size: 11.5px;
-      color: #64748b;
-      line-height: 1.45;
+      font-size: 12px;
+      color: #94a3b8;
+      line-height: 1.5;
       margin: 0;
+      background: rgba(255, 255, 255, 0.03);
+      border-radius: 10px;
+      padding: 10px 12px;
+      border: 1px solid rgba(255, 255, 255, 0.07);
     }
     .error-msg {
       color: #f87171;
@@ -153,13 +182,16 @@
 </head>
 <body>
   <div class="card">
-    <div class="brand">UPI Payment Link</div>
+    <div class="brand">UPI Payment</div>
     <h1 id="payeeName">Merchant Payment</h1>
     <div class="sub" id="invoiceNote">Proforma Invoice</div>
 
     <div class="amount-box">
       <div class="amount-label">Amount Payable</div>
-      <div class="amount-val" id="amountDisplay">₹0.00</div>
+      <div class="amount-row">
+        <div class="amount-val" id="amountDisplay">₹0.00</div>
+        <button type="button" class="copy-amt-btn" id="copyAmtBtn" hidden>Copy Amount</button>
+      </div>
     </div>
 
     <div class="upi-row">
@@ -169,13 +201,14 @@
 
     <div id="actionArea">
       <a class="btn-primary" id="anyUpiBtn" href="#">Open UPI App &amp; Pay</a>
-      <div class="apps-grid">
-        <a class="app-btn" id="gpayBtn" href="#">GPay</a>
+      <div class="apps-grid" id="appsGrid">
         <a class="app-btn" id="phonepeBtn" href="#">PhonePe</a>
+        <a class="app-btn" id="gpayBtn" href="#">GPay</a>
         <a class="app-btn" id="paytmBtn" href="#">Paytm</a>
+        <a class="app-btn" id="bhimBtn" href="#">BHIM</a>
       </div>
       <p class="hint" id="hintText">
-        Tap any button above to open your UPI app with amount pre-filled. On desktop, scan the QR code on the invoice using your mobile UPI app.
+        Tip: If your UPI app blocks direct links for amounts over ₹2,000, tap <strong>Copy UPI</strong> above and pay directly inside GPay / PhonePe / Paytm.
       </p>
     </div>
     <div id="errorBox" class="error-msg" hidden>Invalid or missing UPI payment details.</div>

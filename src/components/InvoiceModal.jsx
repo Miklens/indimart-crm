@@ -302,27 +302,31 @@ export default function InvoiceModal(props) {
   const grandTotal = Math.max(0, rawTotal + roundOff);
 
   const effectiveUpiId = String(compUpiId || c?.upiId || '').trim();
+  const upiMode = c?.upiMode || 'personal';
   const upiUri = useMemo(() => {
     if (!effectiveUpiId) return '';
     const cleanPa = effectiveUpiId.replace(/\s+/g, '');
     const cleanPn = String(compName || c?.name || 'Merchant').replace(/[^a-zA-Z0-9\s.&-]/g, '').trim() || 'Merchant';
+    if (upiMode === 'personal' && grandTotal > 2000) {
+      return `upi://pay?pa=${cleanPa}&pn=${encodeURIComponent(cleanPn)}&cu=INR`;
+    }
     const cleanTn = String(invNo || 'Invoice').replace(/[^a-zA-Z0-9\s-]/g, ' ').replace(/\s+/g, ' ').trim() || 'Invoice';
     const amPart = grandTotal > 0 ? `&am=${grandTotal.toFixed(2)}` : '';
     return `upi://pay?pa=${cleanPa}&pn=${encodeURIComponent(cleanPn)}${amPart}&cu=INR&tn=${encodeURIComponent(cleanTn)}`;
-  }, [effectiveUpiId, compName, c?.name, grandTotal, invNo]);
+  }, [effectiveUpiId, upiMode, compName, c?.name, grandTotal, invNo]);
 
   const upiPayPageUrl = useMemo(() => {
     if (!effectiveUpiId) return '';
     const cleanPa = effectiveUpiId.replace(/\s+/g, '');
     const cleanPn = String(compName || c?.name || 'Merchant').replace(/[^a-zA-Z0-9\s.&-]/g, '').trim() || 'Merchant';
     const cleanTn = String(invNo || 'Invoice').replace(/[^a-zA-Z0-9\s-]/g, ' ').replace(/\s+/g, ' ').trim() || 'Invoice';
-    const params = new URLSearchParams({ pa: cleanPa, pn: cleanPn, cu: 'INR', tn: cleanTn });
+    const params = new URLSearchParams({ pa: cleanPa, pn: cleanPn, cu: 'INR', tn: cleanTn, mode: upiMode });
     if (grandTotal > 0) params.set('am', grandTotal.toFixed(2));
     const origin = (typeof window !== 'undefined' && /^https?:/i.test(window.location.origin) && !/localhost|127\.0\.0\.1/i.test(window.location.origin))
       ? window.location.origin
       : 'https://indimart-crm.vercel.app';
     return `${origin}/pay.html?${params.toString()}`;
-  }, [effectiveUpiId, compName, c?.name, grandTotal, invNo]);
+  }, [effectiveUpiId, upiMode, compName, c?.name, grandTotal, invNo]);
 
   useEffect(() => {
     if (!upiUri || !showUpiQr) return;

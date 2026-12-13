@@ -315,6 +315,16 @@ export default function Settings() {
                 <input value={form.upiId || ''} onChange={e => setForm(f => ({ ...f, upiId: e.target.value.trim() }))} placeholder="e.g. Q12345678@ybl or business@hdfcbank" />
               </div>
               <div className="form-group">
+                <label>UPI Account Type</label>
+                <select value={form.upiMode || 'personal'} onChange={e => setForm(f => ({ ...f, upiMode: e.target.value }))}>
+                  <option value="personal">Personal UPI (Recommended for personal VPA)</option>
+                  <option value="merchant">Merchant / Business UPI</option>
+                </select>
+                <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)', marginTop: 4 }}>
+                  Personal UPI mode omits pre-filled amounts from UPI links/high-value QRs so GPay/PhonePe don&apos;t block B2B payments above ₹2,000.
+                </div>
+              </div>
+              <div className="form-group">
                 <label>Invoice Format</label>
                 <select value={form.invoiceFormat || 'standard'} onChange={e => setForm(f => ({ ...f, invoiceFormat: e.target.value }))}>
                   <option value="standard">Standard (e.g. IN101)</option>

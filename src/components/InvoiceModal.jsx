@@ -214,6 +214,7 @@ export default function InvoiceModal(props) {
   const [compIfsc, setCompIfsc] = useState(() => activeVersion?.companyIfsc || latest?.companyIfsc || c.ifsc || '');
   const [compUpiId, setCompUpiId] = useState(() => activeVersion?.companyUpiId ?? latest?.companyUpiId ?? c.upiId ?? '');
   const [showUpiQr, setShowUpiQr] = useState(() => Boolean(activeVersion?.showUpiQr ?? latest?.showUpiQr ?? true));
+  const [prefillQrAmount, setPrefillQrAmount] = useState(true);
   const [showBankDetails, setShowBankDetails] = useState(() => Boolean(activeVersion?.showBankDetails ?? latest?.showBankDetails ?? true));
   const [compVat, setCompVat] = useState(() => activeVersion?.companyVat || latest?.companyVat || c.vat || '');
   const [compCst, setCompCst] = useState(() => activeVersion?.companyCst || latest?.companyCst || c.cst || '');
@@ -307,13 +308,12 @@ export default function InvoiceModal(props) {
     if (!effectiveUpiId) return '';
     const cleanPa = effectiveUpiId.replace(/\s+/g, '');
     const cleanPn = String(compName || c?.name || 'Merchant').replace(/[^a-zA-Z0-9\s.&-]/g, '').trim() || 'Merchant';
-    if (upiMode !== 'merchant') {
+    if (!prefillQrAmount || grandTotal <= 0) {
       return `upi://pay?pa=${cleanPa}&pn=${encodeURIComponent(cleanPn)}&cu=INR`;
     }
     const cleanTn = String(invNo || 'Invoice').replace(/[^a-zA-Z0-9\s-]/g, ' ').replace(/\s+/g, ' ').trim() || 'Invoice';
-    const amPart = grandTotal > 0 ? `&am=${grandTotal.toFixed(2)}` : '';
-    return `upi://pay?pa=${cleanPa}&pn=${encodeURIComponent(cleanPn)}${amPart}&cu=INR&tn=${encodeURIComponent(cleanTn)}`;
-  }, [effectiveUpiId, upiMode, compName, c?.name, grandTotal, invNo]);
+    return `upi://pay?pa=${cleanPa}&pn=${encodeURIComponent(cleanPn)}&am=${grandTotal.toFixed(2)}&cu=INR&tn=${encodeURIComponent(cleanTn)}`;
+  }, [effectiveUpiId, prefillQrAmount, compName, c?.name, grandTotal, invNo]);
 
   const upiPayPageUrl = useMemo(() => {
     if (!effectiveUpiId) return '';
@@ -1064,6 +1064,16 @@ export default function InvoiceModal(props) {
             />
             <span>UPI QR</span>
           </label>
+          {showUpiQr && (
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: '0.78rem', fontWeight: 700, color: prefillQrAmount ? '#10b981' : 'var(--text-dim)', cursor: 'pointer', padding: '0.35rem 0.6rem', borderRadius: '0.5rem', border: '1px solid var(--glass-border)', background: 'var(--bg-input)' }} title="Pre-fill invoice amount inside QR code (uncheck if customer's app blocks P2P amounts)">
+              <input
+                type="checkbox"
+                checked={prefillQrAmount}
+                onChange={e => setPrefillQrAmount(e.target.checked)}
+              />
+              <span>QR Amount</span>
+            </label>
+          )}
           <button className="btn btn-secondary" onClick={() => setEditMode(e => !e)}
             title={editMode ? 'Click anywhere on the invoice to edit any text. Click Lock Edits when done.' : 'Makes every field on the invoice directly editable — click any text to change it'}
             style={{ background: editMode ? 'rgba(245,158,11,0.25)' : undefined, borderColor: editMode ? '#f59e0b' : undefined, color: editMode ? '#f59e0b' : undefined, fontWeight: editMode ? 700 : undefined }}>

@@ -57,7 +57,7 @@ export async function exportElementToPdf(element, {
     margin,
     filename,
     image: { type: 'jpeg', quality: 0.96 },
-    html2canvas: { scale: 2, useCORS: true, backgroundColor: resolvedBg, ...html2canvasOptions },
+    html2canvas: { scale: 2, useCORS: true, scrollX: 0, scrollY: 0, backgroundColor: resolvedBg, ...html2canvasOptions },
     jsPDF: { unit: 'mm', format: 'a4', orientation },
     pagebreak: { mode: ['avoid-all', 'css'] },
   }).from(element);

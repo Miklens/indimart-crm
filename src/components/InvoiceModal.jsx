@@ -402,43 +402,71 @@ export default function InvoiceModal(props) {
     orientation: 'portrait',
     margin: [6, 6, 6, 6],
     html2canvasOptions: {
-      width: 748,
-      windowWidth: 748,
+      width: 794,
+      windowWidth: 794,
       scrollX: 0,
       scrollY: 0,
-      onclone: (clonedDoc) => {
-        const root = clonedDoc.getElementById('printRoot');
-        if (root) {
-          root.style.width = '748px';
-          root.style.maxWidth = '748px';
-          root.style.margin = '0';
-          root.style.padding = '0';
-          root.style.maxHeight = 'none';
-          root.style.overflow = 'visible';
-          root.style.background = '#ffffff';
-          root.querySelectorAll('.no-print').forEach(el => el.remove());
-          const pages = root.querySelectorAll('#invoiceContent, #invoiceContentPage2');
-          pages.forEach((pg, idx) => {
-            pg.style.width = '100%';
-            pg.style.maxWidth = '748px';
-            pg.style.minHeight = 'auto';
-            pg.style.margin = '0';
-            pg.style.padding = '12px 14px';
-            pg.style.boxShadow = 'none';
-            pg.style.boxSizing = 'border-box';
-            pg.style.pageBreakAfter = idx < pages.length - 1 ? 'always' : 'auto';
-          });
-        }
-      },
     },
   });
 
-  const handleDownloadPdf = async () => {
+  const exportInvoicePdf = async (opts) => {
     const src = document.getElementById('printRoot');
-    if (!src) return;
+    if (!src) throw new Error('Invoice preview not found.');
+    const pages = src.querySelectorAll('#invoiceContent, #invoiceContentPage2');
+    const container = document.createElement('div');
+    container.style.position = 'absolute';
+    container.style.top = '0';
+    container.style.left = '0';
+    container.style.width = '794px';
+    container.style.background = '#ffffff';
+    container.style.color = '#000000';
+    container.style.zIndex = '-1';
+    container.style.pointerEvents = 'none';
+    container.style.margin = '0';
+    container.style.padding = '0';
+    container.style.overflow = 'visible';
+
+    const nodes = pages.length > 0 ? Array.from(pages) : [src];
+    nodes.forEach((pg, idx) => {
+      const clone = pg.cloneNode(true);
+      const srcFields = pg.querySelectorAll('input, textarea, select');
+      const cloneFields = clone.querySelectorAll('input, textarea, select');
+      srcFields.forEach((field, i) => {
+        const target = cloneFields[i];
+        if (!target) return;
+        if (field.tagName === 'SELECT') {
+          target.selectedIndex = field.selectedIndex;
+        } else {
+          target.value = field.value;
+          target.setAttribute('value', field.value);
+        }
+      });
+      clone.querySelectorAll('.no-print').forEach(el => el.remove());
+      clone.style.width = '100%';
+      clone.style.maxWidth = '794px';
+      clone.style.minHeight = 'auto';
+      clone.style.margin = '0';
+      clone.style.padding = '12px 14px';
+      clone.style.boxShadow = 'none';
+      clone.style.boxSizing = 'border-box';
+      clone.style.background = '#ffffff';
+      clone.style.pageBreakAfter = idx < nodes.length - 1 ? 'always' : 'auto';
+      container.appendChild(clone);
+    });
+
+    document.body.appendChild(container);
+    try {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return await exportElementToPdf(container, opts);
+    } finally {
+      container.remove();
+    }
+  };
+
+  const handleDownloadPdf = async () => {
     try {
       const safeFile = String(invNo || 'Invoice').replace(/[/\\?%*:|"<>]/g, '_');
-      await exportElementToPdf(src, buildPdfOptions(safeFile));
+      await exportInvoicePdf(buildPdfOptions(safeFile));
       showBanner(`📄 Invoice_${safeFile}.pdf downloaded!`, 'success');
     } catch (e) {
       showBanner('❌ PDF export failed: ' + (e?.message || 'Unknown error'), 'error');
@@ -446,11 +474,9 @@ export default function InvoiceModal(props) {
   };
 
   const handleSharePdf = async () => {
-    const src = document.getElementById('printRoot');
-    if (!src) return;
     try {
       const safeFile = String(invNo || 'Invoice').replace(/[/\\?%*:|"<>]/g, '_');
-      const blob = await exportElementToPdf(src, { ...buildPdfOptions(safeFile), returnBlob: true });
+      const blob = await exportInvoicePdf({ ...buildPdfOptions(safeFile), returnBlob: true });
       const res = await shareOrDownloadBlobFile(blob, `Invoice_${safeFile}.pdf`, `Invoice ${invNo || ''}`);
       if (res.shared) {
         showBanner(`📤 Invoice_${safeFile}.pdf shared!`, 'success');

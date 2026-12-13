@@ -331,7 +331,7 @@ export default function InvoiceModal(props) {
   useEffect(() => {
     if (!upiUri || !showUpiQr) return;
     let cancelled = false;
-    QRCode.toDataURL(upiUri, { width: 240, margin: 2, errorCorrectionLevel: 'M' })
+    QRCode.toDataURL(upiUri, { width: 320, margin: 2, errorCorrectionLevel: 'M' })
       .then(url => { if (!cancelled) setUpiQrUrl(url); })
       .catch(() => { if (!cancelled) setUpiQrUrl(''); });
     return () => { cancelled = true; };
@@ -435,7 +435,7 @@ export default function InvoiceModal(props) {
       items: rawItems,
       subtotal, totalQty, taxGroups, isInterstate,
       freight: freightNum, freightGst, roundOff, grandTotal,
-      showBankDetails, showUpiQr, effectiveUpiId, upiUri, upiPayPageUrl,
+      showBankDetails, showUpiQr, upiMode, effectiveUpiId, upiUri, upiPayPageUrl,
       logoSrc: c?.logo || '',
       sealSrc: c?.seal || '',
       paymentQrSrc: c?.paymentQr || '',
@@ -471,7 +471,9 @@ export default function InvoiceModal(props) {
       const snap = latestPdfDataRef.current || {};
       const safeFile = String(snap.invNo || 'Proforma_Invoice').replace(/[/\\?%*:|"<>]/g, '_');
       const filename = `Proforma_Invoice_${safeFile}.pdf`;
-      const shareText = `Hello ${snap.buyerName || 'Customer'}, please find attached Proforma Invoice ${snap.invNo || ''} for Rs.${Math.round(snap.grandTotal || 0).toLocaleString('en-IN')}.`;
+      const amtFormatted = (snap.grandTotal || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const upiPart = snap.effectiveUpiId ? ` | UPI: ${snap.effectiveUpiId} (or scan QR in PDF)` : '';
+      const shareText = `Proforma Invoice ${snap.invNo || ''} | Amount: ₹${amtFormatted}${upiPart}`;
       const blob = await generateVectorInvoicePdf();
       const res = await shareOrDownloadBlobFile(blob, filename, `Proforma Invoice ${snap.invNo || ''}`, shareText);
       if (res.shared) {
@@ -965,15 +967,19 @@ export default function InvoiceModal(props) {
                         </div>
                         {Boolean(showUpiQr && ((effectiveUpiId && upiQrUrl) || c?.paymentQr)) && (
                           <div style={{ textAlign: 'center', flexShrink: 0 }}>
-                            {upiUri ? (
-                              <a href={upiPayPageUrl || upiUri} target="_blank" rel="noreferrer" title="Scan QR or Tap for UPI Details" style={{ display: 'inline-block', textDecoration: 'none', color: 'inherit' }}>
-                                <img src={(effectiveUpiId && upiQrUrl) ? upiQrUrl : c.paymentQr} alt="UPI QR" style={{ width: 72, height: 72, objectFit: 'contain', display: 'block', border: '1px solid #cbd5e1', background: '#fff' }} />
-                                <div style={{ fontSize: '5pt', fontWeight: 'bold', marginTop: 1, color: '#0369a1', textDecoration: 'underline' }}>Scan QR or Tap for UPI Details</div>
+                            {upiMode === 'merchant' && upiUri ? (
+                              <a href={upiPayPageUrl || upiUri} target="_blank" rel="noreferrer" title="Tap / Scan to Pay" style={{ display: 'inline-block', textDecoration: 'none', color: 'inherit' }}>
+                                <div style={{ padding: 4, background: '#fff', border: '1px solid #cbd5e1', display: 'inline-block' }}>
+                                  <img src={(effectiveUpiId && upiQrUrl) ? upiQrUrl : c.paymentQr} alt="UPI QR" style={{ width: 86, height: 86, objectFit: 'contain', display: 'block', background: '#fff' }} />
+                                </div>
+                                <div style={{ fontSize: '5.5pt', fontWeight: 'bold', marginTop: 2, color: '#0369a1', textDecoration: 'underline' }}>Tap / Scan to Pay</div>
                               </a>
                             ) : (
                               <>
-                                <img src={c.paymentQr} alt="UPI QR" style={{ width: 72, height: 72, objectFit: 'contain', display: 'block', border: '1px solid #cbd5e1', background: '#fff' }} />
-                                <div style={{ fontSize: '5.5pt', fontWeight: 'bold', marginTop: 1 }}>Scan to Pay</div>
+                                <div style={{ padding: 4, background: '#fff', border: '1px solid #cbd5e1', display: 'inline-block' }}>
+                                  <img src={(effectiveUpiId && upiQrUrl) ? upiQrUrl : c.paymentQr} alt="UPI QR" style={{ width: 86, height: 86, objectFit: 'contain', display: 'block', background: '#fff' }} />
+                                </div>
+                                <div style={{ fontSize: '5.5pt', fontWeight: 'bold', marginTop: 2 }}>Scan QR to Pay</div>
                               </>
                             )}
                           </div>

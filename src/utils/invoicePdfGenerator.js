@@ -111,6 +111,7 @@ export async function generateProformaInvoicePdfBlob(data) {
     grandTotal = 0,
     showBankDetails = true,
     showUpiQr = true,
+    upiMode = 'personal',
     effectiveUpiId = '',
     upiUri = '',
     upiPayPageUrl = '',
@@ -523,39 +524,37 @@ export async function generateProformaInvoicePdfBlob(data) {
 
         let qrBottomY = curY + 3;
         if (showUpiQr && qrImg) {
-          const qrSize = 20;
-          const qrX = MID_X - qrSize - 2.5;
-          const qrY = curY + 2;
+          const qrSize = 23;
+          const pad = 1.1;
+          const qrX = MID_X - qrSize - 3;
+          const qrY = curY + 2.5;
+          doc.setFillColor(255, 255, 255);
           doc.setDrawColor(203, 213, 225);
           doc.setLineWidth(0.25);
-          doc.rect(qrX - 0.5, qrY - 0.5, qrSize + 1, qrSize + 1);
+          doc.rect(qrX - pad, qrY - pad, qrSize + pad * 2, qrSize + pad * 2, 'FD');
           doc.addImage(qrImg.dataUrl, 'PNG', qrX, qrY, qrSize, qrSize, undefined, 'FAST');
           doc.setDrawColor(0, 0, 0);
 
-          const labelY = qrY + qrSize + 2.8;
+          const labelY = qrY + qrSize + pad + 2.8;
           doc.setFont('helvetica', 'bold');
-          doc.setFontSize(5.2);
-          const tapUrl = upiPayPageUrl || upiUri;
+          doc.setFontSize(5.5);
+          const tapUrl = upiMode === 'merchant' ? (upiPayPageUrl || upiUri) : '';
           if (tapUrl) {
-            const l1 = 'Scan QR or Tap';
-            const l2 = 'for UPI Details';
-            const l2Y = labelY + 2.3;
+            const caption = 'Tap / Scan to Pay';
             doc.setTextColor(3, 105, 161);
-            doc.text(l1, qrX + qrSize / 2, labelY, { align: 'center' });
-            doc.text(l2, qrX + qrSize / 2, l2Y, { align: 'center' });
-            const capW = Math.max(doc.getTextWidth(l1), doc.getTextWidth(l2));
+            doc.text(caption, qrX + qrSize / 2, labelY, { align: 'center' });
+            const capW = doc.getTextWidth(caption);
             doc.setDrawColor(3, 105, 161);
             doc.setLineWidth(0.18);
-            doc.line(qrX + qrSize / 2 - capW / 2, l2Y + 0.5, qrX + qrSize / 2 + capW / 2, l2Y + 0.5);
+            doc.line(qrX + qrSize / 2 - capW / 2, labelY + 0.5, qrX + qrSize / 2 + capW / 2, labelY + 0.5);
             doc.setDrawColor(0, 0, 0);
             doc.setTextColor(0, 0, 0);
-            // Use standard https:// payment link so ALL PDF viewers (WhatsApp, Drive, Adobe, iOS) allow tapping
-            doc.link(qrX - 1, qrY - 1, qrSize + 2, qrSize + 8, { url: tapUrl });
-            qrBottomY = l2Y + 1.5;
+            doc.link(qrX - pad, qrY - pad, qrSize + pad * 2, qrSize + pad * 2 + 5, { url: tapUrl });
           } else {
-            doc.text('Scan to Pay', qrX + qrSize / 2, labelY, { align: 'center' });
-            qrBottomY = labelY + 1.5;
+            doc.setTextColor(0, 0, 0);
+            doc.text('Scan QR to Pay', qrX + qrSize / 2, labelY, { align: 'center' });
           }
+          qrBottomY = labelY + 1.8;
         }
 
         bankEndY = Math.max(by, qrBottomY);

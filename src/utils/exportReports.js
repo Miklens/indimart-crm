@@ -63,9 +63,9 @@ export async function exportElementToPdf(element, {
   const worker = html2pdf().set({
     margin,
     filename,
-    image: { type: 'jpeg', quality: 0.96 },
+    image: { type: 'jpeg', quality: 0.98 },
     html2canvas: { scale: 2, useCORS: true, scrollX: 0, scrollY: 0, backgroundColor: resolvedBg, ...html2canvasOptions },
-    jsPDF: { unit: 'mm', format: 'a4', orientation },
+    jsPDF: { unit: 'mm', format: 'a4', orientation, compress: true },
     pagebreak: { mode: ['avoid-all', 'css'] },
   }).from(element);
   if (returnBlob) {

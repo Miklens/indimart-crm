@@ -406,7 +406,7 @@ export default function InvoiceModal(props) {
     orientation: 'portrait',
     margin: [6, 6, 6, 6],
     html2canvasOptions: {
-      scale: 1.5,
+      scale: 3.5,
       windowWidth: 900,
       scrollX: 0,
       scrollY: 0,
@@ -454,7 +454,14 @@ export default function InvoiceModal(props) {
       container.appendChild(clone);
     });
 
-    return await exportElementToPdf(container, opts);
+    const resolvedOpts = {
+      ...opts,
+      html2canvasOptions: {
+        ...(opts?.html2canvasOptions || {}),
+        scale: nodes.length > 1 ? 2.5 : 3.5,
+      },
+    };
+    return await exportElementToPdf(container, resolvedOpts);
   };
 
   const handleDownloadPdf = async () => {

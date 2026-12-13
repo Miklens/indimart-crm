@@ -307,7 +307,7 @@ export default function InvoiceModal(props) {
     if (!effectiveUpiId) return '';
     const cleanPa = effectiveUpiId.replace(/\s+/g, '');
     const cleanPn = String(compName || c?.name || 'Merchant').replace(/[^a-zA-Z0-9\s.&-]/g, '').trim() || 'Merchant';
-    if (upiMode === 'personal' && grandTotal > 2000) {
+    if (upiMode !== 'merchant') {
       return `upi://pay?pa=${cleanPa}&pn=${encodeURIComponent(cleanPn)}&cu=INR`;
     }
     const cleanTn = String(invNo || 'Invoice').replace(/[^a-zA-Z0-9\s-]/g, ' ').replace(/\s+/g, ' ').trim() || 'Invoice';
@@ -966,9 +966,9 @@ export default function InvoiceModal(props) {
                         {Boolean(showUpiQr && ((effectiveUpiId && upiQrUrl) || c?.paymentQr)) && (
                           <div style={{ textAlign: 'center', flexShrink: 0 }}>
                             {upiUri ? (
-                              <a href={upiPayPageUrl || upiUri} target="_blank" rel="noreferrer" title="Tap to open UPI App & Pay" style={{ display: 'inline-block', textDecoration: 'none', color: 'inherit' }}>
+                              <a href={upiPayPageUrl || upiUri} target="_blank" rel="noreferrer" title="Scan QR or Tap for UPI Details" style={{ display: 'inline-block', textDecoration: 'none', color: 'inherit' }}>
                                 <img src={(effectiveUpiId && upiQrUrl) ? upiQrUrl : c.paymentQr} alt="UPI QR" style={{ width: 72, height: 72, objectFit: 'contain', display: 'block', border: '1px solid #cbd5e1', background: '#fff' }} />
-                                <div style={{ fontSize: '5.5pt', fontWeight: 'bold', marginTop: 1, color: '#0369a1', textDecoration: 'underline' }}>Tap / Scan to Pay</div>
+                                <div style={{ fontSize: '5pt', fontWeight: 'bold', marginTop: 1, color: '#0369a1', textDecoration: 'underline' }}>Scan QR or Tap for UPI Details</div>
                               </a>
                             ) : (
                               <>

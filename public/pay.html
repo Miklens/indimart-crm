@@ -21,11 +21,11 @@
     }
     .card {
       width: 100%;
-      max-width: 410px;
+      max-width: 420px;
       background: #0e172a;
       border: 1px solid rgba(255, 255, 255, 0.12);
       border-radius: 20px;
-      padding: 24px 20px;
+      padding: 22px 20px;
       box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
       text-align: center;
     }
@@ -40,7 +40,7 @@
       color: #34d399;
       font-size: 12px;
       font-weight: 700;
-      margin-bottom: 12px;
+      margin-bottom: 10px;
     }
     h1 {
       margin: 0 0 4px;
@@ -51,7 +51,7 @@
     .sub {
       font-size: 13px;
       color: #94a3b8;
-      margin-bottom: 16px;
+      margin-bottom: 14px;
       word-break: break-word;
       font-weight: 600;
     }
@@ -59,8 +59,8 @@
       background: rgba(255, 255, 255, 0.04);
       border: 1px solid rgba(255, 255, 255, 0.1);
       border-radius: 14px;
-      padding: 14px 14px 12px;
-      margin-bottom: 12px;
+      padding: 12px 14px;
+      margin-bottom: 14px;
     }
     .amount-label {
       font-size: 11px;
@@ -84,14 +84,76 @@
       line-height: 1.1;
     }
     .copy-amt-btn {
-      background: rgba(16, 185, 129, 0.16);
-      border: 1px solid rgba(16, 185, 129, 0.4);
-      color: #34d399;
+      background: rgba(56, 189, 248, 0.15);
+      border: 1px solid rgba(56, 189, 248, 0.4);
+      color: #38bdf8;
       border-radius: 8px;
-      padding: 5px 10px;
+      padding: 6px 11px;
       font-size: 12px;
       font-weight: 700;
       cursor: pointer;
+    }
+    .btn-primary {
+      display: block;
+      width: 100%;
+      padding: 14px 16px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, #10b981, #059669);
+      color: #ffffff;
+      font-weight: 800;
+      font-size: 14.5px;
+      text-decoration: none;
+      border: none;
+      cursor: pointer;
+      margin-bottom: 8px;
+      box-shadow: 0 8px 24px rgba(16, 185, 129, 0.3);
+      word-break: break-all;
+    }
+    .copy-feedback {
+      font-size: 12.5px;
+      color: #34d399;
+      font-weight: 700;
+      margin-bottom: 12px;
+      min-height: 18px;
+    }
+    .qr-card {
+      background: #ffffff;
+      border-radius: 14px;
+      padding: 12px;
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+      margin: 4px auto 14px;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
+    }
+    .qr-img {
+      width: 184px;
+      height: 184px;
+      display: block;
+    }
+    .qr-cap {
+      margin-top: 6px;
+      font-size: 11px;
+      font-weight: 700;
+      color: #334155;
+    }
+    .steps {
+      text-align: left;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 12px;
+      padding: 12px 14px;
+      margin: 0 0 12px;
+      font-size: 12.5px;
+      color: #cbd5e1;
+      line-height: 1.55;
+    }
+    .steps ol {
+      margin: 0;
+      padding-left: 18px;
+    }
+    .steps li + li {
+      margin-top: 4px;
     }
     .upi-row {
       display: flex;
@@ -102,7 +164,7 @@
       border: 1px solid rgba(56, 189, 248, 0.28);
       border-radius: 12px;
       padding: 10px 12px;
-      margin-bottom: 16px;
+      margin-bottom: 12px;
       font-size: 13.5px;
     }
     .upi-id {
@@ -123,26 +185,11 @@
       cursor: pointer;
       flex-shrink: 0;
     }
-    .btn-primary {
-      display: block;
-      width: 100%;
-      padding: 13px 16px;
-      border-radius: 12px;
-      background: linear-gradient(135deg, #10b981, #059669);
-      color: #ffffff;
-      font-weight: 800;
-      font-size: 15px;
-      text-decoration: none;
-      border: none;
-      cursor: pointer;
-      margin-bottom: 12px;
-      box-shadow: 0 8px 24px rgba(16, 185, 129, 0.3);
-    }
     .apps-grid {
       display: grid;
       grid-template-columns: repeat(2, 1fr);
       gap: 8px;
-      margin-bottom: 14px;
+      margin-bottom: 12px;
       border-radius: 12px;
       transition: box-shadow 0.3s ease;
     }
@@ -163,16 +210,6 @@
       font-size: 13px;
       font-weight: 700;
     }
-    .hint {
-      font-size: 12px;
-      color: #94a3b8;
-      line-height: 1.5;
-      margin: 0;
-      background: rgba(255, 255, 255, 0.03);
-      border-radius: 10px;
-      padding: 10px 12px;
-      border: 1px solid rgba(255, 255, 255, 0.07);
-    }
     .error-msg {
       color: #f87171;
       font-size: 13px;
@@ -182,7 +219,7 @@
 </head>
 <body>
   <div class="card">
-    <div class="brand">UPI Payment</div>
+    <div class="brand">UPI Payment Details</div>
     <h1 id="payeeName">Merchant Payment</h1>
     <div class="sub" id="invoiceNote">Proforma Invoice</div>
 
@@ -194,25 +231,44 @@
       </div>
     </div>
 
-    <div class="upi-row">
-      <span class="upi-id" id="upiIdText">—</span>
-      <button type="button" class="copy-btn" id="copyBtn">Copy UPI</button>
-    </div>
-
     <div id="actionArea">
-      <a class="btn-primary" id="anyUpiBtn" href="#">Open UPI App &amp; Pay</a>
-      <div class="apps-grid" id="appsGrid">
-        <a class="app-btn" id="phonepeBtn" href="#">PhonePe</a>
-        <a class="app-btn" id="gpayBtn" href="#">GPay</a>
-        <a class="app-btn" id="paytmBtn" href="#">Paytm</a>
-        <a class="app-btn" id="bhimBtn" href="#">BHIM</a>
+      <!-- Personal P2P Mode UI (Zero-error Copy + Scannable QR) -->
+      <div id="personalBox">
+        <button type="button" class="btn-primary" id="primaryCopyUpiBtn">Copy UPI ID</button>
+        <div class="copy-feedback" id="copyFeedback"></div>
+
+        <div class="qr-card" id="qrCard" hidden>
+          <img id="qrImg" class="qr-img" alt="UPI QR Code" />
+          <div class="qr-cap">Scan with PhonePe, GPay, Paytm or BHIM</div>
+        </div>
+
+        <div class="steps">
+          <ol>
+            <li>Tap <strong>Copy UPI ID</strong> above</li>
+            <li>Open <strong>PhonePe, GPay, Paytm, or BHIM</strong> &rarr; tap <strong>Pay UPI ID / Mobile Number</strong></li>
+            <li>Paste UPI ID and pay <strong id="stepAmount">the invoice amount</strong> (<span id="stepRef">Proforma Invoice</span>)</li>
+          </ol>
+        </div>
       </div>
-      <p class="hint" id="hintText">
-        Tip: If your UPI app blocks direct links for amounts over ₹2,000, tap <strong>Copy UPI</strong> above and pay directly inside GPay / PhonePe / Paytm.
-      </p>
+
+      <!-- Merchant UPI Mode UI (Gated behind mode=merchant) -->
+      <div id="merchantBox" hidden>
+        <div class="upi-row">
+          <span class="upi-id" id="upiIdText">—</span>
+          <button type="button" class="copy-btn" id="copyBtn">Copy UPI</button>
+        </div>
+        <a class="btn-primary" id="anyUpiBtn" href="#">Open UPI App &amp; Pay</a>
+        <div class="apps-grid" id="appsGrid">
+          <a class="app-btn" id="phonepeBtn" href="#">PhonePe</a>
+          <a class="app-btn" id="gpayBtn" href="#">GPay</a>
+          <a class="app-btn" id="paytmBtn" href="#">Paytm</a>
+          <a class="app-btn" id="bhimBtn" href="#">BHIM</a>
+        </div>
+      </div>
     </div>
     <div id="errorBox" class="error-msg" hidden>Invalid or missing UPI payment details.</div>
   </div>
+  <script src="/qrcode.min.js"></script>
   <script src="/pay.js"></script>
 </body>
 </html>

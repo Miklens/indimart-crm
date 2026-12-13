@@ -72,7 +72,7 @@
       ]
     },
     {
-      "source": "/pay.(html|js)",
+      "source": "/(pay\\.html|pay\\.js|qrcode\\.min\\.js)",
       "headers": [
         {
           "key": "Cache-Control",

@@ -532,26 +532,30 @@ export async function generateProformaInvoicePdfBlob(data) {
           doc.addImage(qrImg.dataUrl, 'PNG', qrX, qrY, qrSize, qrSize, undefined, 'FAST');
           doc.setDrawColor(0, 0, 0);
 
-          const labelY = qrY + qrSize + 3.2;
+          const labelY = qrY + qrSize + 2.8;
           doc.setFont('helvetica', 'bold');
-          doc.setFontSize(5.8);
+          doc.setFontSize(5.2);
           const tapUrl = upiPayPageUrl || upiUri;
-          const qrCaption = tapUrl ? 'Tap / Scan to Pay' : 'Scan to Pay';
           if (tapUrl) {
+            const l1 = 'Scan QR or Tap';
+            const l2 = 'for UPI Details';
+            const l2Y = labelY + 2.3;
             doc.setTextColor(3, 105, 161);
-            doc.text(qrCaption, qrX + qrSize / 2, labelY, { align: 'center' });
-            const capW = doc.getTextWidth(qrCaption);
+            doc.text(l1, qrX + qrSize / 2, labelY, { align: 'center' });
+            doc.text(l2, qrX + qrSize / 2, l2Y, { align: 'center' });
+            const capW = Math.max(doc.getTextWidth(l1), doc.getTextWidth(l2));
             doc.setDrawColor(3, 105, 161);
             doc.setLineWidth(0.18);
-            doc.line(qrX + qrSize / 2 - capW / 2, labelY + 0.5, qrX + qrSize / 2 + capW / 2, labelY + 0.5);
+            doc.line(qrX + qrSize / 2 - capW / 2, l2Y + 0.5, qrX + qrSize / 2 + capW / 2, l2Y + 0.5);
             doc.setDrawColor(0, 0, 0);
             doc.setTextColor(0, 0, 0);
             // Use standard https:// payment link so ALL PDF viewers (WhatsApp, Drive, Adobe, iOS) allow tapping
-            doc.link(qrX - 1, qrY - 1, qrSize + 2, qrSize + 6, { url: tapUrl });
+            doc.link(qrX - 1, qrY - 1, qrSize + 2, qrSize + 8, { url: tapUrl });
+            qrBottomY = l2Y + 1.5;
           } else {
-            doc.text(qrCaption, qrX + qrSize / 2, labelY, { align: 'center' });
+            doc.text('Scan to Pay', qrX + qrSize / 2, labelY, { align: 'center' });
+            qrBottomY = labelY + 1.5;
           }
-          qrBottomY = labelY + 1.5;
         }
 
         bankEndY = Math.max(by, qrBottomY);

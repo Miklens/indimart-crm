@@ -199,11 +199,15 @@ export default function SecuritySettings() {
   };
 
   const handleUpdateLockPolicy = async (patch) => {
-    await fsSaveMfaConfig(patch);
-    const finalMfa = { ...mfa, ...patch };
-    setMfa(finalMfa);
-    syncLocalSecurityPrefs(finalMfa, uid, device.deviceId);
-    showBanner('✅ Lock policy updated.', 'success');
+    try {
+      await fsSaveMfaConfig(patch);
+      const finalMfa = { ...mfa, ...patch };
+      setMfa(finalMfa);
+      syncLocalSecurityPrefs(finalMfa, uid, device.deviceId);
+      showBanner('✅ Lock policy updated.', 'success');
+    } catch (err) {
+      showBanner('❌ Failed to update lock policy: ' + (err?.message || 'Unknown error'), 'error');
+    }
   };
 
   const startTotpSetup = async () => {
@@ -454,21 +458,29 @@ export default function SecuritySettings() {
       await handleSendTestEmailOtp();
       return;
     }
-    await fsSaveMfaConfig({ emailOtpEnabled: false, requireOtpEveryLogin: false });
-    const logs = await fsRecordSecurityEvent(mfa, {
-      type: 'EMAIL_OTP_DISABLED',
-      deviceId: device.deviceId,
-      deviceLabel: device.label,
-      detail: 'Email OTP disabled',
-    });
-    setMfa(prev => ({ ...prev, emailOtpEnabled: false, requireOtpEveryLogin: false, securityLogs: logs }));
-    showBanner('Email OTP disabled.', 'info');
+    try {
+      await fsSaveMfaConfig({ emailOtpEnabled: false, requireOtpEveryLogin: false });
+      const logs = await fsRecordSecurityEvent(mfa, {
+        type: 'EMAIL_OTP_DISABLED',
+        deviceId: device.deviceId,
+        deviceLabel: device.label,
+        detail: 'Email OTP disabled',
+      });
+      setMfa(prev => ({ ...prev, emailOtpEnabled: false, requireOtpEveryLogin: false, securityLogs: logs }));
+      showBanner('Email OTP disabled.', 'info');
+    } catch (err) {
+      showBanner('❌ Failed to disable Email OTP: ' + (err?.message || 'Unknown error'), 'error');
+    }
   };
 
   const toggleRequireEveryLogin = async (val) => {
-    await fsSaveMfaConfig({ requireOtpEveryLogin: val });
-    setMfa(prev => ({ ...prev, requireOtpEveryLogin: val }));
-    showBanner(val ? '🔒 Email OTP will be required on EVERY login.' : 'Email OTP set to new/unrecognized devices only.', 'success');
+    try {
+      await fsSaveMfaConfig({ requireOtpEveryLogin: val });
+      setMfa(prev => ({ ...prev, requireOtpEveryLogin: val }));
+      showBanner(val ? '🔒 Email OTP will be required on EVERY login.' : 'Email OTP set to new/unrecognized devices only.', 'success');
+    } catch (err) {
+      showBanner('❌ Failed to update Email OTP policy: ' + (err?.message || 'Unknown error'), 'error');
+    }
   };
 
   const handleSaveAlertEmail = async () => {
@@ -589,28 +601,36 @@ export default function SecuritySettings() {
   };
 
   const handleRevokeDevice = async (devId) => {
-    const updated = await revokeTrustedDevice(mfa, devId);
-    const logs = await fsRecordSecurityEvent({ ...mfa, trustedDevices: updated }, {
-      type: 'DEVICE_REVOKED',
-      deviceId: devId,
-      deviceLabel: 'Revoked Device',
-      detail: `Device ${devId.slice(0, 8)}... removed from trusted list`,
-    });
-    setMfa(prev => ({ ...prev, trustedDevices: updated, securityLogs: logs }));
-    showBanner('🗑️ Device trust revoked.', 'info');
+    try {
+      const updated = await revokeTrustedDevice(mfa, devId);
+      const logs = await fsRecordSecurityEvent({ ...mfa, trustedDevices: updated }, {
+        type: 'DEVICE_REVOKED',
+        deviceId: devId,
+        deviceLabel: 'Revoked Device',
+        detail: `Device ${devId.slice(0, 8)}... removed from trusted list`,
+      });
+      setMfa(prev => ({ ...prev, trustedDevices: updated, securityLogs: logs }));
+      showBanner('🗑️ Device trust revoked.', 'info');
+    } catch (err) {
+      showBanner('❌ Failed to revoke device: ' + (err?.message || 'Unknown error'), 'error');
+    }
   };
 
   const handleRevokeAll = async () => {
     if (!window.confirm('Revoke ALL trusted devices? Every device (including this one) will require Email OTP verification on next login.')) return;
-    await revokeAllTrustedDevices();
-    const logs = await fsRecordSecurityEvent(mfa, {
-      type: 'ALL_DEVICES_REVOKED',
-      deviceId: device.deviceId,
-      deviceLabel: device.label,
-      detail: 'All trusted devices revoked',
-    });
-    setMfa(prev => ({ ...prev, trustedDevices: [], securityLogs: logs }));
-    showBanner('🔒 All trusted devices revoked.', 'success');
+    try {
+      await revokeAllTrustedDevices();
+      const logs = await fsRecordSecurityEvent(mfa, {
+        type: 'ALL_DEVICES_REVOKED',
+        deviceId: device.deviceId,
+        deviceLabel: device.label,
+        detail: 'All trusted devices revoked',
+      });
+      setMfa(prev => ({ ...prev, trustedDevices: [], securityLogs: logs }));
+      showBanner('🔒 All trusted devices revoked.', 'success');
+    } catch (err) {
+      showBanner('❌ Failed to revoke devices: ' + (err?.message || 'Unknown error'), 'error');
+    }
   };
 
   if (!fbEnabled) {

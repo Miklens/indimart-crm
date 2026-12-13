@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { Database, ArrowRight, CheckCircle, XCircle, FileText, Users, Package, MessageSquare, Settings, Flame } from 'lucide-react';
+import { Database, ArrowRight, CheckCircle, XCircle, FileText, Users, Package, MessageSquare, Settings, Flame, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { useModalBackHistory } from '../hooks/useModalBackHistory';
 import { fsMigrateAll } from '../services/firestoreService';
 import { gsPullAll } from '../services/gsBackupService';
 
@@ -37,6 +38,7 @@ export default function MigrationWizard({ onClose }) {
   const [migData, setMigData] = useState(null);
   const [progress, setProgress] = useState({ done: 0, total: 0, label: '' });
   const [errorMsg, setErrorMsg] = useState('');
+  useModalBackHistory(true, onClose, 'migration-wizard');
   const [result, setResult] = useState(null);
 
   const localData = {
@@ -94,16 +96,19 @@ export default function MigrationWizard({ onClose }) {
       <div className="modal-box" style={{ maxWidth: 560, width: '95vw', padding: 0 }} onClick={e => e.stopPropagation()}>
 
         {/* Header */}
-        <div style={{ padding: '1.5rem', background: 'linear-gradient(135deg, #0f172a, #1e3a5f)', borderRadius: '0.75rem 0.75rem 0 0', borderBottom: '1px solid rgba(16,185,129,0.2)' }}>
+        <div style={{ padding: '1.5rem', background: 'linear-gradient(135deg, #0f172a, #1e3a5f)', borderRadius: '0.75rem 0.75rem 0 0', borderBottom: '1px solid rgba(16,185,129,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
             <div style={{ width: 40, height: 40, borderRadius: '50%', background: 'linear-gradient(135deg,#f59e0b,#ef4444)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               <Flame size={20} color="#fff" />
             </div>
             <div>
               <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800, color: '#f1f5f9' }}>Migrate to Firebase</h3>
-              <p style={{ margin: 0, fontSize: '0.75rem', color: '#64748b' }}>One-time migration — your data moves to Firestore</p>
+              <p style={{ margin: 0, fontSize: '0.75rem', color: '#94a3b8' }}>One-time migration — your data moves to Firestore</p>
             </div>
           </div>
+          <button type="button" className="btn-icon" onClick={onClose} aria-label="Close migration wizard" style={{ color: '#94a3b8' }}>
+            <X size={18} />
+          </button>
         </div>
 
         <div style={{ padding: '1.5rem' }}>

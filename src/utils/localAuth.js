@@ -81,7 +81,8 @@ function getLockoutState() {
 
 function recordAuthFailure() {
   const state = getLockoutState();
-  const failures = state.failures + 1;
+  const baseFailures = (state.lockedUntil && Date.now() >= state.lockedUntil) ? 0 : (state.failures || 0);
+  const failures = baseFailures + 1;
   let lockedUntil = 0;
   if (failures >= MAX_FAILED_ATTEMPTS) {
     const exponent = Math.min(4, failures - MAX_FAILED_ATTEMPTS);

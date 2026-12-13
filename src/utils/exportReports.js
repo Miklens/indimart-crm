@@ -169,7 +169,7 @@ export async function exportExecutiveExcel({
   const dsWonAll = DATA_CONFIG.getWonStatusLabels();
   const dsProjectedRev = safeLeads
     .filter(l => !dsBilledIds.has(l.id) && !['Lost', 'Not Responding', 'Not Interested', 'Won'].includes(DATA_CONFIG.getSimpleStatusLabel(l.status)))
-    .reduce((s, l) => s + (l.orderValue || 0), 0);
+    .reduce((s, l) => s + (parseFloat(l.orderValue) || 0), 0);
 
   dsSection('📊  KEY PERFORMANCE INDICATORS', greenFill);
   dsColHead('KPI', 'Value', 'Notes');
@@ -258,7 +258,7 @@ export async function exportExecutiveExcel({
   if (dsPaidInv.length) {
     dsPaidInv.forEach(inv => {
       const v = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
-      const city = cleanCityName(inv.customerCity || inv.city, inv.customerState || inv.state);
+      const city = cleanCityName(v.customerCity || inv.customerCity || inv.city, v.customerState || inv.customerState || inv.state);
       dsCityRev[city] = (dsCityRev[city] || 0) + (parseFloat(v.totalAmount) || 0);
     });
   } else {
@@ -270,7 +270,7 @@ export async function exportExecutiveExcel({
   const dsTopCities = Object.entries(dsCityRev).sort((a, b) => b[1] - a[1]).slice(0, 10);
   const dsTotalCityRev = dsTopCities.reduce((s, [, v]) => s + v, 0);
   dsTopCities.forEach(([city, rev]) => {
-    dsDataRow(city, rev, dsTotalCityRev ? `${((rev / dsTotalCityRev) * 100).toFixed(1)}%` : '0%', r => {
+    dsDataRow(sanitizeSpreadsheetCell(city), rev, dsTotalCityRev ? `${((rev / dsTotalCityRev) * 100).toFixed(1)}%` : '0%', r => {
       r.getCell(2).numFmt = '"₹"#,##0';
     });
   });
@@ -296,25 +296,28 @@ export async function exportExecutiveExcel({
   dsSection('📈  MONTHLY REVENUE TREND', greenFill);
   dsColHead('Month', 'Received (₹)', 'Leads Added');
   const dsMonthly = {};
+  const extractMonthKey = (raw) => {
+    const dateStr = String(raw || '').trim();
+    if (/^\d{4}-\d{2}/.test(dateStr)) return dateStr.substring(0, 7);
+    if (/^\d{2}-\d{2}-\d{4}/.test(dateStr)) {
+      const parts = dateStr.split('-');
+      return `${parts[2]}-${parts[1]}`;
+    }
+    if (/^\d{2}\/\d{2}\/\d{4}/.test(dateStr)) {
+      const parts = dateStr.split('/');
+      return `${parts[2]}-${parts[1]}`;
+    }
+    return '';
+  };
   safeLeads.forEach(l => {
-    const month = (l.date || '').substring(0, 7);
+    const month = extractMonthKey(l.date);
     if (!month) return;
     if (!dsMonthly[month]) dsMonthly[month] = { revenue: 0, count: 0 };
     dsMonthly[month].count++;
   });
   dsPaidInv.forEach(inv => {
     const v = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
-    const dateStr = String(v.invoiceDate || inv.createdAt || '');
-    let month = '';
-    if (/^\d{4}-\d{2}/.test(dateStr)) {
-      month = dateStr.substring(0, 7);
-    } else if (/^\d{2}-\d{2}-\d{4}/.test(dateStr)) {
-      const parts = dateStr.split('-');
-      month = `${parts[2]}-${parts[1]}`;
-    } else if (/^\d{2}\/\d{2}\/\d{4}/.test(dateStr)) {
-      const parts = dateStr.split('/');
-      month = `${parts[2]}-${parts[1]}`;
-    }
+    const month = extractMonthKey(v.invoiceDate || inv.createdAt);
     if (!month) return;
     if (!dsMonthly[month]) dsMonthly[month] = { revenue: 0, count: 0 };
     dsMonthly[month].revenue += (parseFloat(v.receivedAmount) || 0);
@@ -423,8 +426,10 @@ export async function exportExecutiveExcel({
 
   // ── 3. Summary Sheet ────────────────────────────────────────────────────
   const ss = wb.addWorksheet('Summary');
-  const totalValue = safeLeads.reduce((s, l) => s + (l.orderValue || 0), 0);
-  const convRate = parseFloat(dsConvRate);
+  const totalValue = safeLeads.reduce((s, l) => s + (parseFloat(l.orderValue) || 0), 0);
+  const convRate = parseFloat(dsConvRate) || 0;
+  const pendingValidCount = Math.max(0, dsValidLeads - dsBilledIds.size);
+  const pendingPct = dsValidLeads > 0 ? Math.max(0, 100 - convRate).toFixed(1) : '0.0';
 
   ss.addRow(['Metric', 'Value', 'Percentage']);
   ss.getRow(1).eachCell(cell => {
@@ -436,7 +441,7 @@ export async function exportExecutiveExcel({
   ss.addRow(['Total Value', totalValue, '-']);
   ss.getRow(3).getCell(2).numFmt = '"₹"#,##0';
   ss.addRow(['Converted / Billed', dsBilledIds.size, `${convRate.toFixed(1)}% of Valid`]);
-  ss.addRow(['Pending (Valid, Unbilled)', dsValidLeads - dsBilledIds.size, `${(100 - convRate).toFixed(1)}% of Valid`]);
+  ss.addRow(['Pending (Valid, Unbilled)', pendingValidCount, `${pendingPct}% of Valid`]);
   ss.addRow([]);
   ss.addRow(['Status Breakdown', 'Count', 'Percentage']);
   ss.getRow(ss.lastRow.number).eachCell(cell => { cell.font = { bold: true }; });
@@ -484,10 +489,10 @@ export async function exportExecutiveExcel({
       const row = is.addRow([
         sanitizeSpreadsheetCell(inv.invoiceNumber),
         sanitizeSpreadsheetCell(latest.invoiceDate),
-        sanitizeSpreadsheetCell(inv.customerName),
-        sanitizeSpreadsheetCell(inv.customerContact),
-        sanitizeSpreadsheetCell(cleanCityName(inv.customerCity || inv.city, inv.customerState || inv.state)),
-        sanitizeSpreadsheetCell(inv.customerState),
+        sanitizeSpreadsheetCell(latest.customerName || inv.customerName),
+        sanitizeSpreadsheetCell(latest.customerContact || inv.customerContact),
+        sanitizeSpreadsheetCell(cleanCityName(latest.customerCity || inv.customerCity || inv.city, latest.customerState || inv.customerState || inv.state)),
+        sanitizeSpreadsheetCell(latest.customerState || inv.customerState),
         parseFloat(latest.totalAmount) || 0,
         parseFloat(latest.receivedAmount) || 0,
         sanitizeSpreadsheetCell(latest.paymentStatus || 'Pending'),

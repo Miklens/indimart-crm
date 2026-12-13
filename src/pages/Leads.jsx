@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { Plus, Search, Eye, FileText, Edit3, Trash2, MessageCircle, Filter, Upload, FolderPlus, Link, X, LayoutGrid, List, Phone } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
-import { DATA_CONFIG, normalizeDisplayDate, getWhatsAppLink, getTelLink, normalizeContact, PRODUCT_CATEGORIES, stripHtmlTags } from '../utils/dataConfig';
+import { DATA_CONFIG, normalizeDisplayDate, getWhatsAppLink, getTelLink, normalizeContact, PRODUCT_CATEGORIES, stripHtmlTags, getLocalYmd } from '../utils/dataConfig';
 import { findDuplicateLeadInList } from '../utils/deduplication';
 import { safeOpenExternalUrl } from '../utils/security';
 import { useModalBackHistory } from '../hooks/useModalBackHistory';
@@ -176,49 +176,60 @@ export default function Leads() {
   const handleImportCSV = (e) => {
     const file = e.target.files[0];
     if (!file) return;
+    const inputEl = e.target;
     const reader = new FileReader();
+    reader.onerror = () => {
+      showBanner('❌ Failed to read CSV file.', 'error');
+      inputEl.value = '';
+    };
     reader.onload = (ev) => {
-      // Handle both \r\n (Windows) and \n (Unix) line endings
-      const lines = ev.target.result.split(/\r?\n/).filter(Boolean);
-      const headers = parseCSVLine(lines[0]).map(h => h.replace(/"/g, '').trim().toLowerCase());
-      let imported = 0;
-      let merged = 0;
-      const workingList = [...leads];
-      lines.slice(1).forEach(line => {
-        const vals = parseCSVLine(line);
-        const row = {};
-        headers.forEach((h, i) => row[h] = (vals[i] || '').replace(/^"|"$/g, '').trim());
-        if (!row.customername && !row['customer name']) return;
-        const candidate = {
-          customerName: row.customername || row['customer name'] || '',
-          contact: row.contact || row.mobile || row.phone || '',
-          product: row.product || '',
-          city: row.city || '', state: row.state || '',
-          date: row.date || new Date().toISOString().split('T')[0],
-          status: row.status || 'New Enquiry',
-          source: row.source || 'Other',
-          orderValue: parseFloat(String(row.ordervalue || row['order value'] || row.value || 0).replace(/[^0-9.-]/g, '')) || 0,
-          remarks: row.remarks || row.notes || '',
-          followUpDate: row.followupdate || row['follow up date'] || '',
-          productList: [],
-          history: [{ status: 'New Enquiry', timestamp: Date.now() }],
-        };
-        const dupMatch = findDuplicateLeadInList(workingList, candidate);
-        addLead(candidate, { silentDupBanner: true });
-        if (dupMatch) {
-          merged++;
-        } else {
-          workingList.push(candidate);
-          imported++;
+      try {
+        const lines = String(ev.target.result || '').split(/\r?\n/).filter(Boolean);
+        if (lines.length < 2) {
+          showBanner('⚠️ CSV file is empty or missing data rows.', 'warning');
+          return;
         }
-      });
-      showBanner(
-        merged > 0
-          ? `✅ Imported ${imported} new lead(s) & merged ${merged} duplicate(s) from CSV`
-          : `✅ Imported ${imported} leads from CSV`,
-        'success'
-      );
-      e.target.value = '';
+        const headers = parseCSVLine(lines[0]).map(h => h.replace(/"/g, '').trim().toLowerCase());
+        let imported = 0;
+        let merged = 0;
+        const workingList = [...leads];
+        lines.slice(1).forEach(line => {
+          const vals = parseCSVLine(line);
+          const row = {};
+          headers.forEach((h, i) => row[h] = (vals[i] || '').replace(/^"|"$/g, '').trim());
+          if (!row.customername && !row['customer name']) return;
+          const candidate = {
+            customerName: row.customername || row['customer name'] || '',
+            contact: row.contact || row.mobile || row.phone || '',
+            product: row.product || '',
+            city: row.city || '', state: row.state || '',
+            date: row.date || getLocalYmd(),
+            status: row.status || 'New Enquiry',
+            source: row.source || 'Other',
+            orderValue: parseFloat(String(row.ordervalue || row['order value'] || row.value || 0).replace(/[^0-9.-]/g, '')) || 0,
+            remarks: row.remarks || row.notes || '',
+            followUpDate: row.followupdate || row['follow up date'] || '',
+            productList: [],
+            history: [{ status: 'New Enquiry', timestamp: Date.now() }],
+          };
+          const dupMatch = findDuplicateLeadInList(workingList, candidate);
+          addLead(candidate, { silentDupBanner: true });
+          if (dupMatch) {
+            merged++;
+          } else {
+            workingList.push(candidate);
+            imported++;
+          }
+        });
+        showBanner(
+          merged > 0
+            ? `✅ Imported ${imported} new lead(s) & merged ${merged} duplicate(s) from CSV`
+            : `✅ Imported ${imported} leads from CSV`,
+          'success'
+        );
+      } finally {
+        inputEl.value = '';
+      }
     };
     reader.readAsText(file);
   };
@@ -731,7 +742,7 @@ export default function Leads() {
                     <td style={{ minWidth: 120 }}>
                       <input type="date" className="table-inline-input" value={lead.followUpDate || ''}
                         onChange={e => updateLead(lead.id, { followUpDate: e.target.value })}
-                        style={{ fontSize: '0.75rem', color: lead.followUpDate && lead.followUpDate < new Date().toISOString().split('T')[0] ? '#ef4444' : undefined, fontWeight: 600 }} />
+                        style={{ fontSize: '0.75rem', color: lead.followUpDate && lead.followUpDate < getLocalYmd() ? '#ef4444' : undefined, fontWeight: 600 }} />
                     </td>
                     <td style={{ minWidth: 165, maxWidth: 240 }}>
                       <input className="table-inline-input"
@@ -739,11 +750,22 @@ export default function Leads() {
                         defaultValue={stripHtmlTags(lead.remarks) || ''}
                         title={stripHtmlTags(lead.remarks) || ''}
                         placeholder="Remarks..."
-                        onBlur={e => { if (e.target.value !== (lead.remarks || '')) updateLead(lead.id, { remarks: e.target.value }); }} />
+                        onBlur={e => {
+                          const prevClean = stripHtmlTags(lead.remarks || '');
+                          if (e.target.value !== prevClean) updateLead(lead.id, { remarks: e.target.value });
+                        }} />
                     </td>
                     <td>
                       <div style={{ display: 'flex', gap: 3, justifyContent: 'center' }}>
-                        <button className="btn-icon" style={{ color: '#25d366' }} title="WhatsApp" onClick={() => safeOpenExternalUrl(getWhatsAppLink(lead.contact))}>
+                        <button
+                          className="btn-icon"
+                          style={{ color: '#25d366', opacity: lead.contact ? 1 : 0.35 }}
+                          title={lead.contact ? 'WhatsApp' : 'No contact number'}
+                          onClick={() => {
+                            if (!lead.contact) { showBanner('⚠️ No contact number on this lead.', 'warning'); return; }
+                            safeOpenExternalUrl(getWhatsAppLink(lead.contact));
+                          }}
+                        >
                           <MessageCircle size={15} />
                         </button>
                         <button className="btn-icon" style={{ color: '#38bdf8' }} title="View Details" onClick={() => setDetailsLeadId(lead.id)}>
@@ -789,11 +811,11 @@ export default function Leads() {
                           <span style={{ color: 'var(--primary)' }}>{lead.id}</span>
                           <span>₹{(lead.orderValue || 0).toLocaleString()}</span>
                         </div>
-                        <div style={{ fontWeight: 700, fontSize: '0.9rem' }}>{lead.customerName}</div>
-                        <div style={{ color: 'var(--text-dim)', fontSize: '0.75rem' }}>{lead.product}</div>
+                        <div style={{ fontWeight: 700, fontSize: '0.9rem' }}>{stripHtmlTags(lead.customerName)}</div>
+                        <div style={{ color: 'var(--text-dim)', fontSize: '0.75rem' }}>{stripHtmlTags(lead.product)}</div>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4, paddingTop: 4, borderTop: '1px solid var(--glass-border)', fontSize: '0.7rem', color: 'var(--text-dim)' }}>
                           <span>{normalizeDisplayDate(lead.date)}</span>
-                          <span>{lead.city || 'Direct'}</span>
+                          <span>{stripHtmlTags(lead.city) || 'Direct'}</span>
                         </div>
                       </div>
                     ))}

@@ -270,7 +270,18 @@ export function AppProvider({ children, authUser }) {
 
   // ── Firebase real-time listeners (strictly gated on authUser) ─────────────
   useEffect(() => {
-    if (!fbEnabled || !authUser) return;
+    if (!fbEnabled || !authUser) {
+      setLeads([]);
+      setProducts([]);
+      setInvoiceHistory([]);
+      setGsUrl('');
+      setGsApiSecret('');
+      setLeadsLoaded(false);
+      setInvoicesLoaded(false);
+      setCatalogLoaded(false);
+      mirroredSnapshotRef.current = '';
+      return;
+    }
     try { initFirebaseIfConfigured(); } catch (e) { console.error('Firebase init:', e); return; }
 
     // Leads listener
@@ -436,7 +447,7 @@ export function AppProvider({ children, authUser }) {
       }
       
       const statusDiff = newStatus !== l.status;
-      const amountDiff = l.paymentReceivedAmount !== totalReceived;
+      const amountDiff = (Number(l.paymentReceivedAmount) || 0) !== totalReceived;
       const statusPayDiff = l.paymentStatus !== paymentStatus;
       
       if (statusDiff || amountDiff || statusPayDiff) {
@@ -474,59 +485,56 @@ export function AppProvider({ children, authUser }) {
 
   // ── Lead operations ───────────────────────────────────────────────────────
   const addLead = useCallback((leadData, options = {}) => {
-    let mergedTargetId = null;
-    setLeads(prev => {
-      const candidate = {
-        ...leadData,
-        contact: normalizeContact(leadData.contact || '') || String(leadData.contact || '').trim(),
-        orderValue: parseFloat(leadData.orderValue) || 0,
-        timestamp: leadData.timestamp || Date.now(),
-      };
+    const candidate = {
+      ...leadData,
+      contact: normalizeContact(leadData.contact || '') || String(leadData.contact || '').trim(),
+      orderValue: parseFloat(leadData.orderValue) || 0,
+      timestamp: leadData.timestamp || Date.now(),
+    };
 
-      const dup = options.allowDuplicate
-        ? null
-        : findDuplicateLeadInList(prev, candidate, { allowReorder: !options.forceDedup });
+    const dup = options.allowDuplicate
+      ? null
+      : findDuplicateLeadInList(leads, candidate, { allowReorder: !options.forceDedup });
 
-      if (dup) {
-        mergedTargetId = dup.id;
-        const enriched = mergeLeadEnrichment(dup, candidate);
+    if (dup) {
+      const enriched = mergeLeadEnrichment(dup, candidate);
+      setLeads(prev => {
         const updated = prev.map(l => (l.id === dup.id ? enriched : l));
         persist('indimart_leads', updated);
-        if (fbEnabled) fsSetLead(enriched).catch(console.error);
         return updated;
+      });
+      if (fbEnabled) fsSetLead(enriched).catch(console.error);
+      if (!options.silentDupBanner) {
+        showBanner(`ℹ️ Duplicate prevented — merged into existing lead ${dup.id}`, 'info');
       }
+      return { mergedLeadId: dup.id };
+    }
 
-      // Use ref-based counter to avoid ID collisions with concurrent Firestore listener updates.
-      // Falls back to scanning prev state as a safety net for the first call before ref is seeded.
-      const maxFromPrev = prev.filter(l => l.id?.startsWith('IM'))
-        .map(l => parseInt(l.id.replace('IM', ''))).filter(n => !isNaN(n)).sort((a, b) => b - a)[0] || 0;
-      if (maxFromPrev + 1 > nextLeadNumRef.current) nextLeadNumRef.current = maxFromPrev + 1;
-      const idNum = nextLeadNumRef.current++;
-      const resolvedStatus = leadData.status || 'New Enquiry';
-      const newLead = {
-        paymentStatus: 'Pending', paymentReceivedAmount: 0, transactionId: '',
-        dispatchDate: '', dispatchMethod: '', trackingId: '', materialReachedDate: '',
-        customerFeedback: '', customerRating: '',
-        ...leadData,
-        contact: normalizeContact(leadData.contact || ''),
-        id: 'IM' + idNum.toString().padStart(3, '0'),
-        status: resolvedStatus,
-        orderValue: parseFloat(leadData.orderValue) || 0,
-        timestamp: Date.now(),
-        history: leadData.history?.length ? leadData.history : [{ status: resolvedStatus, timestamp: Date.now(), note: 'Lead created' }],
-      };
+    const maxFromState = leads.filter(l => l.id?.startsWith('IM'))
+      .map(l => parseInt(l.id.replace('IM', ''))).filter(n => !isNaN(n)).sort((a, b) => b - a)[0] || 0;
+    if (maxFromState + 1 > nextLeadNumRef.current) nextLeadNumRef.current = maxFromState + 1;
+    const idNum = nextLeadNumRef.current++;
+    const resolvedStatus = leadData.status || 'New Enquiry';
+    const newLead = {
+      paymentStatus: 'Pending', paymentReceivedAmount: 0, transactionId: '',
+      dispatchDate: '', dispatchMethod: '', trackingId: '', materialReachedDate: '',
+      customerFeedback: '', customerRating: '',
+      ...leadData,
+      contact: normalizeContact(leadData.contact || ''),
+      id: 'IM' + idNum.toString().padStart(3, '0'),
+      status: resolvedStatus,
+      orderValue: parseFloat(leadData.orderValue) || 0,
+      timestamp: Date.now(),
+      history: leadData.history?.length ? leadData.history : [{ status: resolvedStatus, timestamp: Date.now(), note: 'Lead created' }],
+    };
+    setLeads(prev => {
       const updated = [...prev, newLead];
       persist('indimart_leads', updated);
-      if (fbEnabled) fsSetLead(newLead).catch(console.error);
       return updated;
     });
-    if (mergedTargetId && !options.silentDupBanner) {
-      queueMicrotask(() => {
-        showBanner(`ℹ️ Duplicate prevented — merged into existing lead ${mergedTargetId}`, 'info');
-      });
-    }
-    return { mergedLeadId: mergedTargetId };
-  }, [persist, fbEnabled, showBanner]);
+    if (fbEnabled) fsSetLead(newLead).catch(console.error);
+    return { mergedLeadId: null };
+  }, [leads, persist, fbEnabled, showBanner]);
 
   const updateLead = useCallback((id, updates) => {
     // Normalize contact if being updated; mark manualStatus when status is explicitly edited
@@ -939,18 +947,18 @@ export function AppProvider({ children, authUser }) {
           versions,
           latestVersion: versions.length,
           updatedAt: new Date().toISOString(),
-          customerName: latest.customerName || inv.customerName || '',
-          customerContact: latest.customerContact || inv.customerContact || '',
-          customerGst: latest.customerGst || inv.customerGst || '',
-          customerCity: latest.customerCity || inv.customerCity || '',
-          customerState: latest.customerState || inv.customerState || '',
-          consigneeName: latest.consigneeName || '',
-          consigneeAddr: latest.consigneeAddr || '',
-          consigneeState: latest.consigneeState || '',
-          consigneeMob: latest.consigneeMob || '',
-          consigneeGst: latest.consigneeGst || '',
-          invoiceDate: latest.invoiceDate || inv.invoiceDate || '',
-          items: latest.items || [],
+          customerName: latest.customerName ?? inv.customerName ?? '',
+          customerContact: latest.customerContact ?? inv.customerContact ?? '',
+          customerGst: latest.customerGst ?? inv.customerGst ?? '',
+          customerCity: latest.customerCity ?? inv.customerCity ?? '',
+          customerState: latest.customerState ?? inv.customerState ?? '',
+          consigneeName: latest.consigneeName ?? '',
+          consigneeAddr: latest.consigneeAddr ?? '',
+          consigneeState: latest.consigneeState ?? '',
+          consigneeMob: latest.consigneeMob ?? '',
+          consigneeGst: latest.consigneeGst ?? '',
+          invoiceDate: latest.invoiceDate ?? inv.invoiceDate ?? '',
+          items: latest.items ?? [],
           totalAmount: parseFloat(latest.totalAmount) || 0,
           otherCharges: parseFloat(latest.otherCharges) || 0,
           roundOff: parseFloat(latest.roundOff) || 0,
@@ -1148,7 +1156,7 @@ export function AppProvider({ children, authUser }) {
     // Resolve start number override (for new financial year)
     const startOverride = parseInt(companySettings.invoiceStartNumber) || null;
     const buildNumber = (maxNum) => {
-      const nextNumber = startOverride || (maxNum + 1);
+      const nextNumber = startOverride ? Math.max(startOverride, maxNum + 1) : (maxNum + 1);
       if (invoiceFormat === 'custom' && invoicePrefix) {
         return `${invoicePrefix}/${resolveFY()}/IN${nextNumber}`;
       }
@@ -1242,9 +1250,11 @@ export function AppProvider({ children, authUser }) {
     if (Array.isArray(data.messageTemplates)) {
       setMessageTemplates(data.messageTemplates);
     }
-    if (Array.isArray(data.invoiceHistory)) {
-      const mapped = sanitizeInvoiceNumbers(data.invoiceHistory);
-      setInvoiceHistory(mapped);
+    const mappedInvoices = Array.isArray(data.invoiceHistory)
+      ? sanitizeInvoiceNumbers(data.invoiceHistory)
+      : null;
+    if (mappedInvoices) {
+      setInvoiceHistory(mappedInvoices);
     }
     if (typeof data.gsUrl === 'string' && (!data.gsUrl || isValidAppsScriptUrl(data.gsUrl))) {
       setGsUrl(data.gsUrl);
@@ -1272,8 +1282,8 @@ export function AppProvider({ children, authUser }) {
             if (t && t.id) await fsSetTemplate(t);
           }
         }
-        if (Array.isArray(data.invoiceHistory)) {
-          for (const inv of data.invoiceHistory) {
+        if (mappedInvoices) {
+          for (const inv of mappedInvoices) {
             if (inv && inv.invoiceNumber) await fsSetInvoice(inv);
           }
         }

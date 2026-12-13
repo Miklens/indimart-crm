@@ -104,7 +104,12 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut, onLock }) {
 
   // ── Browser / System Navigation Integration (Hardware Back Button & Swipe Gesture) ──
   useEffect(() => {
-    if (!window.history.state) {
+    const params = new URLSearchParams(window.location.search);
+    const secParam = params.get('section');
+    if (secParam && PAGES[secParam]) {
+      setCurrentSection(secParam);
+      window.history.replaceState({ section: secParam, isRoot: true }, '');
+    } else if (!window.history.state) {
       window.history.replaceState({ section: 'dashboard', isRoot: true }, '');
     }
 
@@ -189,6 +194,7 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut, onLock }) {
       setSearchOpen(true);
     } else {
       setSearchOpen(false);
+      if (window.history.state?.overlay === 'search') window.history.back();
     }
   }, []);
 
@@ -198,6 +204,7 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut, onLock }) {
       setCustomer360(cust);
     } else {
       setCustomer360(null);
+      if (window.history.state?.overlay === 'customer360') window.history.back();
     }
   };
 
@@ -207,6 +214,7 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut, onLock }) {
       setDrawerOpen(true);
     } else {
       setDrawerOpen(false);
+      if (window.history.state?.overlay === 'drawer') window.history.back();
     }
   };
 
@@ -301,6 +309,7 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut, onLock }) {
       openCustomer360: openCustomer360WithHistory,
       openLead,
       openInvoice,
+      navigateToSection,
       pendingLeadId,
       clearPendingLeadId,
       pendingInvoiceNo,
@@ -316,14 +325,14 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut, onLock }) {
       onTouchEnd={(e) => {
         if (drawerOpen && drawerTouchStartXRef.current !== null && e.changedTouches.length === 1) {
           const dx = e.changedTouches[0].clientX - drawerTouchStartXRef.current;
-          if (dx < -60) setDrawerOpen(false);
+          if (dx < -60) openDrawerWithHistory(false);
         }
         drawerTouchStartXRef.current = null;
       }}
     >
       <Sidebar
         mobileOpen={drawerOpen}
-        onMobileClose={() => setDrawerOpen(false)}
+        onMobileClose={() => openDrawerWithHistory(false)}
         theme={theme}
         onThemeToggle={onThemeToggle}
         onSignOut={onSignOut}
@@ -331,7 +340,7 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut, onLock }) {
       />
 
       {drawerOpen && (
-        <div className="sidebar-overlay" onClick={() => setDrawerOpen(false)} />
+        <div className="sidebar-overlay" onClick={() => openDrawerWithHistory(false)} />
       )}
 
       <main

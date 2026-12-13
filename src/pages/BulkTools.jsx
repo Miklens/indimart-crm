@@ -264,7 +264,7 @@ export default function BulkTools() {
   };
   const selectAll = () => setSelected(new Set(filtered.map(l => l.id)));
   const clearAll = () => setSelected(new Set());
-  const selectByStatus = (status) => setSelected(new Set(leads.filter(l => l.status === status).map(l => l.id)));
+  const selectBySimpleStatus = (simpleLabel) => setSelected(new Set(leads.filter(l => DATA_CONFIG.getSimpleStatusLabel(l.status) === simpleLabel).map(l => l.id)));
 
   const bulkUpdateStatus = () => {
     if (!newStatus || !selected.size) return;
@@ -408,7 +408,7 @@ export default function BulkTools() {
 
       {/* Quick action buttons */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '0.75rem', marginBottom: '1.25rem' }}>
-        <button className="btn btn-primary" onClick={() => { if (!selected.size) { alert('Select leads first'); return; } setMsgModal(true); }}><MessageCircle size={14} /> Send Messages ({selected.size})</button>
+        <button className="btn btn-primary" onClick={() => { if (!selected.size) { showBanner('⚠️ Select leads first.', 'warning'); return; } setMsgModal(true); }}><MessageCircle size={14} /> Send Messages ({selected.size})</button>
         <button className="btn btn-danger" onClick={bulkDeleteLeads} disabled={!selected.size} style={{ background: '#ef4444', color: '#fff', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem' }}>🗑️ Delete Selected ({selected.size})</button>
       </div>
 
@@ -550,8 +550,8 @@ export default function BulkTools() {
           ))}
         </select>
         <button className="btn btn-secondary" onClick={selectAll}>Select All ({filtered.length})</button>
-        <button className="btn btn-secondary" onClick={() => selectByStatus(DATA_CONFIG.resolveStatusFromSimple('Won'))}>Select Won</button>
-        <button className="btn btn-secondary" onClick={() => selectByStatus(DATA_CONFIG.resolveStatusFromSimple('Quoted'))}>Select Quoted</button>
+        <button className="btn btn-secondary" onClick={() => selectBySimpleStatus('Won')}>Select Won</button>
+        <button className="btn btn-secondary" onClick={() => selectBySimpleStatus('Quoted')}>Select Quoted</button>
         <button className="btn btn-secondary" onClick={clearAll} style={{ color: '#ef4444' }}>✕ Clear</button>
       </div>
 
@@ -559,7 +559,7 @@ export default function BulkTools() {
         <table>
           <thead>
             <tr>
-              <th style={{ width: 40 }}><input type="checkbox" checked={selected.size === filtered.length && filtered.length > 0} onChange={e => e.target.checked ? selectAll() : clearAll()} style={{ accentColor: 'var(--primary)' }} /></th>
+              <th style={{ width: 40 }}><input type="checkbox" checked={filtered.length > 0 && filtered.every(l => selected.has(l.id))} onChange={e => e.target.checked ? selectAll() : clearAll()} style={{ accentColor: 'var(--primary)' }} /></th>
               <th>Lead ID</th><th>Customer</th><th>Contact</th><th>Status</th><th>Value</th>
             </tr>
           </thead>

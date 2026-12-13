@@ -41,6 +41,22 @@ export default function LoginPage({ onLogin }) {
     e.preventDefault();
     setError('');
 
+    if (fbAvailable && fbMfaResolver) {
+      setLoading(true);
+      try {
+        const totpHint = fbMfaResolver.hints?.find(h => h.factorId === 'totp') || fbMfaResolver.hints?.[0];
+        const user = await completeFirebaseTotpMfa(fbMfaResolver, totpHint?.uid, fbMfaCode);
+        setFbMfaResolver(null);
+        setFbMfaCode('');
+        onLogin(user);
+      } catch (err) {
+        setError(friendlyFb(err.code));
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
     const cleanUser = username.trim();
     if (!cleanUser) {
       setError(fbAvailable ? 'Enter your authorized email.' : 'Enter your username.');
@@ -52,21 +68,6 @@ export default function LoginPage({ onLogin }) {
     }
 
     if (fbAvailable) {
-      if (fbMfaResolver) {
-        setLoading(true);
-        try {
-          const totpHint = fbMfaResolver.hints?.find(h => h.factorId === 'totp') || fbMfaResolver.hints?.[0];
-          const user = await completeFirebaseTotpMfa(fbMfaResolver, totpHint?.uid, fbMfaCode);
-          setFbMfaResolver(null);
-          setFbMfaCode('');
-          onLogin(user);
-        } catch (err) {
-          setError(friendlyFb(err.code));
-        } finally {
-          setLoading(false);
-        }
-        return;
-      }
       if (!cleanUser.includes('@')) {
         setError('Please sign in with your Firebase account email.');
         return;
@@ -172,7 +173,8 @@ export default function LoginPage({ onLogin }) {
                   value={password}
                   onChange={e => setPassword(e.target.value)}
                   placeholder="••••••••"
-                  required
+                  required={!fbMfaResolver}
+                  disabled={Boolean(fbMfaResolver)}
                   autoComplete={needsLocalSetup ? 'new-password' : 'current-password'}
                   style={{ flex: 1, borderRadius: '0.5rem 0 0 0.5rem', borderRight: 'none' }}
                 />

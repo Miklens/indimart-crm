@@ -222,14 +222,20 @@ export default function Settings() {
       e.target.value = '';
       return;
     }
+    const inputEl = e.target;
     const reader = new FileReader();
+    reader.onerror = () => {
+      showBanner('❌ Failed to read backup file.', 'error');
+      inputEl.value = '';
+    };
     reader.onload = async (ev) => {
       try {
         const data = JSON.parse(ev.target.result);
         await importCompleteData(data);
-        e.target.value = '';
       } catch (err) {
         showBanner('❌ Failed to parse backup file: ' + err.message, 'error');
+      } finally {
+        inputEl.value = '';
       }
     };
     reader.readAsText(file);
@@ -365,7 +371,13 @@ export default function Settings() {
                 {(() => {
                   const fmt = form.invoiceFormat || 'standard';
                   const prefix = (form.invoicePrefix || '').trim();
-                  const startNum = parseInt(form.invoiceStartNumber) || 101;
+                  const startOverride = parseInt(form.invoiceStartNumber) || null;
+                  const maxExisting = invoiceHistory.reduce((max, inv) => {
+                    const m = String(inv.invoiceNumber || '').match(/IN(\d+)$/i) || String(inv.invoiceNumber || '').match(/(\d+)$/);
+                    const n = m ? parseInt(m[1], 10) : 0;
+                    return n > max ? n : max;
+                  }, 100);
+                  const startNum = startOverride ? Math.max(startOverride, maxExisting + 1) : (maxExisting + 1);
                   if (fmt === 'custom' && prefix) {
                     let fy = form.invoiceFinYear && form.invoiceFinYear !== 'auto' ? form.invoiceFinYear : null;
                     if (!fy) {
@@ -431,8 +443,11 @@ export default function Settings() {
                 className="btn btn-secondary"
                 style={{ fontSize: '0.72rem', padding: '0.25rem 0.6rem', minHeight: 28 }}
                 onClick={() => {
-                  navigator.clipboard.writeText(activeConfig.projectId);
-                  showBanner('📋 Firebase Project ID copied!', 'success');
+                  if (navigator.clipboard?.writeText) {
+                    navigator.clipboard.writeText(activeConfig.projectId)
+                      .then(() => showBanner('📋 Firebase Project ID copied!', 'success'))
+                      .catch(() => showBanner('⚠️ Copy failed — please copy manually.', 'warning'));
+                  }
                 }}
               >
                 Copy Project ID
@@ -607,9 +622,10 @@ export default function Settings() {
                   type="button"
                   className="btn btn-secondary"
                   onClick={() => {
-                    if (bookmarkletUrl) {
-                      navigator.clipboard.writeText(bookmarkletUrl);
-                      showBanner('📋 Bookmarklet code copied to clipboard!', 'success');
+                    if (bookmarkletUrl && navigator.clipboard?.writeText) {
+                      navigator.clipboard.writeText(bookmarkletUrl)
+                        .then(() => showBanner('📋 Bookmarklet code copied to clipboard!', 'success'))
+                        .catch(() => showBanner('⚠️ Copy failed — drag the button to your bookmarks bar instead.', 'warning'));
                     }
                   }}
                   style={{ fontSize: '0.82rem', padding: '0.5rem 1rem' }}

@@ -13,7 +13,11 @@ export default function SalesHistory() {
   const normC = (r) => normalizeContact(r) || String(r || '').trim();
   const handleReorder = (contact, name) => {
     const nc = normC(contact);
-    const lastLead = leads.slice().reverse().find(l => normC(l.contact) === nc);
+    const cleanName = String(name || '').trim().toLowerCase();
+    const lastLead = leads.slice().reverse().find(l => {
+      if (nc) return normC(l.contact) === nc;
+      return cleanName && String(l.customerName || '').trim().toLowerCase() === cleanName;
+    });
     if (!lastLead) { showBanner('No lead found for this customer.', 'info'); return; }
     const rest = { ...lastLead };
     delete rest.id;
@@ -127,9 +131,9 @@ export default function SalesHistory() {
                       <a href={getTelLink(c.contact)} style={{ color: 'var(--primary)', fontWeight: 600, textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                         <Phone size={12} /> {c.contact}
                       </a>
-                    ) : (
+                    ) : c.contact ? (
                       <span>📞 {c.contact}</span>
-                    )}
+                    ) : null}
                     <span>· {c.totalOrders} order{c.totalOrders !== 1 ? 's' : ''}</span>
                   </div>
                 </div>

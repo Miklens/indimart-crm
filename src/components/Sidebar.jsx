@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { LayoutDashboard, Users, ShoppingBag, Package, FileText, Repeat, ListChecks, MessageSquare, BarChart2, Settings, ChevronLeft, ChevronRight, Bell, Upload, Sun, Moon, Search, LogOut, X, FileSpreadsheet, Mail, RefreshCw, Lock, Download } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { useAppUI } from '../context/AppUIContext';
 import { getCurrentUser } from '../firebase';
 import { DATA_CONFIG } from '../utils/dataConfig';
 import { findDuplicateLeadInList } from '../utils/deduplication';
@@ -47,6 +48,8 @@ const NAV_ITEMS = [
 
 export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onThemeToggle, onSignOut, onLock }) {
   const { currentSection, setCurrentSection, leads, addLead, showBanner, invoiceHistory, gsUrl, gmailSyncing, lastGmailSync, syncGmailLeadsNow } = useApp();
+  const { navigateToSection } = useAppUI() || {};
+  const goToSection = (sec) => (navigateToSection ? navigateToSection(sec) : setCurrentSection(sec));
   const { canPromptInstall, promptInstall } = usePwaInstall();
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -59,7 +62,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onTh
 
   const handleQuickGmailSync = () => {
     if (!gsUrl) {
-      setCurrentSection('settings');
+      goToSection('settings');
       if (onMobileClose) onMobileClose();
       showBanner('⚠️ Paste your Google Apps Script URL in Settings once — it saves to Firebase automatically.', 'info');
       return;
@@ -231,7 +234,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onTh
           return (
             <button
               key={id}
-              onClick={() => { setCurrentSection(id); if (onMobileClose) onMobileClose(); }}
+              onClick={() => { goToSection(id); if (onMobileClose) onMobileClose(); }}
               title={collapsed ? label : ''}
               style={{
                 display: 'flex', alignItems: 'center', gap: '0.75rem',

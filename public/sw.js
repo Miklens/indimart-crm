@@ -8,9 +8,8 @@
  * - Provides a branded offline reconnect fallback page when offline navigation fails.
  */
 
-const SHELL_CACHE = 'indimart-shell-v2';
+const SHELL_CACHE = 'indimart-shell-v3';
 const STATIC_ASSET_PATHS = new Set([
-  '/manifest.json',
   '/favicon.svg',
   '/apple-touch-icon.png',
   '/icon-192.png',

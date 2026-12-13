@@ -40,9 +40,13 @@ export default function Insights() {
   });
   const topCities = Object.entries(cityData).sort((a, b) => b[1] - a[1]).slice(0, 8);
 
-  // State breakdown
+  // State breakdown (case-insensitive normalization)
   const stateData = {};
-  leads.forEach(l => { const s = l.state || 'Unknown'; stateData[s] = (stateData[s] || 0) + 1; });
+  leads.forEach(l => {
+    const raw = String(l.state || '').trim();
+    const s = raw ? raw.replace(/\b\w/g, c => c.toUpperCase()) : 'Unknown';
+    stateData[s] = (stateData[s] || 0) + 1;
+  });
   const topStates = Object.entries(stateData).sort((a, b) => b[1] - a[1]).slice(0, 8);
 
   // Source breakdown

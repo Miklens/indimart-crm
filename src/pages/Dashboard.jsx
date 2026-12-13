@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { Users, TrendingUp, AlertCircle, Truck, DollarSign, Zap, FileDown, FileText, ListChecks, ArrowUpRight, ArrowRight } from 'lucide-react';
 import { Chart, registerables } from 'chart.js';
 import { useApp } from '../context/AppContext';
-import { DATA_CONFIG } from '../utils/dataConfig';
+import { DATA_CONFIG, getLocalYmd } from '../utils/dataConfig';
 import { exportElementToPdf } from '../utils/exportReports';
 
 Chart.register(...registerables);
@@ -39,7 +39,7 @@ export default function Dashboard() {
   const refTrend = useRef(null);
   const canvasRefs = useMemo(() => ({ dist: refDist, lost: refLost, product: refProduct, city: refCity, funnel: refFunnel, trend: refTrend }), []);
 
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = getLocalYmd();
   const todayLeadsCount = leads.filter(l => l.date && l.date.startsWith(todayStr)).length;
   const todayFollowUpsCount = leads.filter(l => l.followUpDate === todayStr && !DATA_CONFIG.getDeadStatusLabels().includes(l.status)).length;
 
@@ -56,7 +56,15 @@ export default function Dashboard() {
     const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
     return sum + (parseFloat(latest.receivedAmount) || 0);
   }, 0);
-  const pendingPaymentTotal = confirmedRevenue - totalReceived;
+  const totalBilledAll = invoiceHistory.reduce((sum, inv) => {
+    const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
+    return sum + (parseFloat(latest.totalAmount) || 0);
+  }, 0);
+  const totalReceivedAll = invoiceHistory.reduce((sum, inv) => {
+    const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
+    return sum + (parseFloat(latest.receivedAmount) || 0);
+  }, 0);
+  const pendingPaymentTotal = Math.max(0, totalBilledAll - totalReceivedAll);
   const billedLeadIds = useMemo(() => new Set(
     paidInvoices
       .map(inv => {
@@ -123,7 +131,9 @@ export default function Dashboard() {
       (l.productList || [{ name: l.product, price: l.orderValue, qty: 1 }]).forEach(item => {
         if (!item.name) return;
         const clean = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-        const matchedProduct = products.find(p => clean(p.name) === clean(item.name));
+        const resolvedName = item.linkedProduct || l.linkedProduct || item.name;
+        const matchedProduct = products.find(p => clean(p.name) === clean(resolvedName))
+          || products.find(p => clean(p.name) === clean(item.name));
         const category = matchedProduct?.category || 'Other Products';
         const amount = (parseFloat(item.price) || 0) * (parseFloat(item.qty) || 1);
         categoryRevenue[category] = (categoryRevenue[category] || 0) + amount;
@@ -196,18 +206,32 @@ export default function Dashboard() {
     }
 
     // 6. Trend
+    const extractMonth = (raw) => {
+      const s = String(raw || '').trim();
+      if (/^\d{4}-\d{2}/.test(s)) return s.substring(0, 7);
+      if (/^\d{2}-\d{2}-\d{4}/.test(s)) {
+        const p = s.split('-');
+        return `${p[2]}-${p[1]}`;
+      }
+      if (/^\d{2}\/\d{2}\/\d{4}/.test(s)) {
+        const p = s.split('/');
+        return `${p[2]}-${p[1]}`;
+      }
+      return '';
+    };
     const monthlyData = {};
     leads.forEach(l => {
-      const month = (l.date || '').substring(0, 7);
+      const month = extractMonth(l.date);
       if (!month) return;
       if (!monthlyData[month]) monthlyData[month] = { revenue: 0, count: 0 };
       monthlyData[month].count++;
     });
     paidInvoices.forEach(inv => {
       const v = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
-      const dateStr = String(v.invoiceDate || inv.createdAt || '');
-      const m = dateStr.substring(0, 7);
-      if (m && monthlyData[m]) monthlyData[m].revenue += (parseFloat(v.receivedAmount) || 0);
+      const m = extractMonth(v.invoiceDate || inv.createdAt);
+      if (!m) return;
+      if (!monthlyData[m]) monthlyData[m] = { revenue: 0, count: 0 };
+      monthlyData[m].revenue += (parseFloat(v.receivedAmount) || 0);
     });
     const months = Object.keys(monthlyData).sort().slice(-6);
     if (canvasRefs.trend.current && months.length) {
@@ -411,10 +435,10 @@ export default function Dashboard() {
       {/* Charts Grid */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '1rem' }}>
         <ChartCard title="Lead Status Distribution" canvasRef={refDist} hasData={leads.length > 0} />
-        <ChartCard title="Monthly Revenue & Pipeline Trend" canvasRef={refTrend} hasData={leads.filter(l => l.date).length > 0} />
+        <ChartCard title="Monthly Revenue & Pipeline Trend" canvasRef={refTrend} hasData={leads.some(l => l.date) || paidInvoices.length > 0} />
         <ChartCard title="Sales Funnel Conversion" canvasRef={refFunnel} hasData={leads.length > 0} />
         <ChartCard title="Top Categories by Revenue" canvasRef={refProduct} hasData={leads.filter(l => DATA_CONFIG.getWonStatusLabels().includes(l.status)).length > 0} />
-        <ChartCard title="City-wise Revenue Performance" canvasRef={refCity} hasData={leads.filter(l => DATA_CONFIG.getWonStatusLabels().includes(l.status)).length > 0} />
+        <ChartCard title="City-wise Revenue Performance" canvasRef={refCity} hasData={paidInvoices.length > 0} />
         <ChartCard title="Lost Deal Root Cause Analysis" canvasRef={refLost} hasData={leads.filter(l => DATA_CONFIG.getLostStatusLabels().includes(l.status)).length > 0} />
       </div>
     </div>

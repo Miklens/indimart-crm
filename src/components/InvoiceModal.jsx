@@ -5,6 +5,7 @@ import { useApp } from '../context/AppContext';
 import { numberToWords, formatDate } from '../utils/dataConfig';
 import { sanitizeSpreadsheetCell } from '../utils/security';
 import { downloadBlobFile, exportElementToPdf } from '../utils/exportReports';
+import { useModalBackHistory } from '../hooks/useModalBackHistory';
 
 const CE = ({ id, style, children, onBlur }) => (
   <span id={id} contentEditable suppressContentEditableWarning onBlur={onBlur} style={{ outline: 'none', whiteSpace: 'pre-wrap', ...style }}>
@@ -25,6 +26,7 @@ export default function InvoiceModal(props) {
   } = props;
 
   const { leads, invoiceHistory, products, companySettings: c, saveInvoiceToHistory, getNextInvoiceNumber, showBanner } = useApp();
+  useModalBackHistory(true, onClose, 'invoice-modal');
 
   // ── Unified prop resolution (handles all calling patterns across Leads, Invoices, LeadDetails, Customer360) ──
   const isDuplicate = isDupProp || !!duplicateFrom;
@@ -269,7 +271,8 @@ export default function InvoiceModal(props) {
     const qty = parseFloat(item.qty) || 0;
     const price = parseFloat(item.price) || 0;
     const base = qty * price;
-    const rate = parseFloat(item.gst) || 5;
+    const parsedRate = parseFloat(item.gst);
+    const rate = Number.isFinite(parsedRate) ? parsedRate : 5;
     subtotal += base;
     totalQty += qty;
     taxGroups[rate] = (taxGroups[rate] || 0) + (base * (rate / 100));
@@ -540,14 +543,17 @@ export default function InvoiceModal(props) {
 
       // Items
       rawItems.forEach((it, i) => {
-        const amt = (parseFloat(it.price) || 0) * (parseFloat(it.qty) || 1);
+        const q = parseFloat(it.qty) || 0;
+        const amt = (parseFloat(it.price) || 0) * q;
+        const parsedGst = parseFloat(it.gst);
+        const gstRate = Number.isFinite(parsedGst) ? parsedGst : 5;
         setCell(row, 1, i + 1, null, centerM, null, bord.border);
         setCell(row, 2, sanitizeSpreadsheetCell(it.hsn || '-'), null, centerM, null, bord.border);
         setCell(row, 3, sanitizeSpreadsheetCell(it.name), null, leftM, null, bord.border);
-        setCell(row, 4, parseFloat(it.qty) || 0, null, rightM, null, bord.border);
+        setCell(row, 4, q, null, rightM, null, bord.border);
         setCell(row, 5, sanitizeSpreadsheetCell(it.unit || 'Ltr'), null, centerM, null, bord.border);
         setCell(row, 6, parseFloat(it.price) || 0, null, rightM, null, bord.border);
-        setCell(row, 7, `${parseFloat(it.gst) || 5}%`, null, centerM, null, bord.border);
+        setCell(row, 7, `${gstRate}%`, null, centerM, null, bord.border);
         setCell(row, 8, amt, null, rightM, null, bord.border);
         row++;
       });
@@ -695,7 +701,7 @@ export default function InvoiceModal(props) {
           <tbody>
             {pageItems.map((item, i) => {
               const globalIdx = pageNum === 1 ? i : PAGE1_ROWS + i;
-              const amt = ((parseFloat(item.price) || 0) * (parseFloat(item.qty) || 1));
+              const amt = ((parseFloat(item.price) || 0) * (parseFloat(item.qty) || 0));
               const onCE = (field, convert) => (e) => {
                 const val = e.currentTarget.innerText.trim();
                 updateItem(globalIdx, field, convert ? convert(val) : val);
@@ -842,7 +848,7 @@ export default function InvoiceModal(props) {
               </div>
               <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-end' }}>
                 {c.seal && <img src={c.seal} alt="seal" style={{ maxWidth: 120, maxHeight: 55, objectFit: 'contain', marginBottom: 4 }} />}
-                <div style={{ paddingTop: 4 }}>for <CE style={{ fontWeight: 'bold' }}>{compName || c.name || 'Company'}</CE><br /><span style={{ fontWeight: 'bold', fontSize: '6pt' }}>Authorised Signatory</span></div>
+                <div style={{ paddingTop: 4 }}>for <CE style={{ fontWeight: 'bold' }} onBlur={e => { setCompName(e.currentTarget.innerText.trim()); setIsDirty(true); }}>{compName || c.name || 'Company'}</CE><br /><span style={{ fontWeight: 'bold', fontSize: '6pt' }}>Authorised Signatory</span></div>
               </div>
             </div>
 

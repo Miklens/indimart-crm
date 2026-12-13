@@ -42,7 +42,8 @@ export function getMfaLockoutRemainingSeconds(uid = 'default') {
 
 export function recordMfaFailure(uid = 'default') {
   const cur = readMfaLockState(uid);
-  const failures = (cur.failures || 0) + 1;
+  const baseFailures = (cur.lockedUntil && Date.now() >= cur.lockedUntil) ? 0 : (cur.failures || 0);
+  const failures = baseFailures + 1;
   let lockedUntil = 0;
   if (failures >= MFA_MAX_FAILS_BEFORE_LOCK) {
     const exp = Math.min(3, failures - MFA_MAX_FAILS_BEFORE_LOCK); // 60s -> 120s -> 240s -> 480s

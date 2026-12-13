@@ -108,7 +108,7 @@ export default function GlobalSearch({ onClose, onOpenCustomer360 }) {
   }, [query, leads, invoiceHistory]);
 
   const handleKeyDown = (e) => {
-    if (e.key === 'ArrowDown') { e.preventDefault(); setCursor(c => Math.min(c + 1, items.length - 1)); }
+    if (e.key === 'ArrowDown') { e.preventDefault(); setCursor(c => items.length ? Math.min(c + 1, items.length - 1) : 0); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setCursor(c => Math.max(c - 1, 0)); }
     else if (e.key === 'Enter' && items[cursor]) { selectItem(items[cursor]); }
     else if (e.key === 'Escape') { onClose(); }

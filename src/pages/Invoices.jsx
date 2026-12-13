@@ -316,7 +316,7 @@ export default function Invoices() {
                 <div style={{ display: 'flex', gap: '6px', borderTop: '1px solid var(--glass-border)', paddingTop: '0.65rem' }}>
                   <button 
                     className="btn btn-primary" 
-                    onClick={() => setViewInvoice({ ...inv, _editMode: false, initialVersion: inv.versions?.length - 1 })}
+                    onClick={() => setViewInvoice({ ...inv, _editMode: false, initialVersion: Math.max(0, (inv.versions?.length || 1) - 1) })}
                     style={{ flex: 1, padding: '0.45rem', fontSize: '0.76rem', minHeight: 34, gap: 4 }}
                   >
                     <Eye size={13} /> View / Print
@@ -407,7 +407,7 @@ export default function Invoices() {
                     <td>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
                         <span style={{ fontWeight: 800, color: 'var(--primary)', cursor: 'pointer' }}
-                          onClick={() => setViewInvoice({ ...inv, _editMode: false, initialVersion: inv.versions?.length - 1 })}>
+                          onClick={() => setViewInvoice({ ...inv, _editMode: false, initialVersion: Math.max(0, (inv.versions?.length || 1) - 1) })}>
                           {inv.invoiceNumber}
                         </span>
                         {hasVersions && (
@@ -450,7 +450,7 @@ export default function Invoices() {
                     <td>
                       <div style={{ display: 'flex', gap: 3 }}>
                         <button className="btn-icon" style={{ color: 'var(--primary)' }} title="View"
-                          onClick={() => setViewInvoice({ ...inv, _editMode: false, initialVersion: inv.versions?.length - 1 })}>
+                          onClick={() => setViewInvoice({ ...inv, _editMode: false, initialVersion: Math.max(0, (inv.versions?.length || 1) - 1) })}>
                           <Eye size={15} />
                         </button>
                         <button className="btn-icon" style={{ color: '#38bdf8' }} title="Duplicate"

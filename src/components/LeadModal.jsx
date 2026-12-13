@@ -3,11 +3,13 @@ import { X, Plus, Trash2, Globe } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { DATA_CONFIG, COUNTRIES, detectCountry, normalizeContact } from '../utils/dataConfig';
 import { findDuplicateLeadInList } from '../utils/deduplication';
+import { useModalBackHistory } from '../hooks/useModalBackHistory';
 
 const EMPTY_ROW = { name: '', qty: 1, price: 0, gst: '5', hsn: '', _lastHint: null };
 
 export default function LeadModal({ leadId, onClose }) {
   const { leads, products, addLead, updateLead, showBanner } = useApp();
+  useModalBackHistory(true, onClose, 'lead-modal');
   const [autofillToast, setAutofillToast] = useState(false);
   const [allowDuplicateAnyway, setAllowDuplicateAnyway] = useState(false);
   const existing = leadId ? leads.find(l => l.id === leadId) : null;
@@ -107,7 +109,9 @@ export default function LeadModal({ leadId, onClose }) {
       if (firstRowEmpty) {
         const lastOrder = leads.slice().reverse().find(l => normFn(l.contact) === normFn(phone) && (l.productList?.length || l.product));
         if (lastOrder) {
-          const items = lastOrder.productList?.length ? lastOrder.productList : [{ name: lastOrder.product, qty: 1, price: lastOrder.orderValue, gst: '5', hsn: '' }];
+          const items = lastOrder.productList?.length
+            ? lastOrder.productList
+            : [{ name: lastOrder.product, qty: 1, price: Math.round(((parseFloat(lastOrder.orderValue) || 0) / 1.05) * 100) / 100, gst: '5', hsn: '' }];
           setProductRows(items);
           setAutofillToast(true);
           setTimeout(() => setAutofillToast(false), 2500);

@@ -1,12 +1,16 @@
 import { useState } from 'react';
 import { Calendar, AlertCircle, MessageCircle, CheckCircle, ChevronLeft, ChevronRight, Phone } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { DATA_CONFIG, normalizeDisplayDate, getWhatsAppLink, getTelLink } from '../utils/dataConfig';
+import { DATA_CONFIG, normalizeDisplayDate, getWhatsAppLink, getTelLink, getLocalYmd } from '../utils/dataConfig';
 import { safeOpenExternalUrl } from '../utils/security';
 import LeadModal from '../components/LeadModal';
 
-const getTodayString = () => new Date().toISOString().split('T')[0];
-const getNext7DaysString = () => new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0];
+const getTodayString = () => getLocalYmd();
+const getNext7DaysString = () => {
+  const d = new Date();
+  d.setDate(d.getDate() + 7);
+  return getLocalYmd(d);
+};
 
 export default function FollowUps() {
   const { leads, updateLeadStatus, updateLead, showBanner } = useApp();

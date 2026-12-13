@@ -124,6 +124,13 @@ export function stripHtmlTags(val) {
   return String(val).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+export function getLocalYmd(date = new Date()) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 export function formatDate(date) {
   const d = new Date(date);
   const day = String(d.getDate()).padStart(2, '0');
@@ -228,7 +235,7 @@ export function generateInvoiceNumber(invoiceHistory, companySettings = {}, nowD
       return num > max ? num : max;
     }, 100);
   }
-  const nextNumber = startOverride || (maxNumber + 1);
+  const nextNumber = startOverride ? Math.max(startOverride, maxNumber + 1) : (maxNumber + 1);
   if (invoiceFormat === 'custom' && invoicePrefix) {
     return `${invoicePrefix}/${resolveFinancialYearCode(companySettings, nowDate)}/IN${nextNumber}`;
   }

@@ -9,42 +9,49 @@ export default function ProductDemand() {
   const productStats = {};
   const categoryStats = {};
 
+  const wonStatuses = new Set(DATA_CONFIG.getWonStatusLabels());
+
   leads.forEach(l => {
-    const items = l.productList?.length ? l.productList : [{ name: l.product, qty: l.qty || 1, price: l.orderValue }];
+    const isWon = wonStatuses.has(l.status);
+    const hasList = Array.isArray(l.productList) && l.productList.length > 0;
+    const items = hasList ? l.productList : [{ name: l.product, qty: l.qty || 1, price: l.orderValue, _isTotalOrderValue: true }];
     items.forEach(item => {
       if (!item?.name) return;
 
       // Resolve linked product first, fallback to the item name
-      const resolvedName = item.linkedProduct || l.linkedProduct || item.name;
+      const resolvedName = String(item.linkedProduct || l.linkedProduct || item.name || '').trim();
       if (!resolvedName) return;
 
-      // Check if the resolved product actually exists in the catalog
-      const catProduct = products.find(p => p.name === resolvedName);
+      // Case-insensitive & whitespace-insensitive catalog match
+      const catProduct = products.find(p => String(p.name || '').trim().toLowerCase() === resolvedName.toLowerCase());
       if (!catProduct) {
-        // Skip unlinked raw/new enquiries that are not in the catalog
         return;
       }
 
       const prodName = catProduct.name;
-      
+      const itemQty = parseFloat(item.qty) || 1;
+      const itemRev = isWon
+        ? (item._isTotalOrderValue ? (parseFloat(item.price) || 0) : (parseFloat(item.price) || 0) * itemQty)
+        : 0;
+
       // Calculate product stats
       if (!productStats[prodName]) productStats[prodName] = { name: prodName, enquiries: 0, totalQty: 0, revenue: 0, converted: 0, cities: new Set() };
       const ps = productStats[prodName];
       ps.enquiries++;
-      ps.totalQty += (parseFloat(item.qty) || 0);
-      ps.revenue += (parseFloat(item.price) || 0) * (parseFloat(item.qty) || 1);
-      if (DATA_CONFIG.getWonStatusLabels().includes(l.status)) ps.converted++;
+      ps.totalQty += itemQty;
+      ps.revenue += itemRev;
+      if (isWon) ps.converted++;
       if (l.city) ps.cities.add(l.city);
 
       // Category stats
       const category = catProduct.category || 'Uncategorized';
-      
+
       if (!categoryStats[category]) categoryStats[category] = { name: category, enquiries: 0, totalQty: 0, revenue: 0, converted: 0, cities: new Set() };
       const cs = categoryStats[category];
       cs.enquiries++;
-      cs.totalQty += (parseFloat(item.qty) || 0);
-      cs.revenue += (parseFloat(item.price) || 0) * (parseFloat(item.qty) || 1);
-      if (DATA_CONFIG.getWonStatusLabels().includes(l.status)) cs.converted++;
+      cs.totalQty += itemQty;
+      cs.revenue += itemRev;
+      if (isWon) cs.converted++;
       if (l.city) cs.cities.add(l.city);
     });
   });

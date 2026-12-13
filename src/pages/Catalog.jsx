@@ -137,30 +137,32 @@ export default function Catalog() {
     else { addProduct(data); showBanner('Product added.', 'success'); setShowAdd(false); }
   };
 
-  // Product stats from leads
+  // Product stats from leads (case-insensitive grouping, won revenue only)
   const productStats = {};
+  const wonStatuses = new Set(DATA_CONFIG.getWonStatusLabels());
   leads.forEach(l => {
-    const items = l.productList?.length 
-      ? l.productList.map(item => ({ ...item, displayName: item.linkedProduct || item.name }))
+    const isWon = wonStatuses.has(l.status);
+    const items = l.productList?.length
+      ? l.productList.map(item => ({ ...item, displayName: item.linkedProduct || l.linkedProduct || item.name }))
       : [{ name: l.linkedProduct || l.product, displayName: l.linkedProduct || l.product, price: l.orderValue, qty: 1 }];
-    
+
     items.forEach(item => {
-      const nameToUse = item.displayName;
-      if (!nameToUse) return;
-      if (!productStats[nameToUse]) productStats[nameToUse] = { enquiries: 0, revenue: 0, converted: 0 };
-      productStats[nameToUse].enquiries++;
-      productStats[nameToUse].revenue += (parseFloat(item.price) || 0) * (parseFloat(item.qty) || 1);
-      if (DATA_CONFIG.getWonStatusLabels().includes(l.status)) productStats[nameToUse].converted++;
+      const rawName = String(item.displayName || '').trim();
+      if (!rawName) return;
+      const key = rawName.toLowerCase();
+      if (!productStats[key]) productStats[key] = { label: rawName, enquiries: 0, revenue: 0, converted: 0 };
+      productStats[key].enquiries++;
+      if (isWon) {
+        productStats[key].revenue += (parseFloat(item.price) || 0) * (parseFloat(item.qty) || 1);
+        productStats[key].converted++;
+      }
     });
   });
 
   const catalogProductNames = new Set(products.map(p => p.name?.trim().toLowerCase()));
-  const statsEntries = Object.entries(productStats).filter(([name]) => {
-    if (showOnlyCatalogStats) {
-      return catalogProductNames.has(name?.trim().toLowerCase());
-    }
-    return true;
-  });
+  const statsEntries = Object.values(productStats)
+    .filter(st => !showOnlyCatalogStats || catalogProductNames.has(st.label.toLowerCase()))
+    .map(st => [st.label, st]);
 
   return (
     <div className="page-section">

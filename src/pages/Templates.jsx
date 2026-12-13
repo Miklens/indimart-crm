@@ -68,6 +68,10 @@ export default function Templates() {
   const sendWA = () => {
     const lead = leads.find(l => l.id === selectedLead);
     if (!lead) return;
+    if (!lead.contact) {
+      showBanner('⚠️ Selected lead has no phone number.', 'warning');
+      return;
+    }
     const msg = fillTemplate(tplContent, lead, companySettings?.name);
     safeOpenExternalUrl(getWhatsAppLink(lead.contact, msg));
     setSendModal(null);

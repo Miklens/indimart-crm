@@ -82,6 +82,7 @@
   --shadow-card-hover: 0 12px 32px rgba(16,185,129,0.12), 0 0 0 1px rgba(16,185,129,0.2);
   --shadow-modal: 0 25px 60px -15px rgba(15,23,42,0.25);
   --shadow-btn: 0 4px 16px rgba(16,185,129,0.3);
+  --glass-shadow: 0 4px 20px rgba(0,0,0,0.06), 0 1px 3px rgba(0,0,0,0.04);
   --row-hover: rgba(16, 185, 129, 0.045);
   --th-bg: rgba(0, 0, 0, 0.02);
   --td-border: rgba(0, 0, 0, 0.05);
@@ -168,6 +169,17 @@ p { margin: 0; }
 .mobile-top-bar {
   display: none !important;
 }
+[data-theme="light"] .app-sidebar,
+[data-theme="light"] .mobile-top-bar {
+  --text-main: #f8fafc;
+  --text-dim: #94a3b8;
+  --bg-input: rgba(255, 255, 255, 0.08);
+  --glass-border: rgba(255, 255, 255, 0.12);
+  color: #f8fafc;
+}
+[data-theme="light"] .mobile-top-bar .btn-icon {
+  color: #cbd5e1;
+}
 @media (max-width: 639px) {
   .mobile-top-bar {
     display: flex !important;
@@ -236,7 +248,7 @@ button, input, select, textarea {
 }
 button { font: inherit; }
 
-input, select, textarea {
+input:not([type="checkbox"]):not([type="radio"]), select, textarea {
   background: var(--bg-input);
   color: var(--text-main);
   border: 1px solid var(--glass-border);
@@ -246,6 +258,11 @@ input, select, textarea {
   width: 100%;
   transition: border-color 0.2s, box-shadow 0.2s, background-color 0.2s;
   font-weight: 500;
+}
+input[type="checkbox"], input[type="radio"] {
+  width: auto;
+  padding: 0;
+  accent-color: var(--primary);
 }
 input:focus, select:focus, textarea:focus {
   border-color: var(--primary);
@@ -747,7 +764,7 @@ tr:hover td { background: var(--row-hover); }
     padding: 1rem !important;
     border-radius: 0.85rem !important;
   }
-  input, select, textarea {
+  input:not([type="checkbox"]):not([type="radio"]), select, textarea {
     font-size: 16px !important; /* iOS zoom prevention */
     padding: 0.65rem 0.85rem !important;
   }
@@ -763,8 +780,11 @@ tr:hover td { background: var(--row-hover); }
     flex-shrink: 0;
   }
   .modal-content {
-    padding: 1.15rem !important;
+    padding: 1.15rem 1.15rem calc(1.25rem + env(safe-area-inset-bottom)) !important;
     max-height: 90dvh !important;
+  }
+  .modal-content.fullscreen {
+    padding: 0 !important;
   }
   .modal-header {
     margin-bottom: 1rem;

@@ -52,13 +52,14 @@ export async function fsUpdateLead(id, updates) {
 export async function fsBatchUpdateLeads(updatesList) {
   if (!Array.isArray(updatesList) || updatesList.length === 0) return;
   const db = getDb();
+  if (!db) return;
   const BATCH_SIZE = 400;
   for (let i = 0; i < updatesList.length; i += BATCH_SIZE) {
     const chunk = updatesList.slice(i, i + BATCH_SIZE);
     const batch = writeBatch(db);
     chunk.forEach(({ id, data }) => {
       if (!id || !data) return;
-      batch.update(doc(db, 'leads', id), clean({ ...data, _updatedAt: serverTimestamp() }));
+      batch.set(doc(db, 'leads', id), clean({ ...data, _updatedAt: serverTimestamp() }), { merge: true });
     });
     await batch.commit();
   }
@@ -95,7 +96,12 @@ export async function fsSetInvoice(invoice) {
   if (numMatch) {
     const parsedNum = parseInt(numMatch[1], 10);
     if (!isNaN(parsedNum) && parsedNum > 0) {
-      fsSetMeta({ lastInvoiceNumber: parsedNum }).catch(() => {});
+      fsGetMeta().then(meta => {
+        const curMax = parseInt(meta?.lastInvoiceNumber, 10) || 0;
+        if (parsedNum > curMax) {
+          return fsSetMeta({ lastInvoiceNumber: parsedNum });
+        }
+      }).catch(() => {});
     }
   }
 }
@@ -222,12 +228,14 @@ export function fsListenMeta(callback) {
  */
 export async function fsMigrateAll({ leads, invoices, products, templates, settings }, onProgress) {
   const db = getDb();
+  if (!db) throw new Error('Firebase is not initialized');
   const allOps = [];
 
   leads.forEach(l => allOps.push({ col: 'leads', id: l.id, data: l }));
   invoices.forEach(i => {
     const safeId = safeInvoiceId(i.invoiceNumber);
-    allOps.push({ col: 'invoices', id: safeId, data: { ...i, _docId: safeId } });
+    const createdAt = i.createdAt || (i.versions?.length ? i.versions[0].createdAt : null) || new Date().toISOString();
+    allOps.push({ col: 'invoices', id: safeId, data: { ...i, createdAt, _docId: safeId } });
   });
   products.forEach(p => allOps.push({ col: 'products', id: p.id, data: p }));
   templates.forEach(t => allOps.push({ col: 'templates', id: t.id, data: t }));

@@ -69,6 +69,22 @@ export async function purgeAllSensitiveBrowserCaches({ preserveSessionAuth = fal
       lsKeys.forEach(k => localStorage.removeItem(k));
     } catch { /* ignore */ }
 
+    try {
+      const ssKeys = [];
+      for (let i = 0; i < sessionStorage.length; i++) {
+        const k = sessionStorage.key(i);
+        if (!k) continue;
+        if (preserveSessionAuth) {
+          if (k.startsWith('indimart_') && k !== 'indimart_local_session' && k !== 'indimart_local_session_v2' && k !== 'indimart_mfa_tab_verified') {
+            ssKeys.push(k);
+          }
+        } else if (k.startsWith('firebase:') || k.startsWith('indimart_')) {
+          ssKeys.push(k);
+        }
+      }
+      ssKeys.forEach(k => sessionStorage.removeItem(k));
+    } catch { /* ignore */ }
+
     // Purge Cache API caches (keep only static immutable shell cache while logged in; wipe all on sign-out)
     if (typeof caches !== 'undefined' && caches.keys) {
       try {

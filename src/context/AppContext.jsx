@@ -19,7 +19,7 @@ const AppContext = createContext(null);
 const DEFAULT_SETTINGS = {
   name: '', gst: '', companyGst: '', vat: '', cst: '', pan: '',
   state: '', address: '', email: '', mobile: '',
-  bankName: '', accNo: '', branch: '', ifsc: '', upiId: '',
+  bankName: '', accNo: '', branch: '', ifsc: '', upiId: '', paymentQr: '',
   invoicePrefix: '', invoiceFormat: 'standard', seal: '',
   invoiceFinYear: 'auto', invoiceStartNumber: ''
 };

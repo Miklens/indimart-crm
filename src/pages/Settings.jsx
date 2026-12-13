@@ -29,6 +29,7 @@ export default function Settings() {
   const setLocalGsSecret = (val) => setLocalGsSecretDraft(val);
   const [showGsSecret, setShowGsSecret] = useState(false);
   const sealRef = useRef(null);
+  const paymentQrRef = useRef(null);
   const importBackupRef = useRef(null);
   const [showMigration, setShowMigration] = useState(false);
 
@@ -119,17 +120,17 @@ export default function Settings() {
     showBanner('✅ Settings saved!', 'success');
   };
 
-  const handleSealUpload = (e) => {
+  const handleImageUpload = (field, label) => (e) => {
     const file = e.target.files[0];
     if (!file) return;
     const allowedTypes = ['image/png', 'image/jpeg', 'image/webp'];
     if (!allowedTypes.includes(file.type)) {
-      showBanner('❌ Invalid file type. Only PNG, JPG, or WEBP images are allowed for company seal.', 'error');
+      showBanner(`❌ Invalid file type. Only PNG, JPG, or WEBP images are allowed for ${label}.`, 'error');
       e.target.value = '';
       return;
     }
     if (file.size > 512 * 1024) {
-      showBanner('❌ Seal image is too large (max 512 KB).', 'error');
+      showBanner(`❌ ${label} image is too large (max 512 KB).`, 'error');
       e.target.value = '';
       return;
     }
@@ -140,10 +141,12 @@ export default function Settings() {
         showBanner('❌ Unsupported image data.', 'error');
         return;
       }
-      setForm(f => ({ ...f, seal: result }));
+      setForm(f => ({ ...f, [field]: result }));
     };
     reader.readAsDataURL(file);
   };
+  const handleSealUpload = handleImageUpload('seal', 'company seal');
+  const handlePaymentQrUpload = handleImageUpload('paymentQr', 'payment QR');
 
   const handleTestConn = async () => {
     const cleaned = (localGsUrl || '').trim();
@@ -396,12 +399,25 @@ export default function Settings() {
               </strong>
             </div>
 
-            <h4 style={{ margin: '1rem 0 0.75rem', fontSize: '0.85rem', color: 'var(--text-dim)' }}>Company Seal</h4>
-            <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap' }}>
-              {form.seal && <img src={form.seal} alt="seal" style={{ width: 80, height: 80, objectFit: 'contain', borderRadius: '0.5rem', border: '1px solid var(--glass-border)' }} />}
-              <input ref={sealRef} type="file" accept="image/png,image/jpeg,image/webp" style={{ display: 'none' }} onChange={handleSealUpload} />
-              <button type="button" className="btn btn-secondary" onClick={() => sealRef.current?.click()}><Upload size={14} /> Upload Seal</button>
-              {form.seal && <button type="button" className="btn btn-danger" onClick={() => setForm(f => ({ ...f, seal: '' }))}><X size={14} /> Remove</button>}
+            <div className="form-row">
+              <div>
+                <h4 style={{ margin: '1rem 0 0.75rem', fontSize: '0.85rem', color: 'var(--text-dim)' }}>Company Seal</h4>
+                <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                  {form.seal && <img src={form.seal} alt="seal" style={{ width: 80, height: 80, objectFit: 'contain', borderRadius: '0.5rem', border: '1px solid var(--glass-border)' }} />}
+                  <input ref={sealRef} type="file" accept="image/png,image/jpeg,image/webp" style={{ display: 'none' }} onChange={handleSealUpload} />
+                  <button type="button" className="btn btn-secondary" onClick={() => sealRef.current?.click()}><Upload size={14} /> Upload Seal</button>
+                  {form.seal && <button type="button" className="btn btn-danger" onClick={() => setForm(f => ({ ...f, seal: '' }))}><X size={14} /> Remove</button>}
+                </div>
+              </div>
+              <div>
+                <h4 style={{ margin: '1rem 0 0.75rem', fontSize: '0.85rem', color: 'var(--text-dim)' }}>Payment QR Code <span style={{ fontWeight: 400, fontSize: '0.75rem' }}>(optional — or auto-generated from UPI ID)</span></h4>
+                <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                  {form.paymentQr && <img src={form.paymentQr} alt="payment qr" style={{ width: 80, height: 80, objectFit: 'contain', borderRadius: '0.5rem', border: '1px solid var(--glass-border)', background: '#fff' }} />}
+                  <input ref={paymentQrRef} type="file" accept="image/png,image/jpeg,image/webp" style={{ display: 'none' }} onChange={handlePaymentQrUpload} />
+                  <button type="button" className="btn btn-secondary" onClick={() => paymentQrRef.current?.click()}><Upload size={14} /> Upload Payment QR</button>
+                  {form.paymentQr && <button type="button" className="btn btn-danger" onClick={() => setForm(f => ({ ...f, paymentQr: '' }))}><X size={14} /> Remove</button>}
+                </div>
+              </div>
             </div>
 
             <div style={{ marginTop: '1.25rem', display: 'flex', justifyContent: 'flex-end' }}>

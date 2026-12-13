@@ -904,9 +904,9 @@ export default function InvoiceModal(props) {
                             </div>
                           )}
                         </div>
-                        {Boolean(effectiveUpiId && showUpiQr && upiQrUrl) && (
+                        {Boolean(showUpiQr && ((effectiveUpiId && upiQrUrl) || c?.paymentQr)) && (
                           <div style={{ textAlign: 'center', flexShrink: 0 }}>
-                            <img src={upiQrUrl} alt="UPI QR" style={{ width: 68, height: 68, display: 'block', border: '1px solid #cbd5e1', background: '#fff' }} />
+                            <img src={(effectiveUpiId && upiQrUrl) ? upiQrUrl : c.paymentQr} alt="UPI QR" style={{ width: 68, height: 68, objectFit: 'contain', display: 'block', border: '1px solid #cbd5e1', background: '#fff' }} />
                             <div style={{ fontSize: '5.5pt', fontWeight: 'bold', marginTop: 1 }}>Scan to Pay</div>
                           </div>
                         )}

@@ -265,7 +265,7 @@ export function getLeadForInvoice(inv, leadsList) {
   return null;
 }
 
-export function isConfirmedOrderInvoice(inv, leadsList = []) {
+export function isConfirmedOrderInvoice(inv) {
   if (!inv) return false;
   const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
   const received = parseFloat(latest.receivedAmount) || 0;
@@ -274,8 +274,6 @@ export function isConfirmedOrderInvoice(inv, leadsList = []) {
   if (payStatus === 'Partial' || payStatus === 'Paid') return true;
   const delivStatus = String(latest.deliveryStatus || '').trim();
   if (delivStatus === 'Material Dispatched' || delivStatus === 'Material Reached') return true;
-  const linkedLead = leadsList?.length ? getLeadForInvoice(inv, leadsList) : null;
-  if (linkedLead && DATA_CONFIG.getWonStatusLabels().includes(linkedLead.status)) return true;
   return false;
 }
 

@@ -28,6 +28,7 @@ export default function Settings() {
   const setLocalGsSecret = (val) => setLocalGsSecretDraft(val);
   const [showGsSecret, setShowGsSecret] = useState(false);
   const sealRef = useRef(null);
+  const logoRef = useRef(null);
   const paymentQrRef = useRef(null);
   const importBackupRef = useRef(null);
   const [showMigration, setShowMigration] = useState(false);
@@ -145,6 +146,7 @@ export default function Settings() {
     reader.readAsDataURL(file);
   };
   const handleSealUpload = handleImageUpload('seal', 'company seal');
+  const handleLogoUpload = handleImageUpload('logo', 'company logo');
   const handlePaymentQrUpload = handleImageUpload('paymentQr', 'payment QR');
 
   const handleTestConn = async () => {
@@ -395,7 +397,16 @@ export default function Settings() {
               </strong>
             </div>
 
-            <div className="form-row">
+            <div className="form-row three">
+              <div>
+                <h4 style={{ margin: '1rem 0 0.75rem', fontSize: '0.85rem', color: 'var(--text-dim)' }}>Company Logo <span style={{ fontWeight: 400, fontSize: '0.73rem' }}>(shown above company name on invoices)</span></h4>
+                <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                  {form.logo && <img src={form.logo} alt="logo" style={{ width: 80, height: 80, objectFit: 'contain', borderRadius: '0.5rem', border: '1px solid var(--glass-border)', background: '#fff', padding: 4 }} />}
+                  <input ref={logoRef} type="file" accept="image/png,image/jpeg,image/webp" style={{ display: 'none' }} onChange={handleLogoUpload} />
+                  <button type="button" className="btn btn-secondary" onClick={() => logoRef.current?.click()}><Upload size={14} /> Upload Logo</button>
+                  {form.logo && <button type="button" className="btn btn-danger" onClick={() => setForm(f => ({ ...f, logo: '' }))}><X size={14} /> Remove</button>}
+                </div>
+              </div>
               <div>
                 <h4 style={{ margin: '1rem 0 0.75rem', fontSize: '0.85rem', color: 'var(--text-dim)' }}>Company Seal</h4>
                 <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap' }}>

@@ -663,6 +663,15 @@ export default function InvoiceModal(props) {
             <tr>
               {/* LEFT: Company + Buyer + Consignee */}
               <td style={{ width: '50%', padding: '6px 8px', borderRight: '1px solid #000', verticalAlign: 'top' }}>
+                {c?.logo && (
+                  <div style={{ marginBottom: 4 }}>
+                    <img
+                      src={c.logo}
+                      alt={compName || 'Company Logo'}
+                      style={{ maxWidth: '100%', maxHeight: 42, width: 'auto', height: 'auto', objectFit: 'contain', display: 'block' }}
+                    />
+                  </div>
+                )}
                 <div style={{ fontWeight: 'bold', fontSize: '10.5pt', marginBottom: 2 }}>
                   <CE onBlur={e => { markDirty(); setCompName(e.target.innerText.trim()); }} style={{ fontWeight: 'bold', fontSize: '10.5pt' }}>{compName}</CE>
                 </div>

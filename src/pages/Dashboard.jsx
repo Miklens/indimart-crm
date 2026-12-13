@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { Users, TrendingUp, AlertCircle, Truck, DollarSign, Zap, FileDown, FileText, ListChecks, ArrowUpRight, ArrowRight } from 'lucide-react';
 import { Chart, registerables } from 'chart.js';
 import { useApp } from '../context/AppContext';
-import { DATA_CONFIG, getLocalYmd } from '../utils/dataConfig';
+import { DATA_CONFIG, getLocalYmd, isConfirmedOrderInvoice } from '../utils/dataConfig';
 import { exportElementToPdf } from '../utils/exportReports';
 
 Chart.register(...registerables);
@@ -43,11 +43,11 @@ export default function Dashboard() {
   const todayLeadsCount = leads.filter(l => l.date && l.date.startsWith(todayStr)).length;
   const todayFollowUpsCount = leads.filter(l => l.followUpDate === todayStr && !DATA_CONFIG.getDeadStatusLabels().includes(l.status)).length;
 
-  // KPI calculations
-  const paidInvoices = useMemo(() => invoiceHistory.filter(inv => {
-    const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
-    return (parseFloat(latest.receivedAmount) || 0) > 0;
-  }), [invoiceHistory]);
+  // KPI calculations (only confirmed/paid/dispatched orders — exclude unsold quotations & proforma invoices)
+  const paidInvoices = useMemo(
+    () => invoiceHistory.filter(inv => isConfirmedOrderInvoice(inv, leads)),
+    [invoiceHistory, leads]
+  );
   const confirmedRevenue = paidInvoices.reduce((sum, inv) => {
     const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
     return sum + (parseFloat(latest.totalAmount) || 0);
@@ -56,15 +56,12 @@ export default function Dashboard() {
     const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
     return sum + (parseFloat(latest.receivedAmount) || 0);
   }, 0);
-  const totalBilledAll = invoiceHistory.reduce((sum, inv) => {
+  const pendingPaymentTotal = paidInvoices.reduce((sum, inv) => {
     const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
-    return sum + (parseFloat(latest.totalAmount) || 0);
+    const tot = parseFloat(latest.totalAmount) || 0;
+    const rec = parseFloat(latest.receivedAmount) || 0;
+    return sum + Math.max(0, tot - rec);
   }, 0);
-  const totalReceivedAll = invoiceHistory.reduce((sum, inv) => {
-    const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
-    return sum + (parseFloat(latest.receivedAmount) || 0);
-  }, 0);
-  const pendingPaymentTotal = Math.max(0, totalBilledAll - totalReceivedAll);
   const billedLeadIds = useMemo(() => new Set(
     paidInvoices
       .map(inv => {

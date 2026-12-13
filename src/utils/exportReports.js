@@ -1,6 +1,6 @@
 import ExcelJS from 'exceljs';
 import html2pdf from 'html2pdf.js';
-import { DATA_CONFIG, normalizeDisplayDate } from './dataConfig';
+import { DATA_CONFIG, normalizeDisplayDate, isConfirmedOrderInvoice } from './dataConfig';
 import { sanitizeSpreadsheetCell } from './security';
 
 const INDIAN_STATES = [
@@ -139,10 +139,7 @@ export async function exportExecutiveExcel({
   titleR.getCell(1).alignment = dsCenter;
   titleR.height = 28;
 
-  const dsPaidInv = safeInvoices.filter(inv => {
-    const v = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
-    return (parseFloat(v.receivedAmount) || 0) > 0;
-  });
+  const dsPaidInv = safeInvoices.filter(inv => isConfirmedOrderInvoice(inv, safeLeads));
   const dsConfirmedRev = dsPaidInv.reduce((s, inv) => {
     const v = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
     return s + (parseFloat(v.totalAmount) || 0);
@@ -150,6 +147,10 @@ export async function exportExecutiveExcel({
   const dsTotalReceived = dsPaidInv.reduce((s, inv) => {
     const v = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
     return s + (parseFloat(v.receivedAmount) || 0);
+  }, 0);
+  const dsPending = dsPaidInv.reduce((s, inv) => {
+    const v = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
+    return s + Math.max(0, (parseFloat(v.totalAmount) || 0) - (parseFloat(v.receivedAmount) || 0));
   }, 0);
   const dsBilledIds = new Set(
     dsPaidInv.map(inv => {
@@ -161,7 +162,6 @@ export async function exportExecutiveExcel({
   const dsConvRate = dsValidLeads ? ((dsBilledIds.size / dsValidLeads) * 100).toFixed(1) : '0';
   const dsContactedCount = safeLeads.filter(l => ['Contacted', 'Quoted', 'Won'].includes(DATA_CONFIG.getSimpleStatusLabel(l.status))).length;
   const dsContactRate = safeLeads.length ? ((dsContactedCount / safeLeads.length) * 100).toFixed(1) : '0';
-  const dsPending = Math.max(0, dsConfirmedRev - dsTotalReceived);
   const dsInTransit = safeInvoices.filter(inv => {
     const v = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
     return v.deliveryStatus === 'Material Dispatched';

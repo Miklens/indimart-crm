@@ -1765,10 +1765,18 @@ function syncIndiaMartGmailLeads(fallbackIdToken) {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const label = getOrCreateGmailLabel_(GMAIL_SYNC_LABEL);
 
-    // Search both unlabeled threads (up to 14d) AND recently updated labeled threads (last 3d)
-    // so new IndiaMART emails grouped into an existing CRM-Synced Gmail thread are never missed.
+    const processedState = loadProcessedGmailMsgIds_();
+    let processedListChanged = false;
+    const props = PropertiesService.getScriptProperties();
+    const parserUpgradeNeeded = props.getProperty('GMAIL_PARSER_VERSION') !== '3';
+
+    // Search unlabeled threads (up to 14d) AND recently updated labeled threads (last 3d, or 60d/100 threads during parser upgrade)
     const unlabeledThreads = GmailApp.search(GMAIL_SYNC_QUERY, 0, GMAIL_MAX_THREADS_PER_RUN) || [];
-    const labeledRecentThreads = GmailApp.search(GMAIL_RECHECK_LABELED_QUERY, 0, GMAIL_MAX_THREADS_PER_RUN) || [];
+    const labeledQuery = parserUpgradeNeeded
+      ? (GMAIL_SENDER_FILTER + ' ' + GMAIL_SUBJECT_FILTER + ' label:CRM-Synced newer_than:60d')
+      : GMAIL_RECHECK_LABELED_QUERY;
+    const labeledLimit = parserUpgradeNeeded ? 100 : GMAIL_MAX_THREADS_PER_RUN;
+    const labeledRecentThreads = GmailApp.search(labeledQuery, 0, labeledLimit) || [];
     const seenThreadIds = {};
     const threads = [];
     unlabeledThreads.concat(labeledRecentThreads).forEach(th => {
@@ -1780,13 +1788,9 @@ function syncIndiaMartGmailLeads(fallbackIdToken) {
     });
 
     if (threads.length === 0) {
-      return { success: true, scanned: 0, synced: 0, skipped: 0, errors: 0 };
+      if (parserUpgradeNeeded) props.setProperty('GMAIL_PARSER_VERSION', '3');
+      return { success: true, scanned: 0, synced: 0, enriched: 0, skipped: 0, errors: 0 };
     }
-
-    const processedState = loadProcessedGmailMsgIds_();
-    let processedListChanged = false;
-    const props = PropertiesService.getScriptProperties();
-    const parserUpgradeNeeded = props.getProperty('GMAIL_PARSER_VERSION') !== '2';
 
     const catalogProducts = getSheetData(ss, SHEET_NAMES.PRODUCTS);
     const existingState = loadExistingLeadsState_(ss, cfg, authHeaders);
@@ -1795,6 +1799,7 @@ function syncIndiaMartGmailLeads(fallbackIdToken) {
 
     let scanned = 0;
     let synced = 0;
+    let enriched = 0;
     let skipped = 0;
     let errors = 0;
     let firstError = existingState.firestoreError || '';
@@ -1837,14 +1842,18 @@ function syncIndiaMartGmailLeads(fallbackIdToken) {
         if (dupLead) {
           // Enrich placeholder fields if Gmail email has real buyer details missing on existing lead
           const enrichRes = enrichExistingLeadOnDup_(cfg, dupLead, parsed.lead, authHeaders);
-          skipped++;
+          if (enrichRes) {
+            enriched++;
+          } else {
+            skipped++;
+          }
           if (!processedState.set[msgId]) {
             processedState.set[msgId] = true;
             processedState.list.push(msgId);
             processedListChanged = true;
           }
-          logAction('SKIPPED', dupLead.id || 'duplicate', '', (enrichRes ? 'Enriched & deduped ' : 'Duplicate lead ') + '(' + parsed.lead.contact + ' / ' + parsed.lead.product + ')');
-          details.push({ status: 'SKIPPED', reason: 'Duplicate of ' + (dupLead.id || 'existing lead'), contact: parsed.lead.contact });
+          logAction(enrichRes ? 'ENRICHED' : 'SKIPPED', dupLead.id || 'duplicate', '', (enrichRes ? 'Enriched & repaired ' : 'Duplicate lead ') + '(' + parsed.lead.contact + ' / ' + parsed.lead.product + ')');
+          details.push({ status: enrichRes ? 'ENRICHED' : 'SKIPPED', reason: (enrichRes ? 'Repaired ' : 'Duplicate of ') + (dupLead.id || 'existing lead'), contact: parsed.lead.contact });
           continue;
         }
 
@@ -1898,13 +1907,14 @@ function syncIndiaMartGmailLeads(fallbackIdToken) {
       saveProcessedGmailMsgIds_(processedState.list);
     }
     if (parserUpgradeNeeded && errors === 0) {
-      props.setProperty('GMAIL_PARSER_VERSION', '2');
+      props.setProperty('GMAIL_PARSER_VERSION', '3');
     }
 
     const result = {
       success: !(errors > 0 && synced === 0),
       scanned: scanned,
       synced: synced,
+      enriched: enriched,
       skipped: skipped,
       errors: errors,
       details: details
@@ -2120,6 +2130,15 @@ function extractBuyerMobile_(text, sellerMobile) {
     const candidate = normalizeIndianMobile_(match[1]);
     if (candidate && candidate !== sellerLast10) {
       return candidate;
+    }
+  }
+  // Fallback for international buyer phone numbers (e.g. +1-555-123-4567, +971-50-1234567)
+  const intlRegex = /\+[1-9]\d{0,2}[\s\-]?(?:\d[\s\-]?){7,13}\d/g;
+  let intlMatch;
+  while ((intlMatch = intlRegex.exec(text)) !== null) {
+    const digits = intlMatch[0].replace(/[^0-9]/g, '');
+    if (digits.length >= 8 && digits.length <= 15 && digits.slice(-10) !== sellerLast10) {
+      return '+' + digits;
     }
   }
   return '0000000000';

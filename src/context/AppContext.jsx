@@ -1083,6 +1083,7 @@ export function AppProvider({ children, authUser }) {
           timestamp: Date.now(),
           scanned: res.scanned || 0,
           synced: res.synced || 0,
+          enriched: res.enriched || 0,
           skipped: res.skipped || 0,
           errors: res.errors || 0,
           lastError: res.lastError || '',
@@ -1092,7 +1093,10 @@ export function AppProvider({ children, authUser }) {
         if (summary.synced > 0 && summary.errors > 0) {
           showBanner(`⚠️ Synced ${summary.synced} lead(s), but ${summary.errors} failed: ${summary.lastError || 'check Apps Script SyncLog'}`, 'warning');
         } else if (summary.synced > 0) {
-          showBanner(`✅ Synced ${summary.synced} new lead(s) from Gmail (${summary.skipped} duplicates skipped).`, 'success');
+          const repairedNote = summary.enriched > 0 ? `, ${summary.enriched} repaired` : '';
+          showBanner(`✅ Synced ${summary.synced} new lead(s) from Gmail (${summary.skipped} skipped${repairedNote}).`, 'success');
+        } else if (summary.enriched > 0) {
+          showBanner(`✅ Repaired ${summary.enriched} incomplete lead(s) from Gmail.`, 'success');
         } else if (summary.errors > 0) {
           const errMsg = summary.lastError || `${summary.errors} lead(s) failed to save`;
           const errSummary = { ...summary, error: errMsg };

@@ -9,17 +9,24 @@ const INDIAN_STATES = [
   'uttarakhand', 'west bengal', 'delhi'
 ];
 
-export async function shareOrDownloadBlobFile(blob, filename, title = filename) {
+export async function shareOrDownloadBlobFile(blob, filename, title = filename, text = '') {
   try {
     if (typeof navigator !== 'undefined' && typeof File !== 'undefined' && navigator.canShare) {
-      const file = new File([blob], filename, { type: blob.type || 'application/octet-stream' });
-      if (navigator.canShare({ files: [file] })) {
+      const mime = blob.type || (filename.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'application/octet-stream');
+      const file = new File([blob], filename, { type: mime });
+      const payload = text ? { title, text, files: [file] } : { title, files: [file] };
+      if (navigator.canShare(payload)) {
+        await navigator.share(payload);
+        return { shared: true };
+      }
+      if (text && navigator.canShare({ title, files: [file] })) {
         await navigator.share({ title, files: [file] });
         return { shared: true };
       }
     }
   } catch (err) {
     if (err?.name === 'AbortError') return { shared: false, cancelled: true };
+    if (err?.name === 'NotAllowedError') return { shared: false, blocked: true };
   }
   downloadBlobFile(blob, filename);
   return { shared: false };

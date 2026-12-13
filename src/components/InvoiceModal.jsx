@@ -1,9 +1,9 @@
-import { useState, useCallback, useEffect, useMemo } from 'react';
-import { X, Printer, Save, Edit3, Download, FileDown, Share2 } from 'lucide-react';
+import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import { X, Printer, Save, Edit3, Download, FileDown, MessageCircle } from 'lucide-react';
 import QRCode from 'qrcode';
 import { useApp } from '../context/AppContext';
-import { numberToWords, formatDate } from '../utils/dataConfig';
-import { sanitizeSpreadsheetCell } from '../utils/security';
+import { numberToWords, formatDate, getWhatsAppLink } from '../utils/dataConfig';
+import { sanitizeSpreadsheetCell, safeOpenExternalUrl } from '../utils/security';
 import { downloadBlobFile, exportElementToPdf, shareOrDownloadBlobFile } from '../utils/exportReports';
 
 const CE = ({ id, style, children, onBlur }) => (
@@ -183,6 +183,10 @@ export default function InvoiceModal(props) {
   const [editMode, setEditMode] = useState(!hasRealItems);
   const [saving, setSaving] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
+  const [sharingPdf, setSharingPdf] = useState(false);
+  const [sharePrompt, setSharePrompt] = useState(false);
+  const autoShareTriggeredRef = useRef(false);
+  const autoShareRequested = Boolean(props.autoSharePdf || props.editInvoice?.autoSharePdf);
 
   // Buyer state
   const [buyerName, setBuyerName] = useState(() => activeVersion?.customerName || latest?.customerName || inv?.customerName || cust.customerName || '');
@@ -463,20 +467,46 @@ export default function InvoiceModal(props) {
     }
   };
 
-  const handleSharePdf = async () => {
+  const handleSharePdf = useCallback(async () => {
+    if (sharingPdf) return;
+    setSharingPdf(true);
+    setSharePrompt(false);
     try {
       const safeFile = String(invNo || 'Proforma_Invoice').replace(/[/\\?%*:|"<>]/g, '_');
+      const filename = `Proforma_Invoice_${safeFile}.pdf`;
+      const shareText = `Hello ${buyerName || 'Customer'}, please find attached Proforma Invoice ${invNo || ''} for Rs.${Math.round(grandTotal).toLocaleString('en-IN')}.`;
       const blob = await exportInvoicePdf({ ...buildPdfOptions(safeFile), returnBlob: true });
-      const res = await shareOrDownloadBlobFile(blob, `Proforma_Invoice_${safeFile}.pdf`, `Proforma Invoice ${invNo || ''}`);
+      const res = await shareOrDownloadBlobFile(blob, filename, `Proforma Invoice ${invNo || ''}`, shareText);
       if (res.shared) {
-        showBanner(`📤 Proforma_Invoice_${safeFile}.pdf shared!`, 'success');
+        showBanner(`📤 ${filename} shared!`, 'success');
+      } else if (res.blocked) {
+        setSharePrompt(true);
+        showBanner('📄 PDF ready! Tap "Send PDF on WhatsApp" above to attach & share.', 'info');
       } else if (!res.cancelled) {
-        showBanner(`📄 Proforma_Invoice_${safeFile}.pdf downloaded!`, 'success');
+        const contact = buyerContact || cust.contact;
+        if (contact) {
+          safeOpenExternalUrl(getWhatsAppLink(contact, shareText));
+          showBanner(`📄 ${filename} downloaded — attach & send it in the opened WhatsApp chat!`, 'success');
+        } else {
+          showBanner(`📄 ${filename} downloaded!`, 'success');
+        }
       }
     } catch (e) {
       showBanner('❌ Share PDF failed: ' + (e?.message || 'Unknown error'), 'error');
+    } finally {
+      setSharingPdf(false);
     }
-  };
+  }, [sharingPdf, invNo, buyerName, grandTotal, buyerContact, cust.contact, showBanner]);
+
+  useEffect(() => {
+    if (!autoShareRequested || autoShareTriggeredRef.current) return;
+    if (showUpiQr && upiUri && !upiQrUrl) return;
+    autoShareTriggeredRef.current = true;
+    let rafId = requestAnimationFrame(() => {
+      handleSharePdf();
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [autoShareRequested, showUpiQr, upiUri, upiQrUrl, handleSharePdf]);
 
   const handlePrint = () => {
     const alreadySaved = invoiceHistory.some(i => i.invoiceNumber === invNo);
@@ -1042,7 +1072,15 @@ export default function InvoiceModal(props) {
           </button>
           <button className="btn btn-secondary" onClick={handleExcelExport}><Download size={14} /> Excel</button>
           <button className="btn btn-secondary" onClick={handleDownloadPdf}><FileDown size={14} /> PDF</button>
-          <button className="btn btn-secondary" onClick={handleSharePdf} title="Share PDF (WhatsApp / Mobile)"><Share2 size={14} /> Share</button>
+          <button
+            className="btn btn-secondary"
+            onClick={handleSharePdf}
+            disabled={sharingPdf}
+            title="Share Proforma Invoice PDF on WhatsApp / Mobile"
+            style={{ borderColor: 'rgba(37, 211, 102, 0.35)' }}
+          >
+            <MessageCircle size={14} style={{ color: '#25d366' }} /> {sharingPdf ? 'Preparing PDF...' : 'Share PDF'}
+          </button>
           <button className="btn btn-primary" onClick={handlePrint}><Printer size={14} /> Print / PDF</button>
           <button className="btn-icon" onClick={onClose}><X size={18} /></button>
         </div>
@@ -1051,6 +1089,14 @@ export default function InvoiceModal(props) {
           <div className="no-print mobile-only" style={{ fontSize: '0.72rem', color: '#94a3b8', textAlign: 'center', marginBottom: '0.45rem' }}>
             Swipe sideways to inspect full A4 sheet · Tap PDF to save clean A4 portrait
           </div>
+          {sharePrompt && (
+            <div className="no-print" style={{ background: 'rgba(37, 211, 102, 0.14)', border: '1px solid rgba(37, 211, 102, 0.4)', color: '#4ade80', padding: '0.55rem 0.85rem', borderRadius: '0.5rem', fontSize: '0.8rem', marginBottom: '0.75rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <span>📄 Proforma Invoice PDF ready to attach in WhatsApp</span>
+              <button className="btn btn-primary" style={{ padding: '4px 12px', fontSize: '0.78rem', minHeight: 30, background: '#25d366', borderColor: '#25d366', color: '#052e16', fontWeight: 800 }} onClick={handleSharePdf}>
+                <MessageCircle size={14} /> Send PDF on WhatsApp
+              </button>
+            </div>
+          )}
           {selectedVersionIdx < allVersions.length - 1 && (
             <div className="no-print" style={{ background: 'rgba(245, 158, 11, 0.15)', border: '1px solid rgba(245, 158, 11, 0.4)', color: '#f59e0b', padding: '0.5rem 0.85rem', borderRadius: '0.5rem', fontSize: '0.78rem', marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
               <span>⚠️ You are viewing historical version <strong>v{allVersions[selectedVersionIdx]?.version || selectedVersionIdx + 1}</strong>. Editing and saving will create a new version (v{allVersions.length + 1}).</span>

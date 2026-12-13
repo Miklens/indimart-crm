@@ -2,8 +2,8 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Search, Trash2, Download, RefreshCw, Eye, Copy, MessageCircle } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
-import { getWhatsAppLink, getLocalYmd } from '../utils/dataConfig';
-import { sanitizeSpreadsheetCell, safeOpenExternalUrl } from '../utils/security';
+import { getLocalYmd } from '../utils/dataConfig';
+import { sanitizeSpreadsheetCell } from '../utils/security';
 import { downloadBlobFile } from '../utils/exportReports';
 import { useModalBackHistory } from '../hooks/useModalBackHistory';
 import InvoiceModal from '../components/InvoiceModal';
@@ -243,26 +243,25 @@ export default function Invoices() {
                     </div>
                   </div>
 
-                  {inv.customerContact && (
-                    <button 
-                      onClick={() => safeOpenExternalUrl(getWhatsAppLink(inv.customerContact, `Hello ${inv.customerName}, regarding Invoice ${inv.invoiceNumber} for Rs.${total.toLocaleString()}...`))}
-                      style={{
-                        background: 'rgba(37, 211, 102, 0.15)',
-                        border: '1px solid rgba(37, 211, 102, 0.35)',
-                        color: '#25d366',
-                        padding: '6px 10px',
-                        borderRadius: '999px',
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '4px',
-                        fontSize: '0.75rem',
-                        fontWeight: 700,
-                      }}
-                    >
-                      <MessageCircle size={14} /> <span>Share</span>
-                    </button>
-                  )}
+                  <button 
+                    onClick={() => setViewInvoice({ ...inv, _editMode: false, initialVersion: Math.max(0, (inv.versions?.length || 1) - 1), autoSharePdf: true })}
+                    title="Share Proforma Invoice PDF on WhatsApp"
+                    style={{
+                      background: 'rgba(37, 211, 102, 0.15)',
+                      border: '1px solid rgba(37, 211, 102, 0.35)',
+                      color: '#25d366',
+                      padding: '6px 10px',
+                      borderRadius: '999px',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      fontSize: '0.75rem',
+                      fontWeight: 700,
+                    }}
+                  >
+                    <MessageCircle size={14} /> <span>Share PDF</span>
+                  </button>
                 </div>
 
                 {/* Financials Strip */}
@@ -452,6 +451,10 @@ export default function Invoices() {
                         <button className="btn-icon" style={{ color: 'var(--primary)' }} title="View"
                           onClick={() => setViewInvoice({ ...inv, _editMode: false, initialVersion: Math.max(0, (inv.versions?.length || 1) - 1) })}>
                           <Eye size={15} />
+                        </button>
+                        <button className="btn-icon" style={{ color: '#25d366' }} title="Share Proforma Invoice PDF on WhatsApp"
+                          onClick={() => setViewInvoice({ ...inv, _editMode: false, initialVersion: Math.max(0, (inv.versions?.length || 1) - 1), autoSharePdf: true })}>
+                          <MessageCircle size={15} />
                         </button>
                         <button className="btn-icon" style={{ color: '#38bdf8' }} title="Duplicate"
                           onClick={() => setDuplicateInvoice(inv)}>

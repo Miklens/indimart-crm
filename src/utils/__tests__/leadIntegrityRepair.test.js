@@ -1,9 +1,21 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { auditLeadIntegrity, buildRepairPlan, extractSplitCandidatesFromRemarks } from '../leadIntegrityRepair';
 import { getLeadForInvoice, isValidContactPhone } from '../dataConfig';
 import { findDuplicateLeadInList } from '../deduplication';
+import { fsCreateLeadSafe } from '../../services/firestoreService';
+
+vi.mock('../../firebase', () => ({
+  getDb: () => null,
+}));
 
 describe('leadIntegrityRepair & merge prevention', () => {
+  it('fsCreateLeadSafe returns { id, data } with assigned id when db is unavailable', async () => {
+    const res = await fsCreateLeadSafe({ customerName: 'Test Buyer', contact: '9845012345' }, 571);
+    expect(res).toEqual({
+      id: 'IM571',
+      data: { customerName: 'Test Buyer', contact: '9845012345', id: 'IM571' },
+    });
+  });
   it('rejects dummy phones in isValidContactPhone and blocks stale cross-linked leadId in getLeadForInvoice', () => {
     expect(isValidContactPhone('0000000000')).toBe(false);
     expect(isValidContactPhone('9696969696')).toBe(true);

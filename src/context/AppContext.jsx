@@ -624,17 +624,21 @@ export function AppProvider({ children, authUser }) {
     if (fbEnabled) {
       createLeadQueueRef.current = createLeadQueueRef.current
         .then(async () => {
-          const { id: assignedId, data: savedLead } = await fsCreateLeadSafe(leadBase, idNum);
-          const allocatedNum = parseInt(String(assignedId || '').replace(/^IM/i, ''), 10);
+          const createdRes = await fsCreateLeadSafe(leadBase, idNum);
+          const savedLead = createdRes?.data || (createdRes?.id ? createdRes : null);
+          const assignedId = createdRes?.id || savedLead?.id;
+          if (!savedLead || !assignedId) return;
+          const allocatedNum = parseInt(String(assignedId).replace(/^IM/i, ''), 10);
           if (!isNaN(allocatedNum) && allocatedNum + 1 > nextLeadNumRef.current) {
             nextLeadNumRef.current = allocatedNum + 1;
           }
-          leadsRef.current = (leadsRef.current || []).map(l => (l.id === tempId ? savedLead : l));
+          leadsRef.current = (leadsRef.current || []).filter(Boolean).map(l => (l.id === tempId ? savedLead : l));
           setLeads(prev => {
-            const hasTemp = prev.some(l => l.id === tempId);
+            const cleanPrev = prev.filter(Boolean);
+            const hasTemp = cleanPrev.some(l => l.id === tempId);
             const updated = hasTemp
-              ? prev.map(l => (l.id === tempId ? savedLead : l))
-              : (prev.some(l => l.id === assignedId) ? prev : [...prev, savedLead]);
+              ? cleanPrev.map(l => (l.id === tempId ? savedLead : l))
+              : (cleanPrev.some(l => l.id === assignedId) ? cleanPrev : [...cleanPrev, savedLead]);
             persist('indimart_leads', updated);
             return updated;
           });
@@ -1899,7 +1903,11 @@ export function AppProvider({ children, authUser }) {
 
     if (fbEnabled) {
       if (leadUpdates.length > 0) {
-        await fsBatchUpdateLeads(leadUpdates);
+        await fsBatchUpdateLeads(
+          leadUpdates
+            .filter(l => l && l.id)
+            .map(l => ({ id: l.id, data: l }))
+        );
       }
       if (invoiceUpdates.length > 0) {
         await fsBatchSetInvoices(invoiceUpdates);
@@ -1909,18 +1917,20 @@ export function AppProvider({ children, authUser }) {
       }
       for (const rawSplit of splitNewLeads) {
         const minNum = Math.max(nextLeadNumRef.current || 1, 1);
-        const { id: newId, data: savedLead } = await fsCreateLeadSafe(rawSplit, minNum);
+        const createdRes = await fsCreateLeadSafe(rawSplit, minNum);
+        const savedLead = createdRes?.data || (createdRes?.id ? createdRes : null);
+        const newId = createdRes?.id || savedLead?.id;
         const numVal = parseInt(String(newId || '').replace(/^IM/i, ''), 10);
         if (!isNaN(numVal) && numVal + 1 > nextLeadNumRef.current) {
           nextLeadNumRef.current = numVal + 1;
         }
-        createdLeads.push(savedLead);
+        if (savedLead) createdLeads.push(savedLead);
       }
       if (deletedLeadIds.length > 0) {
         await Promise.all(deletedLeadIds.map(id => fsDeleteLead(id)));
       }
     } else {
-      let localMax = (leadsRef.current || []).filter(l => l.id?.startsWith('IM'))
+      let localMax = (leadsRef.current || []).filter(l => l?.id?.startsWith('IM'))
         .map(l => parseInt(l.id.replace('IM', ''), 10)).filter(n => !isNaN(n)).sort((a, b) => b - a)[0] || 0;
       for (const rawSplit of splitNewLeads) {
         localMax = Math.max(localMax + 1, nextLeadNumRef.current || 1);
@@ -1933,13 +1943,13 @@ export function AppProvider({ children, authUser }) {
     }
 
     if (leadUpdates.length > 0 || createdLeads.length > 0 || deletedSet.size > 0) {
-      const leadUpdateMap = new Map(leadUpdates.map(l => [l.id, l]));
+      const leadUpdateMap = new Map(leadUpdates.filter(l => l?.id).map(l => [l.id, l]));
       setLeads(prev => {
         const base = prev
-          .filter(l => !deletedSet.has(l.id))
+          .filter(l => l?.id && !deletedSet.has(l.id))
           .map(l => leadUpdateMap.get(l.id) || l);
         const existingIds = new Set(base.map(l => l.id));
-        const toAdd = createdLeads.filter(l => !existingIds.has(l.id));
+        const toAdd = createdLeads.filter(l => l?.id && !existingIds.has(l.id));
         const updated = [...base, ...toAdd];
         leadsRef.current = updated;
         persist('indimart_leads', updated);
@@ -1948,9 +1958,9 @@ export function AppProvider({ children, authUser }) {
     }
 
     if (invoiceUpdates.length > 0) {
-      const invUpdateMap = new Map(invoiceUpdates.map(inv => [inv.invoiceNumber, inv]));
+      const invUpdateMap = new Map(invoiceUpdates.filter(inv => inv?.invoiceNumber).map(inv => [inv.invoiceNumber, inv]));
       setInvoiceHistory(prev => {
-        const updated = prev.map(inv => invUpdateMap.get(inv.invoiceNumber) || inv);
+        const updated = prev.filter(Boolean).map(inv => invUpdateMap.get(inv.invoiceNumber) || inv);
         invoiceHistoryRef.current = updated;
         persist('indimart_invoices', updated);
         return updated;
@@ -1958,11 +1968,12 @@ export function AppProvider({ children, authUser }) {
     }
 
     if (customerUpdates.length > 0) {
-      const custUpdateMap = new Map(customerUpdates.map(c => [c.id, c]));
+      const custKey = c => c?.id || c?._fsId || '';
+      const custUpdateMap = new Map(customerUpdates.filter(c => custKey(c)).map(c => [custKey(c), c]));
       setCustomers(prev => {
-        const base = prev.map(c => custUpdateMap.get(c.id) || c);
-        const existingIds = new Set(base.map(c => c.id));
-        const extra = customerUpdates.filter(c => !existingIds.has(c.id));
+        const base = prev.filter(Boolean).map(c => custUpdateMap.get(custKey(c)) || c);
+        const existingIds = new Set(base.map(c => custKey(c)).filter(Boolean));
+        const extra = customerUpdates.filter(c => custKey(c) && !existingIds.has(custKey(c)));
         const updated = [...base, ...extra];
         customersRef.current = updated;
         persist('indimart_customers', updated);

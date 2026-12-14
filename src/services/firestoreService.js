@@ -41,7 +41,7 @@ export async function fsCreateLeadSafe(leadDataWithoutId, minFallbackNum = 1) {
   const db = getDb();
   if (!db) {
     const id = 'IM' + String(minFallbackNum).padStart(3, '0');
-    return { ...leadDataWithoutId, id };
+    return { id, data: { ...leadDataWithoutId, id } };
   }
   const metaRef = ref('meta', 'app');
   return await runTransaction(db, async (tx) => {
@@ -63,7 +63,7 @@ export async function fsCreateLeadSafe(leadDataWithoutId, minFallbackNum = 1) {
     const payload = { ...leadDataWithoutId, id: finalId };
     tx.set(leadRef, clean({ ...payload, _updatedAt: serverTimestamp() }));
     tx.set(metaRef, { lastLeadNumber: candidateNum, _updatedAt: serverTimestamp() }, { merge: true });
-    return payload;
+    return { id: finalId, data: payload };
   });
 }
 

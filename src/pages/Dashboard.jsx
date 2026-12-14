@@ -1,25 +1,66 @@
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
-import { Users, TrendingUp, AlertCircle, Truck, DollarSign, Zap, FileDown, FileText, ListChecks, ArrowUpRight, ArrowRight } from 'lucide-react';
+import {
+  Users, TrendingUp, AlertCircle, Truck, DollarSign, Zap,
+  FileDown, FileText, ListChecks, ArrowRight, Sparkles,
+} from 'lucide-react';
 import { Chart, registerables } from 'chart.js';
 import { useApp } from '../context/AppContext';
-import { DATA_CONFIG, getLocalYmd, isConfirmedOrderInvoice, getEffectiveLeadDeliveryStatus, normalizeDeliveryStatus } from '../utils/dataConfig';
+import {
+  DATA_CONFIG, getLocalYmd, isConfirmedOrderInvoice,
+  getEffectiveLeadDeliveryStatus, normalizeDeliveryStatus,
+} from '../utils/dataConfig';
 import { exportElementToPdf } from '../utils/exportReports';
 
 Chart.register(...registerables);
 
-const ChartCard = ({ title, canvasRef, height = 220, hasData = true }) => (
-  <div className="glass-card" style={{ padding: '1.25rem', minWidth: 0 }}>
-    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-      <h4 style={{ fontSize: '0.82rem', color: 'var(--text-dim)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 700 }}>
-        {title}
-      </h4>
-      <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--primary)' }} />
+function formatCompactInr(val) {
+  const n = Number(val) || 0;
+  const abs = Math.abs(n);
+  if (abs >= 10000000) return `₹${(n / 10000000).toFixed(1)}Cr`;
+  if (abs >= 100000) return `₹${(n / 100000).toFixed(n % 100000 === 0 ? 0 : 1)}L`;
+  if (abs >= 1000) return `₹${Math.round(n / 1000)}k`;
+  return `₹${Math.round(n)}`;
+}
+
+function formatMonthShort(ym) {
+  const [y, m] = String(ym || '').split('-').map(Number);
+  if (!y || !m) return ym;
+  const dt = new Date(y, m - 1, 1);
+  return dt.toLocaleDateString('en-IN', { month: 'short', year: '2-digit' });
+}
+
+const ChartCard = ({ title, subtitle, badge, badgeColor = 'var(--primary)', spanClass = 'dash-span-6', height = 250, canvasRef, hasData = true }) => (
+  <div className={`glass-card dash-bento-card ${spanClass}`}>
+    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.6rem', marginBottom: '0.9rem' }}>
+      <div style={{ minWidth: 0 }}>
+        <h4 style={{ fontSize: '0.84rem', color: 'var(--text-main)', fontWeight: 800, letterSpacing: '-0.01em' }}>
+          {title}
+        </h4>
+        {subtitle && (
+          <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)', marginTop: 2 }}>{subtitle}</div>
+        )}
+      </div>
+      {badge && (
+        <span style={{
+          fontSize: '0.69rem',
+          fontWeight: 700,
+          padding: '0.2rem 0.55rem',
+          borderRadius: 999,
+          background: 'var(--bg-card2)',
+          border: '1px solid var(--glass-border)',
+          color: badgeColor,
+          whiteSpace: 'nowrap',
+          flexShrink: 0,
+        }}>
+          {badge}
+        </span>
+      )}
     </div>
-    <div style={{ height, width: '100%', position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+    <div style={{ height, width: '100%', position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 1 }}>
       {hasData ? (
         <canvas ref={canvasRef} />
       ) : (
-        <div style={{ color: 'var(--text-dim)', fontSize: '0.85rem', textAlign: 'center' }}>No data available</div>
+        <div style={{ color: 'var(--text-dim)', fontSize: '0.84rem', textAlign: 'center' }}>No data available yet</div>
       )}
     </div>
   </div>
@@ -34,6 +75,7 @@ export default function Dashboard() {
   const [themeMode, setThemeMode] = useState(() => (
     typeof document !== 'undefined' ? (document.documentElement.getAttribute('data-theme') || 'dark') : 'dark'
   ));
+
   useEffect(() => {
     if (typeof MutationObserver === 'undefined') return undefined;
     const obs = new MutationObserver(() => {
@@ -42,10 +84,12 @@ export default function Dashboard() {
     obs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     return () => obs.disconnect();
   }, []);
+
   const persistMonthlyCost = (val) => {
     setMonthlyCostDraft(null);
     saveSettings({ ...companySettings, monthlyCost: val });
   };
+
   const dashboardRef = useRef(null);
   const [exporting, setExporting] = useState(false);
   const chartsRef = useRef({});
@@ -61,7 +105,6 @@ export default function Dashboard() {
   const todayLeadsCount = leads.filter(l => l.date && l.date.startsWith(todayStr)).length;
   const todayFollowUpsCount = leads.filter(l => l.followUpDate === todayStr && !DATA_CONFIG.getDeadStatusLabels().includes(l.status)).length;
 
-  // KPI calculations (only confirmed/paid/dispatched orders — exclude unsold quotations & proforma invoices)
   const paidInvoices = useMemo(
     () => invoiceHistory.filter(inv => isConfirmedOrderInvoice(inv)),
     [invoiceHistory]
@@ -70,24 +113,29 @@ export default function Dashboard() {
     () => invoiceHistory.filter(inv => !isConfirmedOrderInvoice(inv)),
     [invoiceHistory]
   );
-  const proformaTotal = proformaInvoices.reduce((sum, inv) => {
+
+  const proformaTotal = useMemo(() => proformaInvoices.reduce((sum, inv) => {
     const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
     return sum + (parseFloat(latest.totalAmount) || 0);
-  }, 0);
-  const confirmedRevenue = paidInvoices.reduce((sum, inv) => {
+  }, 0), [proformaInvoices]);
+
+  const confirmedRevenue = useMemo(() => paidInvoices.reduce((sum, inv) => {
     const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
     return sum + (parseFloat(latest.totalAmount) || 0);
-  }, 0);
-  const totalReceived = paidInvoices.reduce((sum, inv) => {
+  }, 0), [paidInvoices]);
+
+  const totalReceived = useMemo(() => paidInvoices.reduce((sum, inv) => {
     const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
     return sum + (parseFloat(latest.receivedAmount) || 0);
-  }, 0);
-  const pendingPaymentTotal = paidInvoices.reduce((sum, inv) => {
+  }, 0), [paidInvoices]);
+
+  const pendingPaymentTotal = useMemo(() => paidInvoices.reduce((sum, inv) => {
     const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
     const tot = parseFloat(latest.totalAmount) || 0;
     const rec = parseFloat(latest.receivedAmount) || 0;
     return sum + Math.max(0, tot - rec);
-  }, 0);
+  }, 0), [paidInvoices]);
+
   const billedLeadIds = useMemo(() => new Set(
     paidInvoices
       .map(inv => {
@@ -96,10 +144,15 @@ export default function Dashboard() {
       })
       .filter(Boolean)
   ), [paidInvoices, leads]);
+
   const paidOrderCount = paidInvoices.length;
-  const projectedRevenue = leads
-    .filter(l => !billedLeadIds.has(l.id) && !new Set([...DATA_CONFIG.getWonStatusLabels(), ...DATA_CONFIG.getLostStatusLabels()]).has(l.status))
-    .reduce((sum, l) => sum + (l.orderValue || 0), 0);
+  const projectedRevenue = useMemo(() => {
+    const closedSet = new Set([...DATA_CONFIG.getWonStatusLabels(), ...DATA_CONFIG.getLostStatusLabels()]);
+    return leads
+      .filter(l => !billedLeadIds.has(l.id) && !closedSet.has(l.status))
+      .reduce((sum, l) => sum + (l.orderValue || 0), 0);
+  }, [leads, billedLeadIds]);
+
   const deliverySummary = useMemo(() => {
     const byLead = {};
     let dispatchedInvoices = 0;
@@ -140,19 +193,99 @@ export default function Dashboard() {
       deliveredCustomers: deliveredCustomerKeys.size,
     };
   }, [invoiceHistory, leads]);
-  const validLeads = leads.filter(l => !DATA_CONFIG.getLostStatusLabels().includes(l.status)).length;
+
+  const lostLeads = useMemo(
+    () => leads.filter(l => DATA_CONFIG.getLostStatusLabels().includes(l.status)),
+    [leads]
+  );
+  const validLeads = leads.length - lostLeads.length;
   const conversionRate = validLeads ? ((billedLeadIds.size / validLeads) * 100).toFixed(0) : 0;
   const contacted = useMemo(() => leads.filter(l => DATA_CONFIG.getContactedStatusLabels().includes(l.status)), [leads]);
   const contactRate = leads.length ? ((contacted.length / leads.length) * 100).toFixed(0) : 0;
 
-  const kpis = [
-    { label: 'Pipeline Leads', value: leads.length, sub: `${contactRate}% Contacted`, color: '#38bdf8', icon: Users, onClick: () => setCurrentSection('leads'), bgGlow: 'rgba(56,189,248,0.1)' },
-    { label: 'ACTUAL BILLED SALES', value: `₹${confirmedRevenue.toLocaleString()}`, sub: `From ${paidOrderCount} Orders`, color: '#10b981', icon: TrendingUp, bgGlow: 'rgba(16,185,129,0.12)' },
-    { label: 'Outstanding Balance', value: `₹${Math.max(0, pendingPaymentTotal).toLocaleString()}`, sub: `Collected: ₹${totalReceived.toLocaleString()}`, color: pendingPaymentTotal > 0 ? '#ef4444' : '#10b981', icon: AlertCircle, onClick: () => setCurrentSection('invoices'), bgGlow: 'rgba(239,68,68,0.1)' },
-    { label: 'Open Proforma Quotes', value: `₹${proformaTotal.toLocaleString()}`, sub: `${proformaInvoices.length} Unpaid Quote${proformaInvoices.length !== 1 ? 's' : ''}`, color: '#a855f7', icon: FileText, onClick: () => setCurrentSection('invoices'), bgGlow: 'rgba(168,85,247,0.1)' },
-    { label: 'In-Transit / Delivered', value: `${deliverySummary.inTransitCount} / ${deliverySummary.deliveredCount}`, sub: `${deliverySummary.deliveredCustomers} Customers Delivered`, color: '#6366f1', icon: Truck, onClick: () => setCurrentSection('invoices'), bgGlow: 'rgba(99,102,241,0.1)' },
-    { label: 'Projected Pipeline', value: `₹${projectedRevenue.toLocaleString()}`, sub: 'Unbilled Enquiries', color: '#f59e0b', icon: DollarSign, bgGlow: 'rgba(245,158,11,0.1)' },
-    { label: 'Conversion Success', value: `${conversionRate}%`, sub: `${billedLeadIds.size} Billed / ${validLeads} Valid`, color: '#10b981', icon: Zap, bgGlow: 'rgba(16,185,129,0.12)' },
+  const statusBreakdown = useMemo(() => {
+    const counts = {};
+    leads.forEach(l => {
+      const label = l.status || 'New Enquiry';
+      counts[label] = (counts[label] || 0) + 1;
+    });
+    return Object.entries(counts)
+      .sort((a, b) => b[1] - a[1])
+      .map(([status, count]) => ({
+        status,
+        count,
+        pct: leads.length ? ((count / leads.length) * 100).toFixed(0) : 0,
+        color: DATA_CONFIG.getStatusColor(status),
+      }));
+  }, [leads]);
+
+  const primaryKpis = [
+    {
+      label: 'Actual Billed Sales',
+      value: `₹${confirmedRevenue.toLocaleString()}`,
+      sub: `From ${paidOrderCount} Confirmed Order${paidOrderCount !== 1 ? 's' : ''}`,
+      color: '#10b981',
+      icon: TrendingUp,
+      onClick: () => setCurrentSection('invoices'),
+      bgGlow: 'rgba(16,185,129,0.16)',
+    },
+    {
+      label: 'Outstanding Balance',
+      value: `₹${Math.max(0, pendingPaymentTotal).toLocaleString()}`,
+      sub: `Collected: ₹${totalReceived.toLocaleString()}`,
+      color: pendingPaymentTotal > 0 ? '#ef4444' : '#10b981',
+      icon: AlertCircle,
+      onClick: () => setCurrentSection('invoices'),
+      bgGlow: pendingPaymentTotal > 0 ? 'rgba(239,68,68,0.14)' : 'rgba(16,185,129,0.12)',
+    },
+    {
+      label: 'Open Proforma Quotes',
+      value: `₹${proformaTotal.toLocaleString()}`,
+      sub: `${proformaInvoices.length} Unpaid Quote${proformaInvoices.length !== 1 ? 's' : ''}`,
+      color: '#a855f7',
+      icon: FileText,
+      onClick: () => setCurrentSection('invoices'),
+      bgGlow: 'rgba(168,85,247,0.14)',
+    },
+    {
+      label: 'Projected Pipeline',
+      value: `₹${projectedRevenue.toLocaleString()}`,
+      sub: 'Open Unbilled Enquiries',
+      color: '#f59e0b',
+      icon: DollarSign,
+      onClick: () => setCurrentSection('leads'),
+      bgGlow: 'rgba(245,158,11,0.14)',
+    },
+  ];
+
+  const secondaryKpis = [
+    {
+      label: 'Pipeline Leads',
+      value: leads.length.toLocaleString(),
+      sub: `${contactRate}% Contacted (${contacted.length})`,
+      color: '#38bdf8',
+      icon: Users,
+      onClick: () => setCurrentSection('leads'),
+      bgGlow: 'rgba(56,189,248,0.14)',
+    },
+    {
+      label: 'Conversion Success',
+      value: `${conversionRate}%`,
+      sub: `${billedLeadIds.size} Billed / ${validLeads} Active`,
+      color: '#10b981',
+      icon: Zap,
+      onClick: () => setCurrentSection('leads'),
+      bgGlow: 'rgba(16,185,129,0.14)',
+    },
+    {
+      label: 'In-Transit / Delivered',
+      value: `${deliverySummary.inTransitCount} / ${deliverySummary.deliveredCount}`,
+      sub: `${deliverySummary.deliveredCustomers} Customers Delivered`,
+      color: '#6366f1',
+      icon: Truck,
+      onClick: () => setCurrentSection('invoices'),
+      bgGlow: 'rgba(99,102,241,0.14)',
+    },
   ];
 
   useEffect(() => {
@@ -161,30 +294,99 @@ export default function Dashboard() {
 
     const isLight = themeMode === 'light';
     const chartColor = {
-      grid: isLight ? 'rgba(15,23,42,0.08)' : 'rgba(255,255,255,0.05)',
+      grid: isLight ? 'rgba(15,23,42,0.07)' : 'rgba(255,255,255,0.06)',
       text: isLight ? '#475569' : '#94a3b8',
+      tooltipBg: isLight ? 'rgba(15,23,42,0.92)' : 'rgba(7,13,24,0.94)',
+      tooltipBorder: isLight ? 'rgba(148,163,184,0.25)' : 'rgba(255,255,255,0.14)',
+    };
+
+    const baseTooltip = {
+      backgroundColor: chartColor.tooltipBg,
+      titleColor: '#f8fafc',
+      bodyColor: '#e2e8f0',
+      borderColor: chartColor.tooltipBorder,
+      borderWidth: 1,
+      padding: 10,
+      cornerRadius: 8,
     };
 
     // 1. Status distribution donut
-    const statusCounts = {};
-    leads.forEach(l => { statusCounts[l.status] = (statusCounts[l.status] || 0) + 1; });
-    if (canvasRefs.dist.current && leads.length) {
+    if (canvasRefs.dist.current && statusBreakdown.length) {
       chartsRef.current.dist = new Chart(canvasRefs.dist.current, {
         type: 'doughnut',
-        data: { labels: Object.keys(statusCounts), datasets: [{ data: Object.values(statusCounts), backgroundColor: Object.keys(statusCounts).map(s => DATA_CONFIG.getStatusColor(s)), borderWidth: 0 }] },
-        options: { plugins: { legend: { display: false } }, cutout: '72%', responsive: true, maintainAspectRatio: false },
+        data: {
+          labels: statusBreakdown.map(s => s.status),
+          datasets: [{
+            data: statusBreakdown.map(s => s.count),
+            backgroundColor: statusBreakdown.map(s => s.color),
+            borderWidth: 2,
+            borderColor: isLight ? '#ffffff' : '#0b1424',
+            hoverOffset: 5,
+          }],
+        },
+        options: {
+          cutout: '73%',
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              ...baseTooltip,
+              callbacks: {
+                label: (ctx) => ` ${ctx.label}: ${ctx.raw} (${leads.length ? ((ctx.raw / leads.length) * 100).toFixed(0) : 0}%)`,
+              },
+            },
+          },
+        },
       });
     }
 
-    // 2. Lost reasons polar
-    const lostLeads = leads.filter(l => DATA_CONFIG.getLostStatusLabels().includes(l.status));
+    // 2. Lost reasons horizontal bar (clean & readable)
     const reasonCounts = {};
-    lostLeads.forEach(l => { reasonCounts[l.lostReason || 'Unknown'] = (reasonCounts[l.lostReason || 'Unknown'] || 0) + 1; });
-    if (canvasRefs.lost.current && lostLeads.length) {
+    lostLeads.forEach(l => {
+      const reason = (l.lostReason || 'Unspecified').trim();
+      reasonCounts[reason] = (reasonCounts[reason] || 0) + 1;
+    });
+    const topReasons = Object.entries(reasonCounts).sort((a, b) => b[1] - a[1]).slice(0, 7);
+    if (canvasRefs.lost.current && topReasons.length) {
+      const palette = ['#ef4444', '#f97316', '#f59e0b', '#ec4899', '#8b5cf6', '#3b82f6', '#64748b'];
       chartsRef.current.lost = new Chart(canvasRefs.lost.current, {
-        type: 'polarArea',
-        data: { labels: Object.keys(reasonCounts), datasets: [{ data: Object.values(reasonCounts), backgroundColor: ['#ef4444','#f97316','#f59e0b','#84cc16','#06b6d4','#3b82f6','#6366f1'] }] },
-        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { color: chartColor.text, boxWidth: 8, font: { size: 10 } } } } },
+        type: 'bar',
+        data: {
+          labels: topReasons.map(r => (r[0].length > 26 ? `${r[0].slice(0, 24)}…` : r[0])),
+          datasets: [{
+            label: 'Lost Deals',
+            data: topReasons.map(r => r[1]),
+            backgroundColor: topReasons.map((_, idx) => palette[idx % palette.length]),
+            borderRadius: 6,
+            barThickness: 18,
+          }],
+        },
+        options: {
+          indexAxis: 'y',
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              ...baseTooltip,
+              callbacks: {
+                title: (items) => topReasons[items[0]?.dataIndex]?.[0] || '',
+                label: (ctx) => ` ${ctx.raw} lost lead${ctx.raw === 1 ? '' : 's'}`,
+              },
+            },
+          },
+          scales: {
+            x: {
+              grid: { color: chartColor.grid },
+              ticks: { color: chartColor.text, precision: 0, font: { size: 11 } },
+            },
+            y: {
+              grid: { display: false },
+              ticks: { color: chartColor.text, font: { size: 11, weight: '600' } },
+            },
+          },
+        },
       });
     }
 
@@ -207,8 +409,41 @@ export default function Dashboard() {
       const topCats = Object.entries(categoryRevenue).sort((a, b) => b[1] - a[1]).slice(0, 6);
       chartsRef.current.product = new Chart(canvasRefs.product.current, {
         type: 'bar',
-        data: { labels: topCats.map(c => c[0]), datasets: [{ label: 'Revenue (₹)', data: topCats.map(c => c[1]), backgroundColor: 'rgba(16,185,129,0.7)', borderRadius: 6 }] },
-        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { grid: { color: chartColor.grid }, ticks: { color: chartColor.text } }, x: { grid: { display: false }, ticks: { color: chartColor.text } } } },
+        data: {
+          labels: topCats.map(c => (c[0].length > 18 ? `${c[0].slice(0, 16)}…` : c[0])),
+          datasets: [{
+            label: 'Revenue',
+            data: topCats.map(c => c[1]),
+            backgroundColor: 'rgba(16,185,129,0.78)',
+            hoverBackgroundColor: '#10b981',
+            borderRadius: 7,
+            maxBarThickness: 40,
+          }],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              ...baseTooltip,
+              callbacks: {
+                title: (items) => topCats[items[0]?.dataIndex]?.[0] || '',
+                label: (ctx) => ` ₹${Math.round(ctx.raw).toLocaleString()}`,
+              },
+            },
+          },
+          scales: {
+            y: {
+              grid: { color: chartColor.grid },
+              ticks: { color: chartColor.text, font: { size: 11 }, callback: v => formatCompactInr(v) },
+            },
+            x: {
+              grid: { display: false },
+              ticks: { color: chartColor.text, font: { size: 11 } },
+            },
+          },
+        },
       });
     }
 
@@ -249,27 +484,84 @@ export default function Dashboard() {
       const topCities = Object.entries(cityRevenue).sort((a, b) => b[1] - a[1]).slice(0, 6);
       chartsRef.current.city = new Chart(canvasRefs.city.current, {
         type: 'bar',
-        data: { labels: topCities.map(c => c[0]), datasets: [{ label: 'Revenue (₹)', data: topCities.map(c => c[1]), backgroundColor: 'rgba(56,189,248,0.7)', borderRadius: 6 }] },
-        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { grid: { color: chartColor.grid }, ticks: { color: chartColor.text } }, x: { grid: { display: false }, ticks: { color: chartColor.text } } } },
+        data: {
+          labels: topCities.map(c => c[0]),
+          datasets: [{
+            label: 'Revenue',
+            data: topCities.map(c => c[1]),
+            backgroundColor: 'rgba(56,189,248,0.78)',
+            hoverBackgroundColor: '#38bdf8',
+            borderRadius: 7,
+            maxBarThickness: 40,
+          }],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              ...baseTooltip,
+              callbacks: {
+                label: (ctx) => ` ₹${Math.round(ctx.raw).toLocaleString()}`,
+              },
+            },
+          },
+          scales: {
+            y: {
+              grid: { color: chartColor.grid },
+              ticks: { color: chartColor.text, font: { size: 11 }, callback: v => formatCompactInr(v) },
+            },
+            x: {
+              grid: { display: false },
+              ticks: { color: chartColor.text, font: { size: 11 } },
+            },
+          },
+        },
       });
     }
 
-    // 5. Funnel
+    // 5. Sales Funnel
     const funnelStages = [
       { label: 'Total Leads', count: leads.length },
       { label: 'Contacted', count: contacted.length },
       { label: 'Quoted', count: leads.filter(l => DATA_CONFIG.getQuotedStatusLabels().includes(l.status)).length },
-      { label: 'Converted', count: billedLeadIds.size },
+      { label: 'Billed Orders', count: billedLeadIds.size },
     ];
     if (canvasRefs.funnel.current && leads.length) {
       chartsRef.current.funnel = new Chart(canvasRefs.funnel.current, {
         type: 'bar',
-        data: { labels: funnelStages.map(s => s.label), datasets: [{ data: funnelStages.map(s => s.count), backgroundColor: ['#38bdf8', '#818cf8', '#fbbf24', '#10b981'], borderRadius: 6 }] },
-        options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { grid: { color: chartColor.grid }, ticks: { color: chartColor.text } }, y: { grid: { display: false }, ticks: { color: chartColor.text } } } },
+        data: {
+          labels: funnelStages.map(s => s.label),
+          datasets: [{
+            data: funnelStages.map(s => s.count),
+            backgroundColor: ['#38bdf8', '#818cf8', '#fbbf24', '#10b981'],
+            borderRadius: 7,
+            barThickness: 22,
+          }],
+        },
+        options: {
+          indexAxis: 'y',
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              ...baseTooltip,
+              callbacks: {
+                label: (ctx) => ` ${ctx.raw} (${leads.length ? ((ctx.raw / leads.length) * 100).toFixed(0) : 0}% of total)`,
+              },
+            },
+          },
+          scales: {
+            x: { grid: { color: chartColor.grid }, ticks: { color: chartColor.text, precision: 0, font: { size: 11 } } },
+            y: { grid: { display: false }, ticks: { color: chartColor.text, font: { size: 11, weight: '600' } } },
+          },
+        },
       });
     }
 
-    // 6. Trend
+    // 6. Monthly Trend
     const extractMonth = (raw) => {
       const s = String(raw || '').trim();
       if (/^\d{4}-\d{2}/.test(s)) return s.substring(0, 7);
@@ -299,30 +591,88 @@ export default function Dashboard() {
     });
     const months = Object.keys(monthlyData).sort().slice(-6);
     if (canvasRefs.trend.current && months.length) {
+      const ctx2d = canvasRefs.trend.current.getContext('2d');
+      const areaGradient = ctx2d ? ctx2d.createLinearGradient(0, 0, 0, 260) : null;
+      if (areaGradient) {
+        areaGradient.addColorStop(0, 'rgba(16, 185, 129, 0.28)');
+        areaGradient.addColorStop(1, 'rgba(16, 185, 129, 0.0)');
+      }
+
       chartsRef.current.trend = new Chart(canvasRefs.trend.current, {
         type: 'line',
-        data: { 
-          labels: months, 
+        data: {
+          labels: months.map(formatMonthShort),
           datasets: [
-            { label: 'Revenue (₹)', data: months.map(m => monthlyData[m].revenue), borderColor: '#10b981', backgroundColor: 'rgba(16,185,129,0.1)', fill: true, tension: 0.4, yAxisID: 'y' },
-            { label: 'Total Enquiries', data: months.map(m => monthlyData[m].count), borderColor: '#38bdf8', backgroundColor: 'transparent', fill: false, tension: 0.4, borderDash: [4, 4], yAxisID: 'y1' }
-          ] 
+            {
+              label: 'Collected Revenue',
+              data: months.map(m => monthlyData[m].revenue),
+              borderColor: '#10b981',
+              backgroundColor: areaGradient || 'rgba(16,185,129,0.12)',
+              borderWidth: 2.5,
+              pointRadius: 4,
+              pointHoverRadius: 6,
+              pointBackgroundColor: '#10b981',
+              fill: true,
+              tension: 0.38,
+              yAxisID: 'y',
+            },
+            {
+              label: 'New Enquiries',
+              data: months.map(m => monthlyData[m].count),
+              borderColor: '#38bdf8',
+              backgroundColor: 'transparent',
+              borderWidth: 2,
+              pointRadius: 3.5,
+              pointHoverRadius: 5,
+              pointBackgroundColor: '#38bdf8',
+              fill: false,
+              tension: 0.38,
+              borderDash: [5, 4],
+              yAxisID: 'y1',
+            },
+          ],
         },
         options: {
           responsive: true,
           maintainAspectRatio: false,
-          plugins: { legend: { labels: { color: chartColor.text } } },
+          interaction: { mode: 'index', intersect: false },
+          plugins: {
+            legend: {
+              position: 'top',
+              align: 'end',
+              labels: { color: chartColor.text, usePointStyle: true, boxWidth: 8, font: { size: 11, weight: '600' } },
+            },
+            tooltip: {
+              ...baseTooltip,
+              callbacks: {
+                label: (ctx) => ctx.datasetIndex === 0
+                  ? ` Collected: ₹${Math.round(ctx.raw).toLocaleString()}`
+                  : ` Enquiries: ${ctx.raw}`,
+              },
+            },
+          },
           scales: {
-            y: { position: 'left', grid: { color: chartColor.grid }, ticks: { color: chartColor.text } },
-            y1: { position: 'right', grid: { drawOnChartArea: false }, ticks: { color: '#38bdf8', precision: 0 } },
-            x: { grid: { display: false }, ticks: { color: chartColor.text } },
+            y: {
+              position: 'left',
+              grid: { color: chartColor.grid },
+              ticks: { color: chartColor.text, font: { size: 11 }, callback: v => formatCompactInr(v) },
+            },
+            y1: {
+              position: 'right',
+              grid: { drawOnChartArea: false },
+              ticks: { color: '#38bdf8', precision: 0, font: { size: 11 } },
+            },
+            x: {
+              grid: { display: false },
+              ticks: { color: chartColor.text, font: { size: 11 } },
+            },
           },
         },
       });
     }
 
     return () => { Object.values(chartsRef.current).forEach(c => c?.destroy()); };
-  }, [leads, invoiceHistory, products, paidInvoices, contacted, billedLeadIds, canvasRefs, themeMode]);
+  }, [leads, invoiceHistory, products, paidInvoices, contacted, billedLeadIds, lostLeads, statusBreakdown, canvasRefs, themeMode]);
 
   const exportPDF = useCallback(async () => {
     setExporting(true);
@@ -339,135 +689,150 @@ export default function Dashboard() {
     }
   }, [showBanner]);
 
+  const netReturn = confirmedRevenue - monthlyCost;
+  const roiPct = monthlyCost > 0 ? ((confirmedRevenue / monthlyCost) * 100).toFixed(0) : null;
+  const costPerLead = leads.length && monthlyCost ? Math.round(monthlyCost / leads.length) : null;
+  const costPerOrder = billedLeadIds.size && monthlyCost ? Math.round(monthlyCost / billedLeadIds.size) : null;
+
   return (
     <div className="page-section" ref={dashboardRef}>
-      {/* Groww / Blinkit Style Live Today Pulse Bar */}
-      <div 
-        className="glass-card" 
-        style={{ 
-          marginBottom: '1.25rem', 
-          padding: '0.85rem 1.1rem', 
-          background: 'linear-gradient(135deg, rgba(16,185,129,0.08), rgba(99,102,241,0.06))',
-          borderColor: 'rgba(16,185,129,0.2)',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: '0.65rem'
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-          <div style={{ width: 10, height: 10, borderRadius: '50%', background: '#10b981', boxShadow: '0 0 10px #10b981', animation: 'pulseGlow 2s infinite' }} />
-          <span style={{ fontWeight: 800, fontSize: '0.88rem', color: 'var(--text-main)' }}>Today's CRM Pulse:</span>
+      {/* Live CRM Pulse Strip */}
+      <div className="dash-pulse-bar">
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+          <div style={{ width: 9, height: 9, borderRadius: '50%', background: '#10b981', boxShadow: '0 0 10px #10b981', animation: 'pulseGlow 2s infinite', flexShrink: 0 }} />
+          <span style={{ fontWeight: 800, fontSize: '0.84rem', color: 'var(--text-main)' }}>Today&apos;s CRM Pulse</span>
           <span style={{ fontSize: '0.8rem', color: 'var(--text-dim)' }}>
             <strong style={{ color: '#10b981' }}>{todayLeadsCount}</strong> new leads • <strong style={{ color: '#f59e0b' }}>{todayFollowUpsCount}</strong> tasks due
           </span>
         </div>
-        <button 
-          className="btn btn-secondary" 
+        <button
+          className="btn btn-secondary"
           onClick={() => setCurrentSection('followups')}
-          style={{ fontSize: '0.74rem', padding: '0.35rem 0.75rem', minHeight: 30, borderRadius: '999px', gap: 4 }}
+          style={{ fontSize: '0.75rem', padding: '0.32rem 0.78rem', minHeight: 30, borderRadius: '999px', gap: 5 }}
         >
           <span>View Tasks</span> <ArrowRight size={12} />
         </button>
       </div>
 
-      {/* Header */}
-      <div className="section-header">
+      {/* Executive Command Header */}
+      <div className="dash-header-bar">
         <div>
-          <h2 className="section-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span>⚡ Overview & Analytics</span>
+          <h2 className="section-title" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1.45rem' }}>
+            <Sparkles size={20} style={{ color: 'var(--primary)' }} />
+            <span>Overview &amp; Analytics</span>
           </h2>
-          <span style={{ fontSize: '0.78rem', color: 'var(--text-dim)' }}>
+          <div style={{ fontSize: '0.78rem', color: 'var(--text-dim)', marginTop: 3 }}>
             {new Date().toLocaleDateString('en-IN', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
-          </span>
+          </div>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-          <button className="btn btn-secondary" onClick={exportPDF} disabled={exporting} style={{ fontSize: '0.8rem', padding: '0.5rem 0.9rem' }}>
-            <FileDown size={14} /> {exporting ? 'Generating PDF...' : 'Export PDF'}
+
+        <div className="dash-quick-pills">
+          <button className="dash-pill-btn primary" onClick={() => setCurrentSection('leads')}>
+            <Users size={14} />
+            <span>Leads</span>
+            <span className="dash-pill-count">{leads.length}</span>
+          </button>
+          <button className="dash-pill-btn" onClick={() => setCurrentSection('invoices')}>
+            <FileText size={14} style={{ color: 'var(--primary)' }} />
+            <span>Billing</span>
+            <span className="dash-pill-count">{invoiceHistory.length}</span>
+          </button>
+          <button className="dash-pill-btn" onClick={() => setCurrentSection('bulk')}>
+            <ListChecks size={14} style={{ color: '#f59e0b' }} />
+            <span>Bulk Sync</span>
+          </button>
+          <button className="dash-pill-btn" onClick={exportPDF} disabled={exporting}>
+            <FileDown size={14} style={{ color: '#38bdf8' }} />
+            <span>{exporting ? 'Exporting…' : 'Export PDF'}</span>
           </button>
         </div>
       </div>
 
-      {/* Zepto/Blinkit Quick Action Dock */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '0.65rem', marginBottom: '1.25rem' }}>
-        <button 
-          className="btn btn-primary" 
-          onClick={() => setCurrentSection('leads')}
-          style={{ padding: '0.75rem 0.9rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderRadius: '0.85rem' }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <Users size={16} /> <span>Leads</span>
-          </div>
-          <span style={{ background: 'rgba(255,255,255,0.22)', padding: '1px 7px', borderRadius: 999, fontSize: '0.72rem', fontWeight: 800 }}>{leads.length}</span>
-        </button>
-
-        <button 
-          className="btn btn-secondary" 
-          onClick={() => setCurrentSection('invoices')}
-          style={{ padding: '0.75rem 0.9rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderRadius: '0.85rem' }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <FileText size={16} style={{ color: 'var(--primary)' }} /> <span>Billing</span>
-          </div>
-          <span style={{ background: 'rgba(255,255,255,0.08)', padding: '1px 7px', borderRadius: 999, fontSize: '0.72rem', fontWeight: 800 }}>{invoiceHistory.length}</span>
-        </button>
-
-        <button 
-          className="btn btn-secondary" 
-          onClick={() => setCurrentSection('bulk')}
-          style={{ padding: '0.75rem 0.9rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderRadius: '0.85rem' }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <ListChecks size={16} style={{ color: '#f59e0b' }} /> <span>Bulk Sync</span>
-          </div>
-          <ArrowUpRight size={14} style={{ color: 'var(--text-dim)' }} />
-        </button>
-      </div>
-
-      {/* Groww-style KPI Metric Cards */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(155px, 100%), 1fr))', gap: '0.85rem', marginBottom: '1.25rem' }}>
-        {kpis.map((kpi, i) => (
-          <div 
-            key={i} 
-            className="kpi-card" 
-            style={{ 
+      {/* Primary Revenue & Cashflow KPI Row (4 equal columns) */}
+      <div className="dash-kpi-primary">
+        {primaryKpis.map((kpi, i) => (
+          <div
+            key={i}
+            className="kpi-card"
+            style={{
               cursor: kpi.onClick ? 'pointer' : 'default',
-              borderTop: `3px solid ${kpi.color}`
-            }} 
+              borderTop: `3px solid ${kpi.color}`,
+              '--kpi-glow': kpi.bgGlow,
+            }}
             onClick={kpi.onClick}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
               <span className="kpi-label">{kpi.label}</span>
-              <div style={{ width: 28, height: 28, borderRadius: '0.45rem', background: kpi.bgGlow, display: 'flex', alignItems: 'center', justifyContent: 'center', color: kpi.color }}>
-                <kpi.icon size={15} />
+              <div style={{ width: 32, height: 32, borderRadius: '0.55rem', background: kpi.bgGlow, display: 'flex', alignItems: 'center', justifyContent: 'center', color: kpi.color, flexShrink: 0 }}>
+                <kpi.icon size={16} />
               </div>
             </div>
             <span className="kpi-value" style={{ color: kpi.color }}>{kpi.value}</span>
             <div className="kpi-trend">
-              <span style={{ width: 6, height: 6, borderRadius: '50%', background: kpi.color, display: 'inline-block' }} />
-              {kpi.sub}
+              <span style={{ width: 6, height: 6, borderRadius: '50%', background: kpi.color, display: 'inline-block', flexShrink: 0 }} />
+              <span>{kpi.sub}</span>
             </div>
           </div>
         ))}
       </div>
 
-      {/* Modern ROI Calculator with Presets */}
-      <div className="glass-card" style={{ marginBottom: '1.25rem' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem', flexWrap: 'wrap', gap: '6px' }}>
-          <h3 style={{ fontSize: '0.96rem', color: 'var(--text-main)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <span>💰 Marketing ROI & Acquisition Economics</span>
-          </h3>
-          <div style={{ display: 'flex', gap: '4px' }}>
+      {/* Operational & Velocity KPI Strip (3 equal columns, fills full width cleanly) */}
+      <div className="dash-kpi-secondary">
+        {secondaryKpis.map((kpi, i) => (
+          <div
+            key={i}
+            className="kpi-card"
+            style={{
+              cursor: kpi.onClick ? 'pointer' : 'default',
+              borderTop: `2px solid ${kpi.color}`,
+              '--kpi-glow': kpi.bgGlow,
+              padding: '1rem 1.2rem',
+            }}
+            onClick={kpi.onClick}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+              <span className="kpi-label">{kpi.label}</span>
+              <div style={{ width: 28, height: 28, borderRadius: '0.45rem', background: kpi.bgGlow, display: 'flex', alignItems: 'center', justifyContent: 'center', color: kpi.color, flexShrink: 0 }}>
+                <kpi.icon size={14} />
+              </div>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <span className="kpi-value" style={{ color: kpi.color, fontSize: 'clamp(1.3rem, 1.8vw, 1.65rem)' }}>{kpi.value}</span>
+              <div className="kpi-trend">
+                <span style={{ width: 6, height: 6, borderRadius: '50%', background: kpi.color, display: 'inline-block', flexShrink: 0 }} />
+                <span>{kpi.sub}</span>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Marketing ROI & Acquisition Economics */}
+      <div className="glass-card dash-roi-card">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.9rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+          <div>
+            <h3 style={{ fontSize: '0.95rem', color: 'var(--text-main)', fontWeight: 800 }}>
+              Marketing ROI &amp; Acquisition Economics
+            </h3>
+            <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)', marginTop: 2 }}>
+              Compare IndiaMART subscription spend against confirmed invoice revenue
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
             {[25000, 50000, 75000, 100000].map(amt => (
-              <button 
+              <button
                 key={amt}
+                type="button"
                 onClick={() => persistMonthlyCost(amt)}
                 style={{
-                  fontSize: '0.68rem', padding: '2px 7px', borderRadius: '4px',
+                  fontSize: '0.72rem',
+                  padding: '0.25rem 0.6rem',
+                  borderRadius: '999px',
                   background: monthlyCost === amt ? 'var(--primary)' : 'var(--bg-input)',
                   color: monthlyCost === amt ? '#fff' : 'var(--text-dim)',
-                  border: '1px solid var(--glass-border)', cursor: 'pointer', fontWeight: 700
+                  border: `1px solid ${monthlyCost === amt ? 'transparent' : 'var(--glass-border)'}`,
+                  cursor: 'pointer',
+                  fontWeight: 700,
                 }}
               >
                 ₹{amt / 1000}k
@@ -475,44 +840,167 @@ export default function Dashboard() {
             ))}
           </div>
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(160px, 100%), 1fr))', gap: '0.85rem', alignItems: 'flex-end' }}>
-          <div>
-            <label style={{ display: 'block', fontSize: '0.7rem', color: 'var(--text-dim)', marginBottom: 4, fontWeight: 700 }}>INDIA MART MONTHLY COST (₹)</label>
-            <input type="number" value={monthlyCost} onChange={e => { const v = parseFloat(e.target.value) || 0; setMonthlyCostDraft(v); }} onBlur={e => persistMonthlyCost(parseFloat(e.target.value) || 0)}
-              placeholder="e.g. 50000" />
+
+        <div className="dash-roi-grid">
+          <div className="dash-roi-stat">
+            <label style={{ fontSize: '0.7rem', color: 'var(--text-dim)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+              Monthly Ad / Subscription Spend
+            </label>
+            <div className="dash-currency-input">
+              <span className="dash-currency-prefix">₹</span>
+              <input
+                type="number"
+                value={monthlyCost}
+                onChange={e => setMonthlyCostDraft(parseFloat(e.target.value) || 0)}
+                onBlur={e => persistMonthlyCost(parseFloat(e.target.value) || 0)}
+                placeholder="50000"
+              />
+            </div>
           </div>
-          <div className="kpi-card" style={{ borderLeft: '4px solid #10b981', margin: 0, padding: '0.9rem' }}>
+
+          <div className="dash-roi-stat" style={{ borderLeft: `3px solid ${netReturn >= 0 ? '#10b981' : '#ef4444'}` }}>
             <span className="kpi-label">Net Return</span>
-            <span className="kpi-value" style={{ color: (confirmedRevenue - monthlyCost) >= 0 ? '#10b981' : '#ef4444', fontSize: '1.4rem' }}>
-              ₹{(confirmedRevenue - monthlyCost).toLocaleString()}
+            <span className="kpi-value" style={{ color: netReturn >= 0 ? '#10b981' : '#ef4444', fontSize: '1.4rem' }}>
+              ₹{netReturn.toLocaleString()}
             </span>
-            <div className="kpi-trend">{monthlyCost > 0 ? `${((confirmedRevenue / monthlyCost) * 100).toFixed(0)}% ROI` : 'Enter subscription cost'}</div>
+            <div className="kpi-trend">
+              <span style={{ color: netReturn >= 0 ? '#10b981' : '#ef4444', fontWeight: 800 }}>
+                {roiPct !== null ? `${roiPct}% ROI` : 'Enter monthly spend'}
+              </span>
+            </div>
           </div>
-          <div className="kpi-card" style={{ borderLeft: '4px solid #38bdf8', margin: 0, padding: '0.9rem' }}>
+
+          <div className="dash-roi-stat" style={{ borderLeft: '3px solid #38bdf8' }}>
             <span className="kpi-label">Cost Per Lead</span>
             <span className="kpi-value" style={{ color: '#38bdf8', fontSize: '1.4rem' }}>
-              {leads.length && monthlyCost ? `₹${Math.round(monthlyCost / leads.length).toLocaleString()}` : '—'}
+              {costPerLead !== null ? `₹${costPerLead.toLocaleString()}` : '—'}
             </span>
-            <div className="kpi-trend">{leads.length} total captured</div>
+            <div className="kpi-trend">{leads.length.toLocaleString()} total captured</div>
           </div>
-          <div className="kpi-card" style={{ borderLeft: '4px solid #f59e0b', margin: 0, padding: '0.9rem' }}>
+
+          <div className="dash-roi-stat" style={{ borderLeft: '3px solid #f59e0b' }}>
             <span className="kpi-label">Cost Per Paid Order</span>
             <span className="kpi-value" style={{ color: '#f59e0b', fontSize: '1.4rem' }}>
-              {billedLeadIds.size && monthlyCost ? `₹${Math.round(monthlyCost / billedLeadIds.size).toLocaleString()}` : '—'}
+              {costPerOrder !== null ? `₹${costPerOrder.toLocaleString()}` : '—'}
             </span>
-            <div className="kpi-trend">{billedLeadIds.size} paid conversions</div>
+            <div className="kpi-trend">{billedLeadIds.size} billed conversion{billedLeadIds.size !== 1 ? 's' : ''}</div>
           </div>
         </div>
       </div>
 
-      {/* Charts Grid */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(260px, 100%), 1fr))', gap: '1rem' }}>
-        <ChartCard title="Lead Status Distribution" canvasRef={refDist} hasData={leads.length > 0} />
-        <ChartCard title="Monthly Revenue & Pipeline Trend" canvasRef={refTrend} hasData={leads.some(l => l.date) || paidInvoices.length > 0} />
-        <ChartCard title="Sales Funnel Conversion" canvasRef={refFunnel} hasData={leads.length > 0} />
-        <ChartCard title="Top Categories by Revenue" canvasRef={refProduct} hasData={leads.filter(l => DATA_CONFIG.getWonStatusLabels().includes(l.status)).length > 0} />
-        <ChartCard title="City-wise Revenue Performance" canvasRef={refCity} hasData={paidInvoices.length > 0} />
-        <ChartCard title="Lost Deal Root Cause Analysis" canvasRef={refLost} hasData={leads.filter(l => DATA_CONFIG.getLostStatusLabels().includes(l.status)).length > 0} />
+      {/* 12-Column Executive Bento Analytics Grid */}
+      <div className="dash-bento-grid">
+        {/* Row 1 Left: Hero Monthly Trend (8 cols) */}
+        <ChartCard
+          spanClass="dash-span-8"
+          height={255}
+          title="Monthly Revenue & Pipeline Trend"
+          subtitle="Last 6 months collected revenue vs incoming enquiries"
+          badge="6-Month Velocity"
+          badgeColor="#10b981"
+          canvasRef={refTrend}
+          hasData={leads.some(l => l.date) || paidInvoices.length > 0}
+        />
+
+        {/* Row 1 Right: Lead Status Distribution Donut + Custom Breakdown (4 cols) */}
+        <div className="glass-card dash-bento-card dash-span-4">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.6rem', marginBottom: '0.9rem' }}>
+            <div>
+              <h4 style={{ fontSize: '0.84rem', color: 'var(--text-main)', fontWeight: 800 }}>
+                Lead Status Distribution
+              </h4>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)', marginTop: 2 }}>
+                Live stage mix across pipeline
+              </div>
+            </div>
+            <span style={{ fontSize: '0.69rem', fontWeight: 700, padding: '0.2rem 0.55rem', borderRadius: 999, background: 'var(--bg-card2)', border: '1px solid var(--glass-border)', color: '#38bdf8' }}>
+              {leads.length} Total
+            </span>
+          </div>
+
+          {statusBreakdown.length ? (
+            <div className="dash-donut-layout">
+              <div className="dash-donut-canvas-wrap">
+                <canvas ref={refDist} />
+                <div className="dash-donut-center">
+                  <span style={{ fontSize: '1.45rem', fontWeight: 800, color: 'var(--text-main)', lineHeight: 1.05, fontVariantNumeric: 'tabular-nums' }}>
+                    {leads.length}
+                  </span>
+                  <span style={{ fontSize: '0.62rem', fontWeight: 700, color: 'var(--text-dim)', textTransform: 'uppercase', letterSpacing: '0.07em', marginTop: 2 }}>
+                    Leads
+                  </span>
+                </div>
+              </div>
+              <div className="dash-donut-legend">
+                {statusBreakdown.map(item => (
+                  <div key={item.status} className="dash-legend-row">
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0, overflow: 'hidden' }}>
+                      <span style={{ width: 8, height: 8, borderRadius: '50%', background: item.color, flexShrink: 0 }} />
+                      <span style={{ color: 'var(--text-main)', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {item.status}
+                      </span>
+                    </span>
+                    <span style={{ color: 'var(--text-dim)', fontWeight: 700, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>
+                      {item.count} <span style={{ opacity: 0.7 }}>({item.pct}%)</span>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-dim)', fontSize: '0.84rem' }}>
+              No leads recorded yet
+            </div>
+          )}
+        </div>
+
+        {/* Row 2 Left: Sales Funnel Conversion (6 cols) */}
+        <ChartCard
+          spanClass="dash-span-6"
+          height={235}
+          title="Sales Funnel Conversion"
+          subtitle="Progression from enquiry capture to billed invoice"
+          badge={`${conversionRate}% Won / Valid`}
+          badgeColor="#818cf8"
+          canvasRef={refFunnel}
+          hasData={leads.length > 0}
+        />
+
+        {/* Row 2 Right: Lost Deal Root Cause Analysis (6 cols) */}
+        <ChartCard
+          spanClass="dash-span-6"
+          height={235}
+          title="Lost Deal Root Cause Analysis"
+          subtitle="Top reasons deals closed as Lost / Not Interested"
+          badge={`${lostLeads.length} Lost`}
+          badgeColor="#ef4444"
+          canvasRef={refLost}
+          hasData={lostLeads.length > 0}
+        />
+
+        {/* Row 3 Left: Top Categories by Revenue (6 cols) */}
+        <ChartCard
+          spanClass="dash-span-6"
+          height={240}
+          title="Top Categories by Revenue"
+          subtitle="Confirmed sales revenue split across product categories"
+          badge="Catalog Mix"
+          badgeColor="#10b981"
+          canvasRef={refProduct}
+          hasData={leads.filter(l => DATA_CONFIG.getWonStatusLabels().includes(l.status)).length > 0}
+        />
+
+        {/* Row 3 Right: City-wise Revenue Performance (6 cols) */}
+        <ChartCard
+          spanClass="dash-span-6"
+          height={240}
+          title="City-wise Revenue Performance"
+          subtitle="Highest-performing billing cities & regional hubs"
+          badge="Top Cities"
+          badgeColor="#38bdf8"
+          canvasRef={refCity}
+          hasData={paidInvoices.length > 0}
+        />
       </div>
     </div>
   );

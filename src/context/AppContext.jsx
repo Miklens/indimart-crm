@@ -1,7 +1,7 @@
 /* eslint-disable react-hooks/set-state-in-effect, react-refresh/only-export-components */
 import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { generateInvoiceNumber, DATA_CONFIG, normalizeContact, isValidContactPhone, getLeadForInvoice, getLocalYmd, normalizeDeliveryStatus, getEffectiveLeadDeliveryStatus } from '../utils/dataConfig';
-import { findDuplicateLeadInList, mergeLeadEnrichment, normalizeProductKey } from '../utils/deduplication';
+import { findDuplicateLeadInList, mergeLeadEnrichment, normalizeProductKey, isGenericBuyerName } from '../utils/deduplication';
 import {
   getCustomerProfileId,
   buildProductPriceEntriesFromInvoice,
@@ -14,7 +14,7 @@ import {
 import { isFirebaseConfigured, initFirebaseIfConfigured, getFirebaseConfig, getCurrentUser } from '../firebase';
 import {
   fsSetLead, fsUpdateLead, fsBatchUpdateLeads, fsDeleteLead, fsListenLeads, fsCreateLeadSafe,
-  fsSetCustomer, fsListenCustomers,
+  fsSetCustomer, fsDeleteCustomer, fsListenCustomers,
   fsSetCustomerNote, fsDeleteCustomerNote, fsListenCustomerNotes,
   fsSetInvoice, fsBatchSetInvoices, fsDeleteInvoice, fsListenInvoices,
   fsSetProduct, fsDeleteProduct, fsGetProducts,
@@ -2057,53 +2057,183 @@ export function AppProvider({ children, authUser }) {
   }, [fbEnabled, persist, showBanner]);
 
   const saveCustomerProfile = useCallback(async (profileData = {}) => {
-    const validPhone = isValidContactPhone(profileData.contact) ? normalizeContact(profileData.contact) : '';
+    const rawContactInput = String(profileData.contact ?? '').trim();
+    if (rawContactInput && !isValidContactPhone(rawContactInput)) {
+      throw new Error('Please enter a valid phone number (at least 7 digits)');
+    }
+    const validPhone = rawContactInput ? normalizeContact(rawContactInput) : '';
+    const prevRawContact = String(profileData.previousContact ?? '').trim();
+    const prevValidPhone = isValidContactPhone(prevRawContact) ? normalizeContact(prevRawContact) : '';
     const cleanName = String(profileData.customerName || profileData.name || '').trim();
-    const customerId = profileData.id && !/^c_0+$/.test(profileData.id)
-      ? profileData.id
-      : getCustomerProfileId({ contact: validPhone, customerName: cleanName });
-    if (!customerId) throw new Error('Customer name or valid phone number required');
 
     const prevCustomers = customersRef.current;
-    const existingCust = prevCustomers.find(c => c.id === customerId)
-      || (validPhone ? prevCustomers.find(c => isValidContactPhone(c?.contact) && normalizeContact(c.contact) === validPhone) : null);
+    const requestedOldId = (profileData.previousCustomerId || profileData.id || '').trim();
+    const validRequestedOldId = requestedOldId && !/^c_0+$/.test(requestedOldId) ? requestedOldId : '';
+
+    const sourceCust = (validRequestedOldId ? prevCustomers.find(c => c.id === validRequestedOldId) : null)
+      || (prevValidPhone ? prevCustomers.find(c => isValidContactPhone(c?.contact) && normalizeContact(c.contact) === prevValidPhone) : null)
+      || null;
+
+    const oldPhone = prevValidPhone
+      || (isValidContactPhone(sourceCust?.contact) ? normalizeContact(sourceCust.contact) : '');
+    const oldCustomerId = sourceCust?.id
+      || validRequestedOldId
+      || getCustomerProfileId({ contact: oldPhone, customerName: cleanName });
+
+    const phoneChanged = Boolean(validPhone && oldPhone && validPhone !== oldPhone);
+    const assignedPhoneFirstTime = Boolean(validPhone && !oldPhone);
+
+    const computedTargetId = validPhone
+      ? getCustomerProfileId({ contact: validPhone, customerName: cleanName })
+      : (oldCustomerId || getCustomerProfileId({ contact: '', customerName: cleanName }));
+    if (!computedTargetId) throw new Error('Customer name or valid phone number required');
+
+    const targetCust = prevCustomers.find(c => c.id === computedTargetId)
+      || (validPhone ? prevCustomers.find(c => isValidContactPhone(c?.contact) && normalizeContact(c.contact) === validPhone) : null)
+      || null;
+
+    const finalId = targetCust?.id || computedTargetId;
+    const isMergingDistinctProfile = Boolean(targetCust && sourceCust && targetCust.id !== sourceCust.id);
+    const baseCust = targetCust || sourceCust;
+
+    // Detect if another existing account (invoices/leads/customers/notes) already uses the new phone number
+    const existingTargetActivity = (phoneChanged || assignedPhoneFirstTime) && (
+      Boolean(targetCust && targetCust.id !== sourceCust?.id)
+      || leadsRef.current.some(l => isValidContactPhone(l?.contact) && normalizeContact(l.contact) === validPhone)
+      || invoiceHistoryRef.current.some(inv => {
+        const rawC = inv?.customerContact || inv?.contact || '';
+        return isValidContactPhone(rawC) && normalizeContact(rawC) === validPhone;
+      })
+    );
+
+    const pickMergedField = (incomingVal, targetVal, sourceVal = '') => {
+      const inc = incomingVal !== undefined ? String(incomingVal).trim() : undefined;
+      if (isMergingDistinctProfile || (existingTargetActivity && targetCust)) {
+        return String(targetVal || inc || sourceVal || '').trim();
+      }
+      if (inc !== undefined) return inc;
+      return String(targetVal || sourceVal || '').trim();
+    };
+
+    const mergedPrices = mergeProductPrices(
+      targetCust?.productPrices || [],
+      sourceCust && sourceCust.id !== targetCust?.id ? (sourceCust.productPrices || []) : []
+    );
+    const mergedRemovedKeys = Array.from(new Set([
+      ...(targetCust?.removedProductPriceKeys || []),
+      ...(sourceCust && sourceCust.id !== targetCust?.id ? (sourceCust.removedProductPriceKeys || []) : []),
+    ]));
 
     const nextCustomer = {
-      ...(existingCust || {}),
-      id: existingCust?.id || customerId,
-      customerName: cleanName || existingCust?.customerName || 'Customer',
-      contact: validPhone || existingCust?.contact || '',
-      city: profileData.city !== undefined ? String(profileData.city).trim() : (existingCust?.city || ''),
-      state: profileData.state !== undefined ? String(profileData.state).trim() : (existingCust?.state || ''),
-      gst: profileData.gst !== undefined ? String(profileData.gst).trim().toUpperCase() : (existingCust?.gst || ''),
-      email: profileData.email !== undefined ? String(profileData.email).trim() : (existingCust?.email || ''),
-      address: profileData.address !== undefined ? String(profileData.address).trim() : (existingCust?.address || ''),
-      companyName: profileData.companyName !== undefined ? String(profileData.companyName).trim() : (existingCust?.companyName || ''),
-      notes: profileData.notes !== undefined ? String(profileData.notes).trim() : (existingCust?.notes || ''),
-      productPrices: existingCust?.productPrices || [],
-      removedProductPriceKeys: existingCust?.removedProductPriceKeys || [],
+      ...(baseCust || {}),
+      id: finalId,
+      customerName: (isMergingDistinctProfile && targetCust?.customerName && !isGenericBuyerName(targetCust.customerName))
+        ? targetCust.customerName
+        : (cleanName || baseCust?.customerName || 'Customer'),
+      contact: validPhone || baseCust?.contact || '',
+      city: pickMergedField(profileData.city, targetCust?.city, sourceCust?.city),
+      state: pickMergedField(profileData.state, targetCust?.state, sourceCust?.state),
+      gst: pickMergedField(
+        profileData.gst !== undefined ? String(profileData.gst).toUpperCase() : undefined,
+        targetCust?.gst,
+        sourceCust?.gst
+      ).toUpperCase(),
+      email: pickMergedField(profileData.email, targetCust?.email, sourceCust?.email),
+      address: pickMergedField(profileData.address, targetCust?.address, sourceCust?.address),
+      companyName: pickMergedField(profileData.companyName, targetCust?.companyName, sourceCust?.companyName),
+      notes: pickMergedField(profileData.notes, targetCust?.notes, sourceCust?.notes),
+      productPrices: mergedPrices,
+      removedProductPriceKeys: mergedRemovedKeys,
       updatedAt: new Date().toISOString(),
     };
 
-    const nextCustomers = existingCust
-      ? prevCustomers.map(c => (c.id === existingCust.id ? nextCustomer : c))
-      : [...prevCustomers, nextCustomer];
+    // Update customers state (remove stale source doc if ID changed / merged)
+    const staleSourceId = sourceCust && sourceCust.id !== nextCustomer.id ? sourceCust.id : null;
+    const filteredCustomers = prevCustomers.filter(c => c.id !== nextCustomer.id && c.id !== staleSourceId);
+    const nextCustomers = [...filteredCustomers, nextCustomer];
     customersRef.current = nextCustomers;
     setCustomers(nextCustomers);
     persist('indimart_customers', nextCustomers);
     if (fbEnabled) {
       await fsSetCustomer(nextCustomer);
+      if (staleSourceId) {
+        await fsDeleteCustomer(staleSourceId).catch(console.error);
+      }
     }
 
-    // Backfill missing city/state/gst on matching leads
+    // Re-assign phone on matching invoices & backfill missing city/state/gst
+    let updatedInvoicesCount = 0;
+    if (validPhone && (phoneChanged || assignedPhoneFirstTime)) {
+      const changedInvoices = [];
+      const nextInvoices = invoiceHistoryRef.current.map(inv => {
+        if (!inv) return inv;
+        const rawC = inv.customerContact || inv.contact || '';
+        const invPhone = isValidContactPhone(rawC) ? normalizeContact(rawC) : '';
+        const matchesOld = Boolean(oldPhone && invPhone === oldPhone);
+        const matchesNameless = Boolean(
+          assignedPhoneFirstTime && !invPhone && cleanName && !isGenericBuyerName(cleanName)
+          && String(inv.customerName || '').trim().toLowerCase() === cleanName.toLowerCase()
+        );
+        if (!matchesOld && !matchesNameless) return inv;
+
+        updatedInvoicesCount++;
+        const updatedVersions = Array.isArray(inv.versions)
+          ? inv.versions.map(v => ({
+            ...v,
+            customerContact: validPhone,
+            ...(v.customerCity ? {} : (nextCustomer.city ? { customerCity: nextCustomer.city } : {})),
+            ...(v.customerState ? {} : (nextCustomer.state ? { customerState: nextCustomer.state } : {})),
+            ...(v.customerGst ? {} : (nextCustomer.gst ? { customerGst: nextCustomer.gst } : {})),
+          }))
+          : inv.versions;
+
+        const nextInv = {
+          ...inv,
+          customerContact: validPhone,
+          ...(inv.contact !== undefined ? { contact: validPhone } : {}),
+          ...(inv.customerCity ? {} : (nextCustomer.city ? { customerCity: nextCustomer.city } : {})),
+          ...(inv.customerState ? {} : (nextCustomer.state ? { customerState: nextCustomer.state } : {})),
+          ...(inv.customerGst ? {} : (nextCustomer.gst ? { customerGst: nextCustomer.gst } : {})),
+          versions: updatedVersions,
+          updatedAt: new Date().toISOString(),
+        };
+        changedInvoices.push(nextInv);
+        return nextInv;
+      });
+
+      if (changedInvoices.length > 0) {
+        invoiceHistoryRef.current = nextInvoices;
+        setInvoiceHistory(nextInvoices);
+        persist('indimart_invoices', nextInvoices);
+        if (fbEnabled) {
+          await fsBatchSetInvoices(changedInvoices).catch(console.error);
+        }
+      }
+    }
+
+    // Re-assign phone on matching leads & backfill missing city/state/gst
+    let updatedLeadsCount = 0;
     if (validPhone || cleanName) {
       const leadBatch = [];
       const nextLeads = leadsRef.current.map(l => {
         const lPhone = isValidContactPhone(l?.contact) ? normalizeContact(l.contact) : '';
-        const matches = (validPhone && lPhone === validPhone)
-          || (!validPhone && !lPhone && cleanName && String(l?.customerName || '').trim().toLowerCase() === cleanName.toLowerCase());
-        if (!matches) return l;
+        const matchesOld = Boolean(oldPhone && lPhone === oldPhone && phoneChanged);
+        const matchesNameless = Boolean(
+          assignedPhoneFirstTime && !lPhone && cleanName && !isGenericBuyerName(cleanName)
+          && String(l?.customerName || '').trim().toLowerCase() === cleanName.toLowerCase()
+        );
+        const matchesTarget = Boolean(
+          (validPhone && lPhone === validPhone)
+          || (!validPhone && !lPhone && cleanName && String(l?.customerName || '').trim().toLowerCase() === cleanName.toLowerCase())
+        );
+
+        if (!matchesOld && !matchesNameless && !matchesTarget) return l;
+
         const patch = {};
+        if ((matchesOld || matchesNameless) && validPhone && lPhone !== validPhone) {
+          patch.contact = validPhone;
+          updatedLeadsCount++;
+        }
         if (nextCustomer.city && !l.city) patch.city = nextCustomer.city;
         if (nextCustomer.state && !l.state) patch.state = nextCustomer.state;
         if (nextCustomer.gst && !l.gst) patch.gst = nextCustomer.gst;
@@ -2117,12 +2247,111 @@ export function AppProvider({ children, authUser }) {
         setLeads(nextLeads);
         persist('indimart_leads', nextLeads);
         if (fbEnabled) {
-          fsBatchUpdateLeads(leadBatch).catch(console.error);
+          await fsBatchUpdateLeads(leadBatch).catch(console.error);
         }
       }
     }
 
-    return nextCustomer;
+    // Re-assign / merge customerNotes when phone or customerId changed
+    let updatedNotesCount = 0;
+    if (validPhone && (phoneChanged || assignedPhoneFirstTime || (oldCustomerId && oldCustomerId !== nextCustomer.id))) {
+      const currentNotes = customerNotesRef.current;
+      const targetPadId = `pad_${nextCustomer.id}`.slice(0, 96);
+      const oldPadId = oldCustomerId ? `pad_${oldCustomerId}`.slice(0, 96) : '';
+      const existingTargetPad = currentNotes.find(n => n && n.id === targetPadId);
+
+      const notesToSave = [];
+      const noteIdsToDelete = new Set();
+      let workingNotes = [...currentNotes];
+
+      currentNotes.forEach(note => {
+        if (!note) return;
+        const notePhone = isValidContactPhone(note.contact) ? normalizeContact(note.contact) : '';
+        const matchesOldNote = Boolean(
+          (oldCustomerId && note.customerId === oldCustomerId && oldCustomerId !== nextCustomer.id)
+          || (oldPhone && notePhone === oldPhone)
+          || (oldPadId && note.id === oldPadId && oldPadId !== targetPadId)
+        );
+        if (!matchesOldNote) return;
+
+        updatedNotesCount++;
+        if ((note.noteType === 'scratchpad' || String(note.id || '').startsWith('pad_')) && note.id !== targetPadId) {
+          const oldContent = String(note.content || '').trim();
+          if (oldContent) {
+            const baseTarget = notesToSave.find(n => n.id === targetPadId) || existingTargetPad;
+            if (baseTarget) {
+              const baseContent = String(baseTarget.content || '').trim();
+              const mergedContent = (!baseContent || baseContent === oldContent)
+                ? (baseContent || oldContent)
+                : (baseContent.includes(oldContent) ? baseContent : `${baseContent}\n\n---\n${oldContent}`);
+              const mergedPad = {
+                ...baseTarget,
+                customerId: nextCustomer.id,
+                customerName: nextCustomer.customerName,
+                contact: validPhone,
+                content: mergedContent,
+                updatedAt: new Date().toISOString(),
+              };
+              const idx = notesToSave.findIndex(n => n.id === targetPadId);
+              if (idx >= 0) notesToSave[idx] = mergedPad;
+              else notesToSave.push(mergedPad);
+              workingNotes = workingNotes.map(n => (n.id === targetPadId ? mergedPad : n));
+            } else {
+              const movedPad = {
+                ...note,
+                id: targetPadId,
+                customerId: nextCustomer.id,
+                customerName: nextCustomer.customerName,
+                contact: validPhone,
+                updatedAt: new Date().toISOString(),
+              };
+              notesToSave.push(movedPad);
+              workingNotes = [movedPad, ...workingNotes];
+            }
+          }
+          noteIdsToDelete.add(note.id);
+        } else {
+          const movedNote = {
+            ...note,
+            customerId: nextCustomer.id,
+            customerName: nextCustomer.customerName,
+            contact: validPhone,
+            updatedAt: new Date().toISOString(),
+          };
+          notesToSave.push(movedNote);
+          workingNotes = workingNotes.map(n => (n.id === note.id ? movedNote : n));
+        }
+      });
+
+      if (noteIdsToDelete.size > 0) {
+        workingNotes = workingNotes.filter(n => !noteIdsToDelete.has(n.id));
+      }
+
+      if (notesToSave.length > 0 || noteIdsToDelete.size > 0) {
+        customerNotesRef.current = workingNotes;
+        setCustomerNotes(workingNotes);
+        persist('indimart_customer_notes', workingNotes);
+        if (fbEnabled) {
+          for (const n of notesToSave) {
+            await fsSetCustomerNote(n).catch(console.error);
+          }
+          for (const delId of noteIdsToDelete) {
+            await fsDeleteCustomerNote(delId).catch(console.error);
+          }
+        }
+      }
+    }
+
+    return {
+      ...nextCustomer,
+      _mergeMeta: {
+        mergedExisting: Boolean(existingTargetActivity),
+        phoneChanged: Boolean(phoneChanged || assignedPhoneFirstTime),
+        updatedLeadsCount,
+        updatedInvoicesCount,
+        updatedNotesCount,
+      },
+    };
   }, [persist, fbEnabled]);
 
   // ── Customer Notes (Notepad Scratchpad + Discussion Entries) ────────────────

@@ -48,7 +48,7 @@ const PAY_COLOR = { Paid: '#10b981', Partial: '#f59e0b', Pending: '#ef4444' };
 export default function Customer360({ customer, onClose }) {
   const { leads, customers, customerNotes, invoiceHistory, saveCustomerProfile, addLead, showBanner } = useApp();
   useEscapeClose(true, onClose);
-  const { openLead } = useAppUI() || {};
+  const { openLead, openCustomer360 } = useAppUI() || {};
   const [expandedLead, setExpandedLead] = useState(null);
   const [viewInvoice, setViewInvoice] = useState(null);
   const [createInvoiceOpen, setCreateInvoiceOpen] = useState(false);
@@ -138,16 +138,84 @@ export default function Customer360({ customer, onClose }) {
     setEditingProfile(true);
   };
 
+  const phoneEditInfo = useMemo(() => {
+    if (!editingProfile) return null;
+    const raw = String(form.contact || '').trim();
+    if (!raw) return null;
+    if (!isValidContactPhone(raw)) {
+      return { invalid: true };
+    }
+    const nextNorm = normalizeContact(raw);
+    const curNorm = displayContact ? normalizeContact(displayContact) : '';
+    if (!nextNorm || nextNorm === curNorm) return null;
+
+    const existingProf = customers.find(c => isValidContactPhone(c?.contact) && normalizeContact(c.contact) === nextNorm);
+    const matchedLeads = leads.filter(l => isValidContactPhone(l?.contact) && normalizeContact(l.contact) === nextNorm);
+    const matchedInvs = invoiceHistory.filter(inv => {
+      const cRaw = inv?.customerContact || inv?.contact || '';
+      return isValidContactPhone(cRaw) && normalizeContact(cRaw) === nextNorm;
+    });
+    const exists = Boolean(existingProf || matchedLeads.length || matchedInvs.length);
+    const targetName = existingProf?.customerName
+      || matchedInvs.find(i => i?.customerName && !isGenericName(i.customerName))?.customerName
+      || matchedLeads.find(l => l?.customerName && !isGenericName(l.customerName))?.customerName
+      || 'Existing Customer';
+
+    return {
+      invalid: false,
+      changed: true,
+      nextNorm,
+      exists,
+      targetName,
+      invoiceCount: matchedInvs.length,
+      leadCount: matchedLeads.length,
+    };
+  }, [editingProfile, form.contact, displayContact, customers, leads, invoiceHistory]);
+
   const handleSaveProfile = async (e) => {
     e.preventDefault();
     setSavingProfile(true);
     try {
-      await saveCustomerProfile({
-        id: storedProfile?.id,
+      const saved = await saveCustomerProfile({
+        id: storedProfile?.id || resolvedCustomerId,
+        previousCustomerId: resolvedCustomerId,
+        previousContact: displayContact,
         ...form,
       });
-      showBanner('✅ Customer profile updated', 'success');
+      const meta = saved?._mergeMeta || {};
+      if (meta.mergedExisting) {
+        const parts = [];
+        if (meta.updatedInvoicesCount) parts.push(`${meta.updatedInvoicesCount} invoice${meta.updatedInvoicesCount !== 1 ? 's' : ''}`);
+        if (meta.updatedLeadsCount) parts.push(`${meta.updatedLeadsCount} lead${meta.updatedLeadsCount !== 1 ? 's' : ''}`);
+        if (meta.updatedNotesCount) parts.push(`${meta.updatedNotesCount} note${meta.updatedNotesCount !== 1 ? 's' : ''}`);
+        const detail = parts.length ? ` (moved ${parts.join(', ')})` : '';
+        showBanner(`✅ Merged into ${saved.customerName} (${saved.contact})${detail}`, 'success');
+      } else if (meta.phoneChanged) {
+        const parts = [];
+        if (meta.updatedInvoicesCount) parts.push(`${meta.updatedInvoicesCount} invoice${meta.updatedInvoicesCount !== 1 ? 's' : ''}`);
+        if (meta.updatedLeadsCount) parts.push(`${meta.updatedLeadsCount} lead${meta.updatedLeadsCount !== 1 ? 's' : ''}`);
+        if (meta.updatedNotesCount) parts.push(`${meta.updatedNotesCount} note${meta.updatedNotesCount !== 1 ? 's' : ''}`);
+        const detail = parts.length ? ` across ${parts.join(', ')}` : '';
+        showBanner(`✅ Updated phone to ${saved.contact}${detail}`, 'success');
+      } else {
+        showBanner('✅ Customer profile updated', 'success');
+      }
       setEditingProfile(false);
+      if (saved && (meta.phoneChanged || meta.mergedExisting)) {
+        openCustomer360?.({
+          ...customer,
+          name: saved.customerName,
+          customerName: saved.customerName,
+          contact: saved.contact,
+          city: saved.city,
+          state: saved.state,
+          gst: saved.gst,
+          email: saved.email,
+          companyName: saved.companyName,
+          address: saved.address,
+          notes: saved.notes,
+        });
+      }
     } catch (err) {
       showBanner(`❌ Failed to save profile: ${err?.message || 'Error'}`, 'error');
     } finally {
@@ -372,12 +440,29 @@ export default function Customer360({ customer, onClose }) {
                 <input value={form.notes} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))} placeholder="Short header summary (preferred transport, terms...)" />
               </div>
             </div>
+            {phoneEditInfo?.invalid && (
+              <div style={{ marginTop: '0.6rem', padding: '0.5rem 0.75rem', borderRadius: '0.5rem', background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.35)', color: '#fca5a5', fontSize: '0.74rem' }}>
+                ⚠️ Enter a valid phone number (at least 7 digits).
+              </div>
+            )}
+            {phoneEditInfo && !phoneEditInfo.invalid && phoneEditInfo.exists && (
+              <div style={{ marginTop: '0.6rem', padding: '0.55rem 0.75rem', borderRadius: '0.5rem', background: 'rgba(16,185,129,0.12)', border: '1px solid rgba(16,185,129,0.35)', color: '#6ee7b7', fontSize: '0.75rem', lineHeight: 1.4 }}>
+                🔗 Existing account found for <strong>{phoneEditInfo.nextNorm}</strong>: <strong>{phoneEditInfo.targetName}</strong>
+                {phoneEditInfo.invoiceCount || phoneEditInfo.leadCount ? ` (${phoneEditInfo.invoiceCount} invoice${phoneEditInfo.invoiceCount !== 1 ? 's' : ''}, ${phoneEditInfo.leadCount} lead${phoneEditInfo.leadCount !== 1 ? 's' : ''})` : ''}.
+                Saving will merge this account&apos;s orders, leads, prices &amp; notes into that single account.
+              </div>
+            )}
+            {phoneEditInfo && !phoneEditInfo.invalid && !phoneEditInfo.exists && (
+              <div style={{ marginTop: '0.6rem', padding: '0.5rem 0.75rem', borderRadius: '0.5rem', background: 'rgba(56,189,248,0.12)', border: '1px solid rgba(56,189,248,0.3)', color: '#7dd3fc', fontSize: '0.74rem' }}>
+                ℹ️ Saving will update this phone number across all linked invoices, leads, client prices &amp; notes.
+              </div>
+            )}
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.75rem' }}>
               <button type="button" className="btn btn-secondary" onClick={() => setEditingProfile(false)} style={{ fontSize: '0.76rem', minHeight: 32 }}>
                 Cancel
               </button>
-              <button type="submit" className="btn btn-primary" disabled={savingProfile} style={{ fontSize: '0.76rem', minHeight: 32 }}>
-                <Check size={14} /> {savingProfile ? 'Saving...' : 'Save Profile'}
+              <button type="submit" className="btn btn-primary" disabled={savingProfile || phoneEditInfo?.invalid} style={{ fontSize: '0.76rem', minHeight: 32 }}>
+                <Check size={14} /> {savingProfile ? 'Saving...' : (phoneEditInfo?.exists ? 'Merge & Save Profile' : 'Save Profile')}
               </button>
             </div>
           </form>

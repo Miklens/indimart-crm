@@ -204,7 +204,11 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut, onLock }) {
 
   const openCustomer360WithHistory = (cust) => {
     if (cust) {
-      window.history.pushState({ overlay: 'customer360', section: currentSection }, '');
+      if (window.history.state?.overlay === 'customer360') {
+        window.history.replaceState({ overlay: 'customer360', section: currentSection }, '');
+      } else {
+        window.history.pushState({ overlay: 'customer360', section: currentSection }, '');
+      }
       setCustomer360(cust);
     } else {
       setCustomer360(null);

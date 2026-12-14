@@ -214,11 +214,16 @@ export default function Customer360({ customer, onClose }) {
 
                   return (
                     <div key={inv.invoiceNumber} style={{ background: 'var(--bg-card2)', borderRadius: '0.6rem', border: '1px solid var(--glass-border)', padding: '0.65rem 0.85rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <div>
+                      <div style={{ minWidth: 0, flex: 1 }}>
                         <div style={{ fontWeight: 700, fontSize: '0.84rem', color: 'var(--primary)', cursor: 'pointer' }} onClick={() => setViewInvoice(inv)}>
                           {inv.invoiceNumber}
                         </div>
                         <div style={{ fontSize: '0.68rem', color: 'var(--text-dim)', marginTop: 2 }}>{latest.invoiceDate || '—'}</div>
+                        {(latest.items || []).some(it => it?.name) && (
+                          <div style={{ fontSize: '0.68rem', color: 'var(--text-dim)', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {(latest.items || []).map(it => it?.name).filter(Boolean).join(', ')}
+                          </div>
+                        )}
                       </div>
                       <div style={{ textAlign: 'right' }}>
                         <div style={{ fontWeight: 700, fontSize: '0.85rem' }}>₹{total.toLocaleString()}</div>

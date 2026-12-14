@@ -16,6 +16,7 @@
 const SHEET_NAMES = {
   LEADS: 'Leads',
   CUSTOMERS: 'Customers',
+  CLIENT_PRICES: 'ClientProductPrices',
   PRODUCTS: 'Products',
   SETTINGS: 'CompanySettings',
   INVOICES: 'Invoices',
@@ -307,11 +308,23 @@ function setupSheets() {
   if (!customersSheet) customersSheet = ss.insertSheet(SHEET_NAMES.CUSTOMERS);
   const customersHeaders = [
     'id', 'customerName', 'contact', 'city', 'state', 'gst',
-    'productPrices', 'latestInvoiceNumber', 'latestInvoiceDate', 'updatedAt'
+    'priceSummary', 'productPrices', 'latestInvoiceNumber', 'latestInvoiceDate', 'updatedAt'
   ];
   ensureHeaderRow(customersSheet, customersHeaders, '#0ea5e9', '#ffffff');
   customersSheet.setColumnWidth(2, 180);
-  customersSheet.setColumnWidth(7, 380);
+  customersSheet.setColumnWidth(7, 340);
+  customersSheet.setColumnWidth(8, 340);
+
+  // 1c. CLIENT PRODUCT PRICES SHEET (Flat human-readable 1 row per Customer x Product)
+  let clientPricesSheet = ss.getSheetByName(SHEET_NAMES.CLIENT_PRICES);
+  if (!clientPricesSheet) clientPricesSheet = ss.insertSheet(SHEET_NAMES.CLIENT_PRICES);
+  const clientPricesHeaders = [
+    'customerId', 'customerName', 'contact', 'city', 'productName',
+    'price', 'unit', 'gst', 'hsn', 'invoiceNumber', 'version', 'invoiceDate', 'leadId', 'source', 'updatedAt'
+  ];
+  ensureHeaderRow(clientPricesSheet, clientPricesHeaders, '#0284c7', '#ffffff');
+  clientPricesSheet.setColumnWidth(2, 180);
+  clientPricesSheet.setColumnWidth(5, 220);
 
   // 2. PRODUCTS SHEET 
   let productsSheet = ss.getSheetByName(SHEET_NAMES.PRODUCTS);
@@ -1473,13 +1486,45 @@ function syncAll(data) {
       ], '#1a73e8');
     }
 
-    // Sync Customers (Per-Client Latest Product Pricing & Profile)
+    // Sync Customers (Per-Client Latest Product Pricing & Profile) + Flat ClientProductPrices
     if (data.customers) {
-      const sortedCustomers = data.customers.slice().sort(naturalSortAsc('customerName'));
+      const sortedCustomers = data.customers.slice().sort(naturalSortAsc('customerName')).map(c => {
+        const prices = Array.isArray(c.productPrices) ? c.productPrices : [];
+        const summary = prices.map(p => `${p.productName}: ₹${p.price}/${p.unit || 'Ltr'}`).join(' | ');
+        return Object.assign({}, c, { priceSummary: summary });
+      });
       updateSheet(ss, SHEET_NAMES.CUSTOMERS, sortedCustomers, [
         'id', 'customerName', 'contact', 'city', 'state', 'gst',
-        'productPrices', 'latestInvoiceNumber', 'latestInvoiceDate', 'updatedAt'
+        'priceSummary', 'productPrices', 'latestInvoiceNumber', 'latestInvoiceDate', 'updatedAt'
       ], '#0ea5e9');
+
+      const flatClientPrices = [];
+      sortedCustomers.forEach(c => {
+        const prices = Array.isArray(c.productPrices) ? c.productPrices : [];
+        prices.forEach(p => {
+          flatClientPrices.push({
+            customerId: c.id || '',
+            customerName: c.customerName || '',
+            contact: c.contact || '',
+            city: c.city || '',
+            productName: p.productName || '',
+            price: p.price !== undefined ? p.price : 0,
+            unit: p.unit || 'Ltr',
+            gst: p.gst !== undefined ? p.gst : '5',
+            hsn: p.hsn || '',
+            invoiceNumber: p.invoiceNumber || '',
+            version: p.version || 1,
+            invoiceDate: p.invoiceDate || '',
+            leadId: p.leadId || '',
+            source: p.source || '',
+            updatedAt: p.updatedAt || c.updatedAt || ''
+          });
+        });
+      });
+      updateSheet(ss, SHEET_NAMES.CLIENT_PRICES, flatClientPrices, [
+        'customerId', 'customerName', 'contact', 'city', 'productName',
+        'price', 'unit', 'gst', 'hsn', 'invoiceNumber', 'version', 'invoiceDate', 'leadId', 'source', 'updatedAt'
+      ], '#0284c7');
     }
 
     // Sync Products (Sorted by ID ascending)

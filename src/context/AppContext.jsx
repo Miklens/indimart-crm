@@ -9,6 +9,7 @@ import {
   removeProductPriceFromList,
   normalizeProductPriceEntry,
   syncLeadProductsFromInvoice,
+  compareInvoicesChronological,
 } from '../utils/customerPricing';
 import { isFirebaseConfigured, initFirebaseIfConfigured, getFirebaseConfig, getCurrentUser } from '../firebase';
 import {
@@ -873,11 +874,7 @@ export function AppProvider({ children, authUser }) {
   }, [persist, fbEnabled]);
 
   const syncPastInvoicePricesToProfiles = useCallback(async () => {
-    const sortedInv = [...invoiceHistoryRef.current].sort((a, b) => {
-      const ta = new Date(a?.updatedAt || a?.createdAt || 0).getTime() || 0;
-      const tb = new Date(b?.updatedAt || b?.createdAt || 0).getTime() || 0;
-      return ta - tb;
-    });
+    const sortedInv = [...invoiceHistoryRef.current].sort(compareInvoicesChronological);
 
     const custMap = new Map();
     customersRef.current.forEach(c => { if (c?.id) custMap.set(c.id, { ...c }); });

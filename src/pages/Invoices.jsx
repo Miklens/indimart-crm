@@ -86,7 +86,9 @@ export default function Invoices() {
       const name = (inv.customerName || '').toLowerCase();
       const contact = inv.customerContact || inv.contact || '';
       const city = (inv.customerCity || inv.city || '').toLowerCase();
-      return inv.invoiceNumber.toLowerCase().includes(s) || name.includes(s) || contact.includes(s) || city.includes(s) || ps.toLowerCase().includes(s);
+      const leadId = (inv.leadId || '').toLowerCase();
+      const itemNames = (latest.items || []).map(it => it?.name || '').join(' ').toLowerCase();
+      return inv.invoiceNumber.toLowerCase().includes(s) || name.includes(s) || contact.includes(s) || city.includes(s) || ps.toLowerCase().includes(s) || leadId.includes(s) || itemNames.includes(s);
     })
     .sort((a, b) => {
       const nd = getInvNum(b) - getInvNum(a);

@@ -1,8 +1,10 @@
 import { useApp } from '../context/AppContext';
+import { useAppUI } from '../context/AppUIContext';
 import { DATA_CONFIG, normalizeContact, parseLocation } from '../utils/dataConfig';
 
 export default function Insights() {
   const { leads, invoiceHistory } = useApp();
+  const { openCustomer360 } = useAppUI() || {};
 
   const contactLTV = {}; // key = contact || name fallback
   const contactMeta = {}; // key -> { contact, name }
@@ -75,7 +77,13 @@ export default function Insights() {
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                 <span style={{ fontWeight: 700, color: i === 0 ? '#f59e0b' : 'var(--text-dim)', fontSize: '0.8rem' }}>#{i + 1}</span>
                 <div>
-                  <div style={{ fontWeight: 600, fontSize: '0.85rem' }}>{c.name || c.key}</div>
+                  <div
+                    style={{ fontWeight: 600, fontSize: '0.85rem', cursor: openCustomer360 ? 'pointer' : 'default' }}
+                    onClick={() => openCustomer360?.({ name: c.name, contact: c.contact })}
+                    title="Open Customer 360 & Saved Prices"
+                  >
+                    {c.name || c.key}
+                  </div>
                   <div style={{ fontSize: '0.68rem', color: 'var(--text-dim)' }}>{c.contact}</div>
                 </div>
               </div>

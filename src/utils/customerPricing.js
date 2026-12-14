@@ -176,20 +176,53 @@ function invoiceMatchesClient(inv, { leadId = '', contact = '', customerName = '
   return false;
 }
 
+function parseInvoiceDateMs(raw) {
+  if (!raw) return 0;
+  const s = String(raw).trim();
+  const dmy = s.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/);
+  if (dmy) {
+    const t = new Date(`${dmy[3]}-${dmy[2]}-${dmy[1]}T12:00:00`).getTime();
+    return Number.isFinite(t) ? t : 0;
+  }
+  const ymd = s.match(/^(\d{4})[-/](\d{2})[-/](\d{2})/);
+  if (ymd) {
+    const t = new Date(`${ymd[1]}-${ymd[2]}-${ymd[3]}T12:00:00`).getTime();
+    return Number.isFinite(t) ? t : 0;
+  }
+  const t = new Date(s).getTime();
+  return Number.isFinite(t) ? t : 0;
+}
+
+function getInvoiceSequenceNum(inv) {
+  const m = String(inv?.invoiceNumber || '').match(/(\d+)$/);
+  return m ? parseInt(m[1], 10) : 0;
+}
+
+/**
+ * Compare two invoices oldest-to-newest using invoiceDate, invoiceNumber sequence, and updatedAt/createdAt.
+ */
+export function compareInvoicesChronological(a, b) {
+  const aLatest = Array.isArray(a?.versions) && a.versions.length ? a.versions[a.versions.length - 1] : a;
+  const bLatest = Array.isArray(b?.versions) && b.versions.length ? b.versions[b.versions.length - 1] : b;
+
+  const aDate = parseInvoiceDateMs(aLatest?.invoiceDate || a?.invoiceDate);
+  const bDate = parseInvoiceDateMs(bLatest?.invoiceDate || b?.invoiceDate);
+  if (aDate !== bDate) return aDate - bDate;
+
+  const aNum = getInvoiceSequenceNum(a);
+  const bNum = getInvoiceSequenceNum(b);
+  if (aNum !== bNum) return aNum - bNum;
+
+  const aTime = new Date(a?.updatedAt || a?.createdAt || 0).getTime() || 0;
+  const bTime = new Date(b?.updatedAt || b?.createdAt || 0).getTime() || 0;
+  return aTime - bTime;
+}
+
 /**
  * Sort invoices newest-first so the latest invoice version is inspected first.
  */
 function sortInvoicesNewestFirst(invoices = []) {
-  return [...invoices].sort((a, b) => {
-    const aTime = new Date(a?.updatedAt || a?.createdAt || 0).getTime() || 0;
-    const bTime = new Date(b?.updatedAt || b?.createdAt || 0).getTime() || 0;
-    if (bTime !== aTime) return bTime - aTime;
-    const getNum = (inv) => {
-      const m = String(inv?.invoiceNumber || '').match(/(\d+)$/);
-      return m ? parseInt(m[1], 10) : 0;
-    };
-    return getNum(b) - getNum(a);
-  });
+  return [...invoices].sort((a, b) => compareInvoicesChronological(b, a));
 }
 
 /**

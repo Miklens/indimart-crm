@@ -7,6 +7,7 @@ import {
   resolveClientProductPrice,
   getSavedPricesForClient,
   syncLeadProductsFromInvoice,
+  compareInvoicesChronological,
 } from '../customerPricing';
 
 describe('customerPricing', () => {
@@ -154,5 +155,23 @@ describe('customerPricing', () => {
     });
     expect(saved.some(p => p.productName === 'Humic Acid')).toBe(false);
     expect(saved.some(p => p.productName === 'Trichoderma Viride')).toBe(true);
+  });
+
+  it('orders invoices chronologically by invoiceDate and invoiceNumber ahead of migration timestamps', () => {
+    const olderInv = {
+      invoiceNumber: 'PI/26-27/IN142',
+      invoiceDate: '27-10-2026',
+      updatedAt: '2026-12-14T11:00:00.000Z',
+    };
+    const newerInv = {
+      invoiceNumber: 'PI/26-27/IN149',
+      invoiceDate: '28-11-2026',
+      updatedAt: '2026-12-14T10:00:00.000Z',
+    };
+    expect(compareInvoicesChronological(olderInv, newerInv)).toBeLessThan(0);
+
+    const sameDayA = { invoiceNumber: 'PI/26-27/IN142', invoiceDate: '28-11-2026' };
+    const sameDayB = { invoiceNumber: 'PI/26-27/IN143', invoiceDate: '28-11-2026' };
+    expect(compareInvoicesChronological(sameDayA, sameDayB)).toBeLessThan(0);
   });
 });

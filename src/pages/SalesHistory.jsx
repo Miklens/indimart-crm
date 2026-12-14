@@ -1,12 +1,14 @@
 import { useState } from 'react';
 import { RefreshCw, Search, Phone } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { useAppUI } from '../context/AppUIContext';
 import { normalizeContact, getTelLink, getLocalYmd } from '../utils/dataConfig';
 
 const nowTimestamp = () => Date.now();
 
 export default function SalesHistory() {
   const { invoiceHistory, leads, addLead, showBanner } = useApp();
+  const { openCustomer360 } = useAppUI() || {};
   const [search, setSearch] = useState('');
   const [visibleCount, setVisibleCount] = useState(50);
 
@@ -123,7 +125,13 @@ export default function SalesHistory() {
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.75rem' }}>
                 <div style={{ minWidth: 0, flex: '1 1 200px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', flexWrap: 'wrap' }}>
-                    <h3 style={{ fontSize: '1.08rem', wordBreak: 'break-word' }}>{c.name}</h3>
+                    <h3
+                      style={{ fontSize: '1.08rem', wordBreak: 'break-word', cursor: openCustomer360 ? 'pointer' : 'default' }}
+                      onClick={() => openCustomer360?.({ name: c.name, contact: c.contact })}
+                      title="Open Customer 360 & Saved Prices"
+                    >
+                      {c.name}
+                    </h3>
                     {isVip && <span style={{ background: 'rgba(245,158,11,0.15)', color: '#f59e0b', border: '1px solid rgba(245,158,11,0.3)', padding: '2px 8px', borderRadius: 999, fontSize: '0.68rem', fontWeight: 700 }}>⭐ VIP</span>}
                   </div>
                   <div style={{ fontSize: '0.8rem', color: 'var(--text-dim)', marginTop: 4, display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>

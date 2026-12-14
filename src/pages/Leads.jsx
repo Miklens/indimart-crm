@@ -261,7 +261,7 @@ export default function Leads() {
 
   const filtered = useMemo(() => leads.filter(l => {
     const s = search.toLowerCase();
-    const matchSearch = !search || String(l.customerName || '').toLowerCase().includes(s) || String(l.product || '').toLowerCase().includes(s) || String(l.contact || '').includes(s) || String(l.id || '').toLowerCase().includes(s) || String(l.trackingId || '').toLowerCase().includes(s);
+    const matchSearch = !search || String(l.customerName || '').toLowerCase().includes(s) || String(l.product || '').toLowerCase().includes(s) || String(l.contact || '').includes(s) || String(l.id || '').toLowerCase().includes(s) || String(l.trackingId || '').toLowerCase().includes(s) || String(l.city || '').toLowerCase().includes(s) || String(l.state || '').toLowerCase().includes(s);
     const matchStatus = statusFilter === 'all' || DATA_CONFIG.getStatusGroupStatuses(statusFilter).includes(l.status);
     const matchSource = sourceFilter === 'all' || l.source === sourceFilter;
     let matchTab = true;
@@ -533,6 +533,24 @@ export default function Leads() {
                     </span>
                   </div>
                 )}
+                {lead.productPrices?.length > 0 && (
+                  <div style={{ marginTop: 4, display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                    {lead.productPrices.slice(0, 2).map(pp => (
+                      <span
+                        key={pp.productName}
+                        onClick={() => setDetailsLeadId(lead.id)}
+                        style={{ fontSize: '0.66rem', color: '#38bdf8', background: 'rgba(56,189,248,0.12)', border: '1px solid rgba(56,189,248,0.28)', padding: '1px 6px', borderRadius: 4, cursor: 'pointer', fontWeight: 700 }}
+                      >
+                        🏷️ {pp.productName}: ₹{Number(pp.price || 0).toLocaleString()}
+                      </span>
+                    ))}
+                    {lead.productPrices.length > 2 && (
+                      <span onClick={() => setDetailsLeadId(lead.id)} style={{ fontSize: '0.66rem', color: 'var(--text-dim)', cursor: 'pointer' }}>
+                        +{lead.productPrices.length - 2} more
+                      </span>
+                    )}
+                  </div>
+                )}
                 {stripHtmlTags(lead.remarks) && (
                   <div
                     onClick={() => setDetailsLeadId(lead.id)}
@@ -686,6 +704,11 @@ export default function Leads() {
                             {lead.contact}{stripHtmlTags(lead.city) ? ` • ${stripHtmlTags(lead.city)}` : ''}
                           </div>
                         </div>
+                        {lead.productPrices?.length > 0 && (
+                          <div style={{ fontSize: '0.68rem', color: '#38bdf8', marginTop: 3, fontWeight: 700 }}>
+                            🏷️ {lead.productPrices.length} saved client rate{lead.productPrices.length > 1 ? 's' : ''}
+                          </div>
+                        )}
                       </div>
                     </td>
                     <td style={{ minWidth: 165 }}>
@@ -740,6 +763,11 @@ export default function Leads() {
                             </button>
                           </div>
                         )}
+                        {lead.productPrices?.length > 0 && (
+                          <div style={{ fontSize: '0.68rem', color: '#38bdf8', marginTop: 3, fontWeight: 700 }}>
+                            🏷️ {lead.productPrices.length} saved client rate{lead.productPrices.length > 1 ? 's' : ''}
+                          </div>
+                        )}
                       </div>
                     </td>
                     <td>
@@ -756,6 +784,11 @@ export default function Leads() {
                           key={lead.id + '-dd-' + lead.dispatchDate}
                           defaultValue={lead.dispatchDate || ''} title="Dispatch Date" style={{ fontSize: '0.68rem' }}
                           onChange={e => updateLead(lead.id, { dispatchDate: e.target.value })} />
+                        {lead.productPrices?.length > 0 && (
+                          <div style={{ fontSize: '0.68rem', color: '#38bdf8', marginTop: 3, fontWeight: 700 }}>
+                            🏷️ {lead.productPrices.length} saved client rate{lead.productPrices.length > 1 ? 's' : ''}
+                          </div>
+                        )}
                       </div>
                     </td>
                     <td>
@@ -777,6 +810,11 @@ export default function Leads() {
                         <div style={{ fontSize: '0.7rem', color: payColor(lead.paymentStatus), marginTop: 3, fontWeight: 700 }}>
                           ● {lead.paymentStatus || 'Pending'}
                         </div>
+                        {lead.productPrices?.length > 0 && (
+                          <div style={{ fontSize: '0.68rem', color: '#38bdf8', marginTop: 3, fontWeight: 700 }}>
+                            🏷️ {lead.productPrices.length} saved client rate{lead.productPrices.length > 1 ? 's' : ''}
+                          </div>
+                        )}
                       </div>
                     </td>
                     <td>
@@ -787,6 +825,11 @@ export default function Leads() {
                           defaultValue={lead.orderValue || 0}
                           onBlur={e => updateLead(lead.id, { orderValue: parseFloat(e.target.value) || 0 })}
                           style={{ border: 'none', padding: '0.35rem 0', background: 'transparent', fontWeight: 700, textAlign: 'right' }} />
+                        {lead.productPrices?.length > 0 && (
+                          <div style={{ fontSize: '0.68rem', color: '#38bdf8', marginTop: 3, fontWeight: 700 }}>
+                            🏷️ {lead.productPrices.length} saved client rate{lead.productPrices.length > 1 ? 's' : ''}
+                          </div>
+                        )}
                       </div>
                     </td>
                     <td style={{ minWidth: 120 }}>
@@ -830,6 +873,11 @@ export default function Leads() {
                         <button className="btn-icon" style={{ color: '#ef4444' }} title="Delete Lead" onClick={() => handleDelete(lead.id)}>
                           <Trash2 size={15} />
                         </button>
+                        {lead.productPrices?.length > 0 && (
+                          <div style={{ fontSize: '0.68rem', color: '#38bdf8', marginTop: 3, fontWeight: 700 }}>
+                            🏷️ {lead.productPrices.length} saved client rate{lead.productPrices.length > 1 ? 's' : ''}
+                          </div>
+                        )}
                       </div>
                     </td>
                   </tr>

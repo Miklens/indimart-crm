@@ -96,12 +96,10 @@ export default function Dashboard() {
   const [exporting, setExporting] = useState(false);
   const chartsRef = useRef({});
   const refDist = useRef(null);
-  const refLost = useRef(null);
   const refProduct = useRef(null);
   const refCity = useRef(null);
-  const refFunnel = useRef(null);
   const refTrend = useRef(null);
-  const canvasRefs = useMemo(() => ({ dist: refDist, lost: refLost, product: refProduct, city: refCity, funnel: refFunnel, trend: refTrend }), []);
+  const canvasRefs = useMemo(() => ({ dist: refDist, product: refProduct, city: refCity, trend: refTrend }), []);
 
   const todayStr = getLocalYmd();
   const todayLeadsCount = leads.filter(l => l.date && l.date.startsWith(todayStr)).length;
@@ -343,56 +341,7 @@ export default function Dashboard() {
       });
     }
 
-    // 2. Lost reasons horizontal bar (clean & readable)
-    const reasonCounts = {};
-    lostLeads.forEach(l => {
-      const reason = (l.lostReason || 'Unspecified').trim();
-      reasonCounts[reason] = (reasonCounts[reason] || 0) + 1;
-    });
-    const topReasons = Object.entries(reasonCounts).sort((a, b) => b[1] - a[1]).slice(0, 7);
-    if (canvasRefs.lost.current && topReasons.length) {
-      const palette = ['#ef4444', '#f97316', '#f59e0b', '#ec4899', '#8b5cf6', '#3b82f6', '#64748b'];
-      chartsRef.current.lost = new Chart(canvasRefs.lost.current, {
-        type: 'bar',
-        data: {
-          labels: topReasons.map(r => (r[0].length > 26 ? `${r[0].slice(0, 24)}…` : r[0])),
-          datasets: [{
-            label: 'Lost Deals',
-            data: topReasons.map(r => r[1]),
-            backgroundColor: topReasons.map((_, idx) => palette[idx % palette.length]),
-            borderRadius: 6,
-            barThickness: 18,
-          }],
-        },
-        options: {
-          indexAxis: 'y',
-          responsive: true,
-          maintainAspectRatio: false,
-          plugins: {
-            legend: { display: false },
-            tooltip: {
-              ...baseTooltip,
-              callbacks: {
-                title: (items) => topReasons[items[0]?.dataIndex]?.[0] || '',
-                label: (ctx) => ` ${ctx.raw} lost lead${ctx.raw === 1 ? '' : 's'}`,
-              },
-            },
-          },
-          scales: {
-            x: {
-              grid: { color: chartColor.grid },
-              ticks: { color: chartColor.text, precision: 0, font: { size: 11 } },
-            },
-            y: {
-              grid: { display: false },
-              ticks: { color: chartColor.text, font: { size: 11, weight: '600' } },
-            },
-          },
-        },
-      });
-    }
-
-    // 3. Top product categories bar
+    // 2. Top product categories bar
     const categoryRevenue = {};
     const wonLabels = DATA_CONFIG.getWonStatusLabels();
     leads.filter(l => wonLabels.includes(l.status)).forEach(l => {
@@ -449,7 +398,7 @@ export default function Dashboard() {
       });
     }
 
-    // 4. City-wise revenue
+    // 3. City-wise revenue
     const cleanCityName = (rawCity, rawState) => {
       if (!rawCity) return 'Other';
       let city = rawCity.trim();
@@ -523,47 +472,7 @@ export default function Dashboard() {
       });
     }
 
-    // 5. Sales Funnel
-    const funnelStages = [
-      { label: 'Total Leads', count: leads.length },
-      { label: 'Contacted', count: contacted.length },
-      { label: 'Quoted', count: leads.filter(l => DATA_CONFIG.getQuotedStatusLabels().includes(l.status)).length },
-      { label: 'Billed Orders', count: billedLeadIds.size },
-    ];
-    if (canvasRefs.funnel.current && leads.length) {
-      chartsRef.current.funnel = new Chart(canvasRefs.funnel.current, {
-        type: 'bar',
-        data: {
-          labels: funnelStages.map(s => s.label),
-          datasets: [{
-            data: funnelStages.map(s => s.count),
-            backgroundColor: ['#38bdf8', '#818cf8', '#fbbf24', '#10b981'],
-            borderRadius: 7,
-            barThickness: 22,
-          }],
-        },
-        options: {
-          indexAxis: 'y',
-          responsive: true,
-          maintainAspectRatio: false,
-          plugins: {
-            legend: { display: false },
-            tooltip: {
-              ...baseTooltip,
-              callbacks: {
-                label: (ctx) => ` ${ctx.raw} (${leads.length ? ((ctx.raw / leads.length) * 100).toFixed(0) : 0}% of total)`,
-              },
-            },
-          },
-          scales: {
-            x: { grid: { color: chartColor.grid }, ticks: { color: chartColor.text, precision: 0, font: { size: 11 } } },
-            y: { grid: { display: false }, ticks: { color: chartColor.text, font: { size: 11, weight: '600' } } },
-          },
-        },
-      });
-    }
-
-    // 6. Monthly Trend
+    // 4. Monthly Trend
     const extractMonth = (raw) => {
       const s = String(raw || '').trim();
       if (/^\d{4}-\d{2}/.test(s)) return s.substring(0, 7);
@@ -674,7 +583,7 @@ export default function Dashboard() {
     }
 
     return () => { Object.values(chartsRef.current).forEach(c => c?.destroy()); };
-  }, [leads, invoiceHistory, products, paidInvoices, contacted, billedLeadIds, lostLeads, statusBreakdown, canvasRefs, themeMode]);
+  }, [leads, invoiceHistory, products, paidInvoices, statusBreakdown, canvasRefs, themeMode]);
 
   const exportPDF = useCallback(async () => {
     setExporting(true);
@@ -957,31 +866,7 @@ export default function Dashboard() {
           )}
         </div>
 
-        {/* Row 2 Left: Sales Funnel Conversion (6 cols) */}
-        <ChartCard
-          spanClass="dash-span-6"
-          height={235}
-          title="Sales Funnel Conversion"
-          subtitle="Progression from enquiry capture to billed invoice"
-          badge={`${conversionRate}% Won / Valid`}
-          badgeColor="#818cf8"
-          canvasRef={refFunnel}
-          hasData={leads.length > 0}
-        />
-
-        {/* Row 2 Right: Lost Deal Root Cause Analysis (6 cols) */}
-        <ChartCard
-          spanClass="dash-span-6"
-          height={235}
-          title="Lost Deal Root Cause Analysis"
-          subtitle="Top reasons deals closed as Lost / Not Interested"
-          badge={`${lostLeads.length} Lost`}
-          badgeColor="#ef4444"
-          canvasRef={refLost}
-          hasData={lostLeads.length > 0}
-        />
-
-        {/* Row 3 Left: Top Categories by Revenue (6 cols) */}
+        {/* Row 2 Left: Top Categories by Revenue (6 cols) */}
         <ChartCard
           spanClass="dash-span-6"
           height={240}
@@ -993,7 +878,7 @@ export default function Dashboard() {
           hasData={leads.filter(l => DATA_CONFIG.getWonStatusLabels().includes(l.status)).length > 0}
         />
 
-        {/* Row 3 Right: City-wise Revenue Performance (6 cols) */}
+        {/* Row 2 Right: City-wise Revenue Performance (6 cols) */}
         <ChartCard
           spanClass="dash-span-6"
           height={240}

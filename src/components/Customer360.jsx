@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { X, Phone, MapPin, TrendingUp, FileText, Clock, MessageCircle, ChevronDown, ChevronUp, ExternalLink } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
-import { DATA_CONFIG, normalizeDisplayDate, detectCountry, getWhatsAppLink, getTelLink, normalizeContact } from '../utils/dataConfig';
+import { DATA_CONFIG, normalizeDisplayDate, detectCountry, getWhatsAppLink, getTelLink, normalizeContact, getEffectiveLeadDeliveryStatus } from '../utils/dataConfig';
 
 import InvoiceModal from './InvoiceModal';
 import ClientPricingCard from './ClientPricingCard';
@@ -149,7 +149,20 @@ export default function Customer360({ customer, onClose }) {
                       </div>
                       <div style={{ fontSize: '0.68rem', color: 'var(--text-dim)', marginTop: 2 }}>{normalizeDisplayDate(lead.date)} · ₹{(lead.orderValue || 0).toLocaleString()}</div>
                     </div>
-                    <span style={{ fontSize: '0.65rem', background: `${statusColor}22`, color: statusColor, padding: '2px 7px', borderRadius: 999, fontWeight: 600, flexShrink: 0 }}>{lead.status}</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+                      {(() => {
+                        const leadInvs = custInvoices.filter(inv => inv.leadId === lead.id);
+                        const effDeliv = getEffectiveLeadDeliveryStatus(lead, leadInvs);
+                        if (effDeliv === 'Material Reached') {
+                          return <span style={{ fontSize: '0.62rem', background: 'rgba(16,185,129,0.16)', color: '#10b981', padding: '2px 6px', borderRadius: 999, fontWeight: 700 }}>📦 Delivered</span>;
+                        }
+                        if (effDeliv === 'Material Dispatched') {
+                          return <span style={{ fontSize: '0.62rem', background: 'rgba(56,189,248,0.16)', color: '#38bdf8', padding: '2px 6px', borderRadius: 999, fontWeight: 700 }}>🚚 In Transit</span>;
+                        }
+                        return null;
+                      })()}
+                      <span style={{ fontSize: '0.65rem', background: `${statusColor}22`, color: statusColor, padding: '2px 7px', borderRadius: 999, fontWeight: 600 }}>{lead.status}</span>
+                    </div>
                     {isExpanded ? <ChevronUp size={12} style={{ color: 'var(--text-dim)', flexShrink: 0 }} /> : <ChevronDown size={12} style={{ color: 'var(--text-dim)', flexShrink: 0 }} />}
                   </div>
 

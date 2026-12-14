@@ -1,4 +1,4 @@
-import { DATA_CONFIG, normalizeDisplayDate, isConfirmedOrderInvoice, getLocalYmd } from './dataConfig';
+import { DATA_CONFIG, normalizeDisplayDate, isConfirmedOrderInvoice, getLocalYmd, getEffectiveLeadDeliveryStatus } from './dataConfig';
 import { sanitizeSpreadsheetCell } from './security';
 
 const INDIAN_STATES = [
@@ -190,10 +190,20 @@ export async function exportExecutiveExcel({
   const dsConvRate = dsValidLeads ? ((dsBilledIds.size / dsValidLeads) * 100).toFixed(1) : '0';
   const dsContactedCount = safeLeads.filter(l => ['Contacted', 'Quoted', 'Won'].includes(DATA_CONFIG.getSimpleStatusLabel(l.status))).length;
   const dsContactRate = safeLeads.length ? ((dsContactedCount / safeLeads.length) * 100).toFixed(1) : '0';
-  const dsInTransit = safeInvoices.filter(inv => {
-    const v = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
-    return v.deliveryStatus === 'Material Dispatched';
-  }).length;
+  const dsInvsByLead = {};
+  safeInvoices.forEach(inv => {
+    const matched = DATA_CONFIG.getLeadForInvoice(inv, safeLeads);
+    if (matched?.id) {
+      if (!dsInvsByLead[matched.id]) dsInvsByLead[matched.id] = [];
+      dsInvsByLead[matched.id].push(inv);
+    }
+  });
+  const dsInTransit = safeLeads.filter(l => getEffectiveLeadDeliveryStatus(l, dsInvsByLead[l.id]) === 'Material Dispatched').length
+    + safeInvoices.filter(inv => {
+      const v = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
+      const matched = DATA_CONFIG.getLeadForInvoice(inv, safeLeads);
+      return !matched && v.deliveryStatus === 'Material Dispatched';
+    }).length;
   const dsWonAll = DATA_CONFIG.getWonStatusLabels();
   const dsProjectedRev = safeLeads
     .filter(l => !dsBilledIds.has(l.id) && !['Lost', 'Not Responding', 'Not Interested', 'Won'].includes(DATA_CONFIG.getSimpleStatusLabel(l.status)))

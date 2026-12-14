@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { Users, TrendingUp, AlertCircle, Truck, DollarSign, Zap, FileDown, FileText, ListChecks, ArrowUpRight, ArrowRight } from 'lucide-react';
 import { Chart, registerables } from 'chart.js';
 import { useApp } from '../context/AppContext';
-import { DATA_CONFIG, getLocalYmd, isConfirmedOrderInvoice } from '../utils/dataConfig';
+import { DATA_CONFIG, getLocalYmd, isConfirmedOrderInvoice, getEffectiveLeadDeliveryStatus } from '../utils/dataConfig';
 import { exportElementToPdf } from '../utils/exportReports';
 
 Chart.register(...registerables);
@@ -100,10 +100,27 @@ export default function Dashboard() {
   const projectedRevenue = leads
     .filter(l => !billedLeadIds.has(l.id) && !new Set([...DATA_CONFIG.getWonStatusLabels(), ...DATA_CONFIG.getLostStatusLabels()]).has(l.status))
     .reduce((sum, l) => sum + (l.orderValue || 0), 0);
-  const inTransitCount = invoiceHistory.filter(inv => {
-    const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
-    return latest.deliveryStatus === 'Material Dispatched';
-  }).length;
+  const inTransitCount = useMemo(() => {
+    const byLead = {};
+    invoiceHistory.forEach(inv => {
+      const matched = DATA_CONFIG.getLeadForInvoice(inv, leads);
+      if (matched?.id) {
+        if (!byLead[matched.id]) byLead[matched.id] = [];
+        byLead[matched.id].push(inv);
+      }
+    });
+    const inTransitLeadIds = new Set(
+      leads
+        .filter(l => getEffectiveLeadDeliveryStatus(l, byLead[l.id]) === 'Material Dispatched')
+        .map(l => l.id)
+    );
+    const unlinkedDispatchedInvoices = invoiceHistory.filter(inv => {
+      const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
+      const matched = DATA_CONFIG.getLeadForInvoice(inv, leads);
+      return !matched && latest.deliveryStatus === 'Material Dispatched';
+    }).length;
+    return inTransitLeadIds.size + unlinkedDispatchedInvoices;
+  }, [invoiceHistory, leads]);
   const validLeads = leads.filter(l => !DATA_CONFIG.getLostStatusLabels().includes(l.status)).length;
   const conversionRate = validLeads ? ((billedLeadIds.size / validLeads) * 100).toFixed(0) : 0;
   const contacted = useMemo(() => leads.filter(l => DATA_CONFIG.getContactedStatusLabels().includes(l.status)), [leads]);

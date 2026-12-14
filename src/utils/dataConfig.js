@@ -277,6 +277,41 @@ export function isConfirmedOrderInvoice(inv) {
   return false;
 }
 
+export function normalizeDeliveryStatus(raw) {
+  const s = String(raw || '').trim();
+  if (s === 'Material Dispatched' || s === 'In Transit' || s === 'Dispatched') return 'Material Dispatched';
+  if (s === 'Material Reached' || s === 'Delivered' || s === 'Reached') return 'Material Reached';
+  return 'Pending';
+}
+
+export function getEffectiveLeadDeliveryStatus(lead, leadInvoices = []) {
+  const fromLead = normalizeDeliveryStatus(lead?.deliveryStatus);
+  if (fromLead !== 'Pending') return fromLead;
+
+  const fromLeadStatus = normalizeDeliveryStatus(
+    lead?.status === 'Material Dispatched' || lead?.status === 'Material Reached' ? lead.status : ''
+  );
+  if (fromLeadStatus !== 'Pending') return fromLeadStatus;
+
+  if (Array.isArray(leadInvoices) && leadInvoices.length > 0) {
+    // Check newest invoice first (caller can pass unsorted or sorted; sort by createdAt/invoiceNumber)
+    const sorted = [...leadInvoices].sort((a, b) => {
+      const ta = new Date(b?.updatedAt || b?.createdAt || 0).getTime() || 0;
+      const tb = new Date(a?.updatedAt || a?.createdAt || 0).getTime() || 0;
+      if (ta !== tb) return ta - tb;
+      const na = parseInt((String(a?.invoiceNumber || '').match(/(\d+)$/) || ['0', '0'])[1], 10) || 0;
+      const nb = parseInt((String(b?.invoiceNumber || '').match(/(\d+)$/) || ['0', '0'])[1], 10) || 0;
+      return nb - na;
+    });
+    const latestInv = sorted[0];
+    const latestVer = latestInv?.versions?.length ? latestInv.versions[latestInv.versions.length - 1] : latestInv;
+    const fromInv = normalizeDeliveryStatus(latestVer?.deliveryStatus ?? latestInv?.deliveryStatus);
+    if (fromInv !== 'Pending') return fromInv;
+  }
+
+  return 'Pending';
+}
+
 DATA_CONFIG.normalizeContact = normalizeContact;
 DATA_CONFIG.getLeadForInvoice = getLeadForInvoice;
 DATA_CONFIG.detectCountry = detectCountry;

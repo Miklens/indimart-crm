@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ArrowLeft, Edit, RefreshCw, Truck, PackageCheck, FileText, MessageCircle, Eye, Phone } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { DATA_CONFIG, detectCountry, getWhatsAppLink, getTelLink, stripHtmlTags, getLocalYmd } from '../utils/dataConfig';
+import { DATA_CONFIG, detectCountry, getWhatsAppLink, getTelLink, stripHtmlTags, getLocalYmd, getEffectiveLeadDeliveryStatus } from '../utils/dataConfig';
 import { safeOpenExternalUrl } from '../utils/security';
 import InvoiceModal from './InvoiceModal';
 import ProductPicker from './ProductPicker';
@@ -12,7 +12,7 @@ const STATUS_OPTIONS = DATA_CONFIG.getSimpleStatusOptions();
 const nowTimestamp = () => Date.now();
 
 export default function LeadDetails({ leadId, onBack, onEdit }) {
-  const { leads, invoiceHistory, updateLeadStatus, updateLead, addLead, showBanner } = useApp();
+  const { leads, invoiceHistory, updateLeadStatus, updateLeadDeliveryStatus, updateLead, addLead, showBanner } = useApp();
   const [showInvoice, setShowInvoice] = useState(false);
   const [viewInvoice, setViewInvoice] = useState(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -32,6 +32,7 @@ export default function LeadDetails({ leadId, onBack, onEdit }) {
   const countryInfo = detectCountry(`${lead.city || ''} ${lead.state || ''} ${lead.country || ''}`, lead.contact);
 
   const relatedInvoices = invoiceHistory.filter(inv => inv.leadId === leadId);
+  const effectiveDelivery = getEffectiveLeadDeliveryStatus(lead, relatedInvoices);
   const totalInvoiceValue = relatedInvoices.reduce((sum, inv) => {
     const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
     return sum + (parseFloat(latest.totalAmount) || 0);
@@ -88,8 +89,8 @@ export default function LeadDetails({ leadId, onBack, onEdit }) {
       {/* Quick actions */}
       <div className="glass-card" style={{ marginBottom: '1.25rem' }}>
         <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '1rem' }}>
-          <button className="btn btn-secondary" onClick={() => { updateLeadStatus(leadId, 'Material Dispatched'); showBanner('✅ Marked In Transit', 'success'); }}><Truck size={14} /> Mark In Transit</button>
-          <button className="btn btn-secondary" onClick={() => { updateLeadStatus(leadId, 'Material Reached'); showBanner('✅ Marked Delivered', 'success'); }}><PackageCheck size={14} /> Mark Delivered</button>
+          <button className="btn btn-secondary" onClick={() => { updateLeadDeliveryStatus(leadId, 'Material Dispatched'); showBanner('✅ Marked In Transit', 'success'); }}><Truck size={14} /> Mark In Transit</button>
+          <button className="btn btn-secondary" onClick={() => { updateLeadDeliveryStatus(leadId, 'Material Reached'); showBanner('✅ Marked Delivered', 'success'); }}><PackageCheck size={14} /> Mark Delivered</button>
           {getTelLink(lead.contact) && (
             <a className="btn btn-secondary" href={getTelLink(lead.contact)} style={{ textDecoration: 'none' }}><Phone size={14} style={{ color: '#60a5fa' }} /> Call</a>
           )}
@@ -131,10 +132,10 @@ export default function LeadDetails({ leadId, onBack, onEdit }) {
           </div>
           <div style={{ fontSize: '0.7rem', color: 'var(--text-dim)', marginTop: 4 }}>Balance: ₹{balance.toLocaleString()}</div>
         </div>
-        <div className="kpi-card" style={{ borderLeft: '4px solid #3b82f6' }}>
+        <div className="kpi-card" style={{ borderLeft: `4px solid ${effectiveDelivery === 'Material Reached' ? '#10b981' : '#3b82f6'}` }}>
           <div className="kpi-label">Shipping Status</div>
-          <div className="kpi-value" style={{ color: '#3b82f6', fontSize: '1.1rem' }}>
-            {lead.status === 'Material Reached' ? 'Delivered' : lead.status === 'Material Dispatched' ? 'In Transit' : 'Not Shipped'}
+          <div className="kpi-value" style={{ color: effectiveDelivery === 'Material Reached' ? '#10b981' : '#3b82f6', fontSize: '1.1rem' }}>
+            {effectiveDelivery === 'Material Reached' ? 'Delivered' : effectiveDelivery === 'Material Dispatched' ? 'In Transit' : 'Not Shipped'}
           </div>
           <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)', marginTop: 6 }}>{lead.trackingId || 'No tracking info'}</div>
         </div>

@@ -2,7 +2,7 @@ import { useState, useRef, useEffect, useMemo } from 'react';
 import { Plus, Search, Eye, FileText, Edit3, Trash2, MessageCircle, Filter, Upload, FolderPlus, Link, X, LayoutGrid, List, Phone } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
-import { DATA_CONFIG, normalizeDisplayDate, getWhatsAppLink, getTelLink, normalizeContact, PRODUCT_CATEGORIES, stripHtmlTags, getLocalYmd } from '../utils/dataConfig';
+import { DATA_CONFIG, normalizeDisplayDate, getWhatsAppLink, getTelLink, normalizeContact, PRODUCT_CATEGORIES, stripHtmlTags, getLocalYmd, getEffectiveLeadDeliveryStatus } from '../utils/dataConfig';
 import { findDuplicateLeadInList } from '../utils/deduplication';
 import { safeOpenExternalUrl } from '../utils/security';
 import { useModalBackHistory } from '../hooks/useModalBackHistory';
@@ -12,7 +12,7 @@ import ProductPicker from '../components/ProductPicker';
 import InvoiceModal from '../components/InvoiceModal';
 
 export default function Leads() {
-  const { leads, invoiceHistory, updateLeadStatus, updateLead, deleteLead, addLead, showBanner, products, addProduct, companySettings, saveSettings } = useApp();
+  const { leads, invoiceHistory, updateLeadStatus, updateLeadDeliveryStatus, updateLead, deleteLead, addLead, showBanner, products, addProduct, companySettings, saveSettings } = useApp();
   const { openCustomer360, pendingLeadId, clearPendingLeadId } = useAppUI();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -246,6 +246,18 @@ export default function Leads() {
     return counts;
   }, [leads]);
 
+  const invoicesByLeadId = useMemo(() => {
+    const map = {};
+    (invoiceHistory || []).forEach(inv => {
+      const lead = DATA_CONFIG.getLeadForInvoice(inv, leads);
+      if (lead?.id) {
+        if (!map[lead.id]) map[lead.id] = [];
+        map[lead.id].push(inv);
+      }
+    });
+    return map;
+  }, [invoiceHistory, leads]);
+
   const unpaidBilledLeadIds = useMemo(() => new Set(
     invoiceHistory
       .filter(inv => {
@@ -264,10 +276,11 @@ export default function Leads() {
     const matchSearch = !search || String(l.customerName || '').toLowerCase().includes(s) || String(l.product || '').toLowerCase().includes(s) || String(l.contact || '').includes(s) || String(l.id || '').toLowerCase().includes(s) || String(l.trackingId || '').toLowerCase().includes(s) || String(l.city || '').toLowerCase().includes(s) || String(l.state || '').toLowerCase().includes(s);
     const matchStatus = statusFilter === 'all' || DATA_CONFIG.getStatusGroupStatuses(statusFilter).includes(l.status);
     const matchSource = sourceFilter === 'all' || l.source === sourceFilter;
+    const effDelivery = getEffectiveLeadDeliveryStatus(l, invoicesByLeadId[l.id]);
     let matchTab = true;
     if (activeTab === 'payment') matchTab = unpaidBilledLeadIds.has(l.id);
-    if (activeTab === 'dispatch') matchTab = l.status === 'Material Dispatched';
-    if (activeTab === 'delivered') matchTab = l.status === 'Material Reached';
+    if (activeTab === 'dispatch') matchTab = effDelivery === 'Material Dispatched';
+    if (activeTab === 'delivered') matchTab = effDelivery === 'Material Reached';
     return matchSearch && matchStatus && matchSource && matchTab;
   }).sort((a, b) => {
     const toDate = (str) => {
@@ -291,7 +304,7 @@ export default function Leads() {
       return match ? parseInt(match[0], 10) : 0;
     };
     return getNum(b.id) - getNum(a.id);
-  }), [leads, search, statusFilter, sourceFilter, activeTab, unpaidBilledLeadIds]);
+  }), [leads, search, statusFilter, sourceFilter, activeTab, unpaidBilledLeadIds, invoicesByLeadId]);
 
   const handleDelete = (id) => {
     if (window.confirm('Delete this lead?')) { deleteLead(id); showBanner('Lead deleted.', 'info'); }
@@ -345,8 +358,8 @@ export default function Leads() {
         {[
           { id: 'all', label: 'All Leads', count: leads.length },
           { id: 'payment', label: 'Pending Payment', count: unpaidBilledLeadIds.size },
-          { id: 'dispatch', label: 'In Transit', count: leads.filter(l => l.status === 'Material Dispatched').length },
-          { id: 'delivered', label: 'Delivered', count: leads.filter(l => l.status === 'Material Reached').length },
+          { id: 'dispatch', label: 'In Transit', count: leads.filter(l => getEffectiveLeadDeliveryStatus(l, invoicesByLeadId[l.id]) === 'Material Dispatched').length },
+          { id: 'delivered', label: 'Delivered', count: leads.filter(l => getEffectiveLeadDeliveryStatus(l, invoicesByLeadId[l.id]) === 'Material Reached').length },
         ].map(t => (
           <button key={t.id} className={`tab-btn ${activeTab === t.id ? 'active' : ''}`} onClick={() => { setActiveTab(t.id); setVisibleCount(50); }}>
             {t.label}
@@ -441,6 +454,24 @@ export default function Leads() {
                       <span style={{ fontSize: '0.68rem', color: payColor(lead.paymentStatus), fontWeight: 700 }}>
                         ● {lead.paymentStatus || 'Pending'}
                       </span>
+                      {(() => {
+                        const effDeliv = getEffectiveLeadDeliveryStatus(lead, invoicesByLeadId[lead.id]);
+                        if (effDeliv === 'Material Reached') {
+                          return (
+                            <span style={{ fontSize: '0.62rem', background: 'rgba(16,185,129,0.15)', color: '#10b981', padding: '1px 6px', borderRadius: 999, fontWeight: 800, border: '1px solid rgba(16,185,129,0.35)' }}>
+                              📦 Delivered
+                            </span>
+                          );
+                        }
+                        if (effDeliv === 'Material Dispatched') {
+                          return (
+                            <span style={{ fontSize: '0.62rem', background: 'rgba(56,189,248,0.15)', color: '#38bdf8', padding: '1px 6px', borderRadius: 999, fontWeight: 800, border: '1px solid rgba(56,189,248,0.35)' }}>
+                              🚚 In Transit
+                            </span>
+                          );
+                        }
+                        return null;
+                      })()}
                       {(() => {
                         const key = normC(lead.contact) || String(lead.customerName || '').trim();
                         const count = leadCountsByContact[key] || 1;
@@ -601,6 +632,32 @@ export default function Leads() {
                   />
                 </div>
               </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.68rem', color: 'var(--text-dim)', marginBottom: 3, fontWeight: 700 }}>DELIVERY</label>
+                <select
+                  value={getEffectiveLeadDeliveryStatus(lead, invoicesByLeadId[lead.id])}
+                  onChange={e => {
+                    updateLeadDeliveryStatus(lead.id, e.target.value);
+                    const lbl = e.target.value === 'Material Reached' ? 'Delivered' : e.target.value === 'Material Dispatched' ? 'In Transit' : 'Pending';
+                    showBanner(`✅ ${lead.id} delivery → ${lbl}`, 'success');
+                  }}
+                  style={{
+                    fontSize: '0.82rem',
+                    padding: '0.45rem 0.6rem',
+                    minHeight: 36,
+                    color: getEffectiveLeadDeliveryStatus(lead, invoicesByLeadId[lead.id]) === 'Material Reached'
+                      ? '#10b981'
+                      : getEffectiveLeadDeliveryStatus(lead, invoicesByLeadId[lead.id]) === 'Material Dispatched'
+                        ? '#38bdf8'
+                        : undefined,
+                    fontWeight: 700,
+                  }}
+                >
+                  <option value="Pending">Pending Delivery</option>
+                  <option value="Material Dispatched">🚚 In Transit</option>
+                  <option value="Material Reached">📦 Delivered</option>
+                </select>
+              </div>
 
               {/* Action Buttons Toolbar */}
               <div style={{ display: 'flex', gap: '6px', borderTop: '1px solid var(--glass-border)', paddingTop: '0.65rem', marginTop: 2 }}>
@@ -704,11 +761,6 @@ export default function Leads() {
                             {lead.contact}{stripHtmlTags(lead.city) ? ` • ${stripHtmlTags(lead.city)}` : ''}
                           </div>
                         </div>
-                        {lead.productPrices?.length > 0 && (
-                          <div style={{ fontSize: '0.68rem', color: '#38bdf8', marginTop: 3, fontWeight: 700 }}>
-                            🏷️ {lead.productPrices.length} saved client rate{lead.productPrices.length > 1 ? 's' : ''}
-                          </div>
-                        )}
                       </div>
                     </td>
                     <td style={{ minWidth: 165 }}>
@@ -784,11 +836,6 @@ export default function Leads() {
                           key={lead.id + '-dd-' + lead.dispatchDate}
                           defaultValue={lead.dispatchDate || ''} title="Dispatch Date" style={{ fontSize: '0.68rem' }}
                           onChange={e => updateLead(lead.id, { dispatchDate: e.target.value })} />
-                        {lead.productPrices?.length > 0 && (
-                          <div style={{ fontSize: '0.68rem', color: '#38bdf8', marginTop: 3, fontWeight: 700 }}>
-                            🏷️ {lead.productPrices.length} saved client rate{lead.productPrices.length > 1 ? 's' : ''}
-                          </div>
-                        )}
                       </div>
                     </td>
                     <td>
@@ -810,11 +857,27 @@ export default function Leads() {
                         <div style={{ fontSize: '0.7rem', color: payColor(lead.paymentStatus), marginTop: 3, fontWeight: 700 }}>
                           ● {lead.paymentStatus || 'Pending'}
                         </div>
-                        {lead.productPrices?.length > 0 && (
-                          <div style={{ fontSize: '0.68rem', color: '#38bdf8', marginTop: 3, fontWeight: 700 }}>
-                            🏷️ {lead.productPrices.length} saved client rate{lead.productPrices.length > 1 ? 's' : ''}
-                          </div>
-                        )}
+                        {(() => {
+                          const effDeliv = getEffectiveLeadDeliveryStatus(lead, invoicesByLeadId[lead.id]);
+                          const delivColor = effDeliv === 'Material Reached' ? '#10b981' : effDeliv === 'Material Dispatched' ? '#38bdf8' : 'var(--text-dim)';
+                          return (
+                            <select
+                              className="table-inline-select"
+                              value={effDeliv}
+                              onChange={e => {
+                                updateLeadDeliveryStatus(lead.id, e.target.value);
+                                const lbl = e.target.value === 'Material Reached' ? 'Delivered' : e.target.value === 'Material Dispatched' ? 'In Transit' : 'Pending';
+                                showBanner(`✅ ${lead.id} delivery → ${lbl}`, 'success');
+                              }}
+                              style={{ marginTop: 4, fontSize: '0.72rem', minHeight: 28, padding: '0.2rem 0.4rem', color: delivColor, fontWeight: 700 }}
+                              title="Delivery Status (synced with Invoices)"
+                            >
+                              <option value="Pending">Delivery: Pending</option>
+                              <option value="Material Dispatched">🚚 In Transit</option>
+                              <option value="Material Reached">📦 Delivered</option>
+                            </select>
+                          );
+                        })()}
                       </div>
                     </td>
                     <td>
@@ -825,11 +888,6 @@ export default function Leads() {
                           defaultValue={lead.orderValue || 0}
                           onBlur={e => updateLead(lead.id, { orderValue: parseFloat(e.target.value) || 0 })}
                           style={{ border: 'none', padding: '0.35rem 0', background: 'transparent', fontWeight: 700, textAlign: 'right' }} />
-                        {lead.productPrices?.length > 0 && (
-                          <div style={{ fontSize: '0.68rem', color: '#38bdf8', marginTop: 3, fontWeight: 700 }}>
-                            🏷️ {lead.productPrices.length} saved client rate{lead.productPrices.length > 1 ? 's' : ''}
-                          </div>
-                        )}
                       </div>
                     </td>
                     <td style={{ minWidth: 120 }}>
@@ -873,11 +931,6 @@ export default function Leads() {
                         <button className="btn-icon" style={{ color: '#ef4444' }} title="Delete Lead" onClick={() => handleDelete(lead.id)}>
                           <Trash2 size={15} />
                         </button>
-                        {lead.productPrices?.length > 0 && (
-                          <div style={{ fontSize: '0.68rem', color: '#38bdf8', marginTop: 3, fontWeight: 700 }}>
-                            🏷️ {lead.productPrices.length} saved client rate{lead.productPrices.length > 1 ? 's' : ''}
-                          </div>
-                        )}
                       </div>
                     </td>
                   </tr>
@@ -911,6 +964,16 @@ export default function Leads() {
                         </div>
                         <div style={{ fontWeight: 700, fontSize: '0.9rem' }}>{stripHtmlTags(lead.customerName)}</div>
                         <div style={{ color: 'var(--text-dim)', fontSize: '0.75rem' }}>{stripHtmlTags(lead.product)}</div>
+                        {(() => {
+                          const effDeliv = getEffectiveLeadDeliveryStatus(lead, invoicesByLeadId[lead.id]);
+                          if (effDeliv === 'Material Reached') {
+                            return <div style={{ fontSize: '0.68rem', color: '#10b981', fontWeight: 700 }}>📦 Delivered</div>;
+                          }
+                          if (effDeliv === 'Material Dispatched') {
+                            return <div style={{ fontSize: '0.68rem', color: '#38bdf8', fontWeight: 700 }}>🚚 In Transit</div>;
+                          }
+                          return null;
+                        })()}
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4, paddingTop: 4, borderTop: '1px solid var(--glass-border)', fontSize: '0.7rem', color: 'var(--text-dim)' }}>
                           <span>{normalizeDisplayDate(lead.date)}</span>
                           <span>{stripHtmlTags(lead.city) || 'Direct'}</span>

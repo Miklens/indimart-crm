@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Search, Trash2, Download, RefreshCw, Eye, Copy, MessageCircle } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
-import { getLocalYmd } from '../utils/dataConfig';
+import { getLocalYmd, normalizeDeliveryStatus } from '../utils/dataConfig';
 import { sanitizeSpreadsheetCell } from '../utils/security';
 import { downloadBlobFile } from '../utils/exportReports';
 import { useModalBackHistory } from '../hooks/useModalBackHistory';
@@ -319,12 +319,22 @@ export default function Invoices() {
                   <div>
                     <label style={{ display: 'block', fontSize: '0.66rem', color: 'var(--text-dim)', marginBottom: 2, fontWeight: 700 }}>DELIVERY</label>
                     <select 
-                      value={latest.deliveryStatus || 'Pending'}
+                      value={normalizeDeliveryStatus(latest.deliveryStatus)}
                       onChange={e => {
                         updateInvoiceField(inv.invoiceNumber, 'deliveryStatus', e.target.value);
                         showBanner(`Delivery status → ${e.target.value}`, 'success');
                       }}
-                      style={{ fontSize: '0.82rem', padding: '0.45rem 0.6rem', minHeight: 36 }}
+                      style={{
+                        fontSize: '0.82rem',
+                        padding: '0.45rem 0.6rem',
+                        minHeight: 36,
+                        color: normalizeDeliveryStatus(latest.deliveryStatus) === 'Material Reached'
+                          ? '#10b981'
+                          : normalizeDeliveryStatus(latest.deliveryStatus) === 'Material Dispatched'
+                            ? '#38bdf8'
+                            : undefined,
+                        fontWeight: 700,
+                      }}
                     >
                       <option value="Pending">Pending</option>
                       <option value="Material Dispatched">Dispatched</option>
@@ -410,7 +420,7 @@ export default function Invoices() {
           <thead>
             <tr>
               <th>Invoice #</th><th>Date</th><th>Customer</th><th>Contact</th><th>City</th>
-              <th>Amount</th><th>Received</th><th>Payment</th><th>Delivery</th><th>Status</th><th>Actions</th>
+              <th>Amount</th><th>Received</th><th style={{ minWidth: 108 }}>Payment</th><th style={{ minWidth: 126 }}>Delivery</th><th>Status</th><th>Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -460,18 +470,28 @@ export default function Invoices() {
                     <td style={{ fontSize: '0.8rem', color: 'var(--text-dim)' }}>{inv.customerCity || '—'}</td>
                     <td style={{ fontWeight: 700 }}>₹{(latest.totalAmount || 0).toLocaleString()}</td>
                     <td style={{ fontWeight: 700, color: '#10b981' }}>₹{(latest.receivedAmount || 0).toLocaleString()}</td>
-                    <td>
+                    <td style={{ minWidth: 108 }}>
                       <select className="table-inline-select" value={latest.paymentStatus || 'Pending'}
                         onChange={e => handlePaymentStatus(inv.invoiceNumber, e.target.value)}
-                        style={{ color: payColor(latest.paymentStatus), fontWeight: 700 }}>
+                        style={{ color: payColor(latest.paymentStatus), fontWeight: 700, minWidth: 96, paddingRight: '1.25rem' }}>
                         <option value="Pending">Pending</option>
                         <option value="Partial">Partial</option>
                         <option value="Paid">Paid</option>
                       </select>
                     </td>
-                    <td>
-                      <select className="table-inline-select" value={latest.deliveryStatus || 'Pending'}
-                        onChange={e => { updateInvoiceField(inv.invoiceNumber, 'deliveryStatus', e.target.value); showBanner('Delivery status updated', 'success'); }}>
+                    <td style={{ minWidth: 126 }}>
+                      <select className="table-inline-select" value={normalizeDeliveryStatus(latest.deliveryStatus)}
+                        onChange={e => { updateInvoiceField(inv.invoiceNumber, 'deliveryStatus', e.target.value); showBanner('Delivery status updated', 'success'); }}
+                        style={{
+                          minWidth: 114,
+                          paddingRight: '1.25rem',
+                          fontWeight: 700,
+                          color: normalizeDeliveryStatus(latest.deliveryStatus) === 'Material Reached'
+                            ? '#10b981'
+                            : normalizeDeliveryStatus(latest.deliveryStatus) === 'Material Dispatched'
+                              ? '#38bdf8'
+                              : undefined,
+                        }}>
                         <option value="Pending">Pending</option>
                         <option value="Material Dispatched">Dispatched</option>
                         <option value="Material Reached">Reached</option>

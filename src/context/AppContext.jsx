@@ -1,6 +1,6 @@
 /* eslint-disable react-hooks/set-state-in-effect, react-refresh/only-export-components */
 import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
-import { generateInvoiceNumber, DATA_CONFIG, normalizeContact, getLeadForInvoice, getLocalYmd } from '../utils/dataConfig';
+import { generateInvoiceNumber, DATA_CONFIG, normalizeContact, getLeadForInvoice, getLocalYmd, normalizeDeliveryStatus } from '../utils/dataConfig';
 import { findDuplicateLeadInList, mergeLeadEnrichment, normalizeProductKey } from '../utils/deduplication';
 import {
   getCustomerProfileId,
@@ -472,7 +472,12 @@ export function AppProvider({ children, authUser }) {
         return sum + (parseFloat(v.totalAmount) || 0);
       }, 0);
       const paymentStatus = totalReceived >= totalValue && totalValue > 0 ? 'Paid' : totalReceived > 0 ? 'Partial' : 'Pending';
-      
+
+      const sortedLeadInvs = [...leadInvoices].sort(compareInvoicesChronological);
+      const newestInv = sortedLeadInvs[sortedLeadInvs.length - 1];
+      const newestInvVer = newestInv?.versions?.length ? newestInv.versions[newestInv.versions.length - 1] : newestInv;
+      const invDelivery = normalizeDeliveryStatus(newestInvVer?.deliveryStatus ?? newestInv?.deliveryStatus);
+
       let newStatus = l.status;
       if (totalReceived > 0) {
         // Payment received -> auto-sync to 'Won' only if it's not already in a Won status category
@@ -485,28 +490,64 @@ export function AppProvider({ children, authUser }) {
           newStatus = 'Quoted';
         }
       }
-      
+
+      // Reconcile delivery status from latest linked invoice if lead doesn't have deliveryStatus yet
+      let nextDeliveryStatus = l.deliveryStatus;
+      let nextDispatchDate = l.dispatchDate;
+      let nextReachedDate = l.materialReachedDate;
+      const todayYmd = getLocalYmd();
+      if (!nextDeliveryStatus) {
+        if (invDelivery !== 'Pending') {
+          nextDeliveryStatus = invDelivery;
+          if (invDelivery === 'Material Reached') {
+            newStatus = 'Material Reached';
+            if (!nextDispatchDate) nextDispatchDate = todayYmd;
+            if (!nextReachedDate) nextReachedDate = todayYmd;
+          } else if (invDelivery === 'Material Dispatched' && newStatus !== 'Material Reached') {
+            newStatus = 'Material Dispatched';
+            if (!nextDispatchDate) nextDispatchDate = todayYmd;
+          }
+        } else if (l.status === 'Material Reached' || l.status === 'Material Dispatched') {
+          nextDeliveryStatus = l.status;
+        }
+      }
+
       const statusDiff = newStatus !== l.status;
       const amountDiff = (Number(l.paymentReceivedAmount) || 0) !== totalReceived;
       const statusPayDiff = l.paymentStatus !== paymentStatus;
-      
-      if (statusDiff || amountDiff || statusPayDiff) {
+      const deliveryDiff = nextDeliveryStatus !== l.deliveryStatus;
+      const dispatchDateDiff = nextDispatchDate !== l.dispatchDate;
+      const reachedDateDiff = nextReachedDate !== l.materialReachedDate;
+
+      if (statusDiff || amountDiff || statusPayDiff || deliveryDiff || dispatchDateDiff || reachedDateDiff) {
         needsUpdate = true;
         const history = [...(l.history || [])];
         if (statusDiff) {
-          history.push({ status: newStatus, timestamp: Date.now(), note: `Status auto-synced to ${newStatus} based on invoice payments` });
+          history.push({
+            status: newStatus,
+            timestamp: Date.now(),
+            note: (newStatus === 'Material Dispatched' || newStatus === 'Material Reached')
+              ? `Delivery status synced from invoice (${newStatus})`
+              : `Status auto-synced to ${newStatus} based on invoice payments`,
+          });
         }
         const updatedLead = {
           ...l,
           paymentReceivedAmount: totalReceived,
           paymentStatus: paymentStatus,
           status: newStatus,
+          ...(nextDeliveryStatus !== undefined ? { deliveryStatus: nextDeliveryStatus } : {}),
+          ...(nextDispatchDate !== undefined ? { dispatchDate: nextDispatchDate } : {}),
+          ...(nextReachedDate !== undefined ? { materialReachedDate: nextReachedDate } : {}),
           history
         };
         fsUpdates.push({ id: l.id, data: {
           status: updatedLead.status,
           paymentReceivedAmount: updatedLead.paymentReceivedAmount,
           paymentStatus: updatedLead.paymentStatus,
+          ...(nextDeliveryStatus !== undefined ? { deliveryStatus: nextDeliveryStatus } : {}),
+          ...(nextDispatchDate !== undefined ? { dispatchDate: nextDispatchDate } : {}),
+          ...(nextReachedDate !== undefined ? { materialReachedDate: nextReachedDate } : {}),
           history: updatedLead.history
         }});
         return updatedLead;
@@ -612,15 +653,100 @@ export function AppProvider({ children, authUser }) {
     }
   }, [persist, fbEnabled]);
 
+  const syncLeadDeliveryToInvoices = useCallback((leadId, nextDelivery) => {
+    const curInv = invoiceHistoryRef.current;
+    const prevLeads = leadsRef.current;
+    const changedInv = [];
+    const nextInv = curInv.map(inv => {
+      const belongs = inv.leadId
+        ? inv.leadId === leadId
+        : (getLeadForInvoice(inv, prevLeads)?.id === leadId);
+      if (!belongs) return inv;
+      const versions = [...(inv.versions || [])];
+      if (versions.length > 0) {
+        versions[versions.length - 1] = { ...versions[versions.length - 1], deliveryStatus: nextDelivery };
+      }
+      const updatedInv = { ...inv, deliveryStatus: nextDelivery, versions };
+      changedInv.push(updatedInv);
+      return updatedInv;
+    });
+    if (changedInv.length > 0) {
+      invoiceHistoryRef.current = nextInv;
+      setInvoiceHistory(nextInv);
+      persist('indimart_invoice_history', nextInv);
+      if (fbEnabled) {
+        changedInv.forEach(u => fsSetInvoice(u).catch(console.error));
+      }
+    }
+  }, [persist, fbEnabled]);
+
+  const updateLeadDeliveryStatus = useCallback((id, nextDeliveryRaw) => {
+    const nextDelivery = normalizeDeliveryStatus(nextDeliveryRaw);
+    const todayYmd = getLocalYmd();
+    let updatedTarget = null;
+
+    const nextLeads = leadsRef.current.map(l => {
+      if (l.id !== id) return l;
+      const hasLinkedInvoice = invoiceHistoryRef.current.some(inv =>
+        inv.leadId ? inv.leadId === id : (getLeadForInvoice(inv, leadsRef.current)?.id === id)
+      );
+      let nextStatus = l.status;
+      if (nextDelivery === 'Material Dispatched') {
+        nextStatus = 'Material Dispatched';
+      } else if (nextDelivery === 'Material Reached') {
+        nextStatus = 'Material Reached';
+      } else if (l.status === 'Material Dispatched' || l.status === 'Material Reached') {
+        const hasPayment = (parseFloat(l.paymentReceivedAmount) || 0) > 0 || l.paymentStatus === 'Paid' || l.paymentStatus === 'Partial';
+        nextStatus = hasPayment ? 'Won' : (hasLinkedInvoice ? 'Quoted' : 'Won');
+      }
+
+      const history = [...(l.history || [])];
+      if (nextStatus !== l.status) {
+        history.push({ status: nextStatus, timestamp: Date.now(), note: `Delivery updated to ${nextDelivery}` });
+      }
+      const extra = {};
+      if (nextDelivery === 'Material Dispatched' && !l.dispatchDate) extra.dispatchDate = todayYmd;
+      if (nextDelivery === 'Material Reached') {
+        if (!l.dispatchDate) extra.dispatchDate = todayYmd;
+        if (!l.materialReachedDate) extra.materialReachedDate = todayYmd;
+      }
+
+      updatedTarget = {
+        ...l,
+        deliveryStatus: nextDelivery,
+        status: nextStatus,
+        manualStatus: true,
+        history,
+        ...extra,
+      };
+      return updatedTarget;
+    });
+
+    leadsRef.current = nextLeads;
+    setLeads(nextLeads);
+    persist('indimart_leads', nextLeads);
+    if (fbEnabled && updatedTarget) {
+      fsSetLead(updatedTarget).catch(console.error);
+    }
+    syncLeadDeliveryToInvoices(id, nextDelivery);
+  }, [persist, fbEnabled, syncLeadDeliveryToInvoices]);
+
   const updateLeadStatus = useCallback((id, newStatus) => {
     const todayYmd = getLocalYmd();
     let updatedTarget = null;
+    const isDeliveryStage = newStatus === 'Material Dispatched' || newStatus === 'Material Reached';
     const nextLeads = leadsRef.current.map(l => {
       if (l.id !== id) return l;
       const history = [...(l.history || []), { status: newStatus, timestamp: Date.now(), note: `Quick update from ${l.status}` }];
       const extra = {};
-      if (newStatus === 'Material Dispatched' && !l.dispatchDate) extra.dispatchDate = todayYmd;
-      if (newStatus === 'Material Reached' && !l.materialReachedDate) extra.materialReachedDate = todayYmd;
+      if (newStatus === 'Material Dispatched') {
+        extra.deliveryStatus = 'Material Dispatched';
+        if (!l.dispatchDate) extra.dispatchDate = todayYmd;
+      } else if (newStatus === 'Material Reached') {
+        extra.deliveryStatus = 'Material Reached';
+        if (!l.dispatchDate) extra.dispatchDate = todayYmd;
+        if (!l.materialReachedDate) extra.materialReachedDate = todayYmd;
+      }
       updatedTarget = { ...l, status: newStatus, manualStatus: true, history, ...extra };
       return updatedTarget;
     });
@@ -628,7 +754,10 @@ export function AppProvider({ children, authUser }) {
     setLeads(nextLeads);
     persist('indimart_leads', nextLeads);
     if (fbEnabled && updatedTarget) fsSetLead(updatedTarget).catch(console.error);
-  }, [persist, fbEnabled]);
+    if (isDeliveryStage) {
+      syncLeadDeliveryToInvoices(id, newStatus);
+    }
+  }, [persist, fbEnabled, syncLeadDeliveryToInvoices]);
 
   const deleteLead = useCallback((id) => {
     const nextLeads = leadsRef.current.filter(l => l.id !== id);
@@ -1034,7 +1163,7 @@ export function AppProvider({ children, authUser }) {
         version: nextVersion,
         createdAt: new Date().toISOString(),
         id: `INV${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        deliveryStatus: invPayload.deliveryStatus || existing.deliveryStatus || 'Converted'
+        deliveryStatus: invPayload.deliveryStatus || (existing.deliveryStatus === 'Converted' ? 'Pending' : existing.deliveryStatus) || 'Pending'
       };
       let versions;
       if (existingVersions.length > 0) {
@@ -1063,7 +1192,7 @@ export function AppProvider({ children, authUser }) {
         customerCity: invPayload.customerCity,
         customerState: invPayload.customerState,
         leadId: resolvedLeadId || existing.leadId || '',
-        deliveryStatus: invPayload.deliveryStatus || existing.deliveryStatus || 'Converted',
+        deliveryStatus: invPayload.deliveryStatus || (existing.deliveryStatus === 'Converted' ? 'Pending' : existing.deliveryStatus) || 'Pending',
         consigneeName: invPayload.consigneeName || '',
         consigneeAddr: invPayload.consigneeAddr || '',
         consigneeState: invPayload.consigneeState || '',
@@ -1105,7 +1234,9 @@ export function AppProvider({ children, authUser }) {
       };
       updated = prev.map(inv => (inv.invoiceNumber === invPayload.invoiceNumber ? upserted : inv));
     } else {
-      const initialDeliveryStatus = invPayload.deliveryStatus || 'Converted';
+      const initialDeliveryStatus = invPayload.deliveryStatus
+        || (matchedLead?.deliveryStatus && matchedLead.deliveryStatus !== 'Pending' ? matchedLead.deliveryStatus : '')
+        || ((matchedLead?.status === 'Material Dispatched' || matchedLead?.status === 'Material Reached') ? matchedLead.status : 'Pending');
       upserted = {
         invoiceNumber: invPayload.invoiceNumber,
         customerName: invPayload.customerName,
@@ -1180,8 +1311,62 @@ export function AppProvider({ children, authUser }) {
     invoiceHistoryRef.current = updated;
     setInvoiceHistory(updated);
     persist('indimart_invoice_history', updated);
-    syncPaymentToLead(updated, invoiceNumber);
     if (fbEnabled && upserted) fsSetInvoice(upserted).catch(console.error);
+
+    if (field === 'deliveryStatus' && upserted) {
+      const matchedLead = getLeadForInvoice(upserted, leadsRef.current);
+      if (matchedLead) {
+        const nextDelivery = normalizeDeliveryStatus(value);
+        const todayYmd = getLocalYmd();
+        let updatedLead = null;
+        const nextLeads = leadsRef.current.map(l => {
+          if (l.id !== matchedLead.id) return l;
+          let nextStatus = l.status;
+          if (nextDelivery === 'Material Dispatched') {
+            nextStatus = 'Material Dispatched';
+          } else if (nextDelivery === 'Material Reached') {
+            nextStatus = 'Material Reached';
+          } else if (l.status === 'Material Dispatched' || l.status === 'Material Reached') {
+            const hasPayment = (parseFloat(l.paymentReceivedAmount) || 0) > 0 || l.paymentStatus === 'Paid' || l.paymentStatus === 'Partial';
+            nextStatus = hasPayment ? 'Won' : 'Quoted';
+          }
+          const history = [...(l.history || [])];
+          if (nextStatus !== l.status) {
+            history.push({ status: nextStatus, timestamp: Date.now(), note: `Delivery synced from invoice ${invoiceNumber} (${nextDelivery})` });
+          }
+          const extra = {};
+          if (nextDelivery === 'Material Dispatched' && !l.dispatchDate) extra.dispatchDate = todayYmd;
+          if (nextDelivery === 'Material Reached') {
+            if (!l.dispatchDate) extra.dispatchDate = todayYmd;
+            if (!l.materialReachedDate) extra.materialReachedDate = todayYmd;
+          }
+          updatedLead = {
+            ...l,
+            deliveryStatus: nextDelivery,
+            status: nextStatus,
+            manualStatus: true,
+            history,
+            ...extra,
+          };
+          return updatedLead;
+        });
+        leadsRef.current = nextLeads;
+        setLeads(nextLeads);
+        persist('indimart_leads', nextLeads);
+        if (fbEnabled && updatedLead) {
+          fsUpdateLead(matchedLead.id, {
+            deliveryStatus: updatedLead.deliveryStatus,
+            status: updatedLead.status,
+            manualStatus: true,
+            history: updatedLead.history,
+            ...(updatedLead.dispatchDate ? { dispatchDate: updatedLead.dispatchDate } : {}),
+            ...(updatedLead.materialReachedDate ? { materialReachedDate: updatedLead.materialReachedDate } : {}),
+          }).catch(console.error);
+        }
+        return;
+      }
+    }
+    syncPaymentToLead(updated, invoiceNumber);
   }, [persist, fbEnabled, syncPaymentToLead]);
 
   const updateInvoicePayment = useCallback((invoiceNumber, receivedAmount, totalAmount) => {
@@ -1676,7 +1861,7 @@ export function AppProvider({ children, authUser }) {
     leads, customers, products, invoiceHistory, companySettings, messageTemplates,
     gsUrl, gsApiSecret, autoSyncEnabled, lastGsBackup, syncStatus, syncBanner, isSyncing, currentSection,
     fbEnabled, gmailSyncing, lastGmailSync,
-    setCurrentSection, addLead, updateLead, updateLeadStatus, deleteLead,
+    setCurrentSection, addLead, updateLead, updateLeadStatus, updateLeadDeliveryStatus, deleteLead,
     addProduct, updateProduct, deleteProduct,
     saveTemplate, deleteTemplate,
     saveInvoiceToHistory, updateInvoiceField, updateInvoicePayment, deleteInvoice, deleteInvoiceVersion,

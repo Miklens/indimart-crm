@@ -359,7 +359,16 @@ export function AppProvider({ children, authUser }) {
         setCustomerNotesLoaded(true);
       },
       2000,
-      () => setCustomerNotesLoaded(true)
+      (err) => {
+        setCustomerNotesLoaded(true);
+        if (err?.code === 'permission-denied') {
+          showBanner('⚠️ Firestore Rules need update for Customer Notepad (customerNotes). Open Settings → Firebase to copy & publish updated rules.', 'warning', {
+            actionLabel: 'Go to Settings',
+            onAction: () => setCurrentSection('settings'),
+            sticky: true,
+          });
+        }
+      }
     );
 
     // Invoices listener

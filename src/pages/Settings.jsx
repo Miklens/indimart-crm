@@ -8,6 +8,7 @@ import { gsSyncFirebaseConfig, gsGetBookmarkletToken } from '../services/gsBacku
 import { isValidAppsScriptUrl } from '../utils/security';
 import { downloadBlobFile, exportExecutiveExcel } from '../utils/exportReports';
 import { getLocalYmd } from '../utils/dataConfig';
+import firestoreRulesRaw from '../../firestore.rules?raw';
 
 export default function Settings() {
   const { companySettings, saveSettings, gsUrl, saveGsUrl, gsApiSecret, saveGsApiSecret, autoSyncEnabled, lastGsBackup, toggleAutoSync, testConnection, pushToSheets, clearLocalCache, isSyncing, showBanner, leads, customers, customerNotes, invoiceHistory, products, importCompleteData, messageTemplates, gmailSyncing, lastGmailSync, syncGmailLeadsNow } = useApp();
@@ -36,6 +37,7 @@ export default function Settings() {
   // Firebase config state
   const [fbConfigured, setFbConfigured] = useState(isFirebaseConfigured);
   const [showFbForm, setShowFbForm] = useState(false);
+  const [showFbRules, setShowFbRules] = useState(false);
   const [fbForm, setFbForm] = useState(() => getFirebaseConfig() || { apiKey: '', authDomain: '', projectId: '', storageBucket: '', messagingSenderId: '', appId: '' });
   const [fbSecrets, setFbSecrets] = useState({});
   const [fbSaving, setFbSaving] = useState(false);
@@ -505,11 +507,54 @@ export default function Settings() {
                   <button className="btn btn-primary" style={{ background: 'linear-gradient(135deg,#f59e0b,#ef4444)', border: 'none' }} onClick={() => setShowMigration(true)}>
                     <Flame size={14} /> Migrate Local Data → Firebase
                   </button>
+                  <button className="btn btn-secondary" onClick={() => setShowFbRules(s => !s)}>
+                    {showFbRules ? 'Hide Firestore Rules' : 'Firestore Rules'}
+                  </button>
                   <button className="btn btn-danger" onClick={handleDisconnectFirebase} title="Removes Firebase config. Data stays in local cache only.">
                     <X size={14} /> Disconnect Firebase
                   </button>
                 </>
               )}
+            </div>
+          )}
+
+          {fbConfigured && showFbRules && (
+            <div style={{ marginTop: '0.9rem', padding: '0.85rem', borderRadius: '0.65rem', background: 'rgba(0,0,0,0.22)', border: '1px solid var(--glass-border)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.5rem' }}>
+                <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-main)' }}>
+                  Firestore Security Rules (includes <code>customerNotes</code>)
+                </div>
+                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    style={{ fontSize: '0.74rem', padding: '0.3rem 0.7rem', minHeight: 30 }}
+                    onClick={() => {
+                      if (navigator.clipboard?.writeText) {
+                        navigator.clipboard.writeText(firestoreRulesRaw)
+                          .then(() => showBanner('📋 Updated Firestore rules copied — paste & Publish in Firebase Console.', 'success'))
+                          .catch(() => showBanner('⚠️ Copy failed — please copy from box below.', 'warning'));
+                      }
+                    }}
+                  >
+                    Copy Updated Rules
+                  </button>
+                  {activeConfig?.projectId && (
+                    <a
+                      href={`https://console.firebase.google.com/project/${encodeURIComponent(activeConfig.projectId)}/firestore/rules`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="btn btn-secondary"
+                      style={{ fontSize: '0.74rem', padding: '0.3rem 0.7rem', minHeight: 30, textDecoration: 'none' }}
+                    >
+                      Open Firebase Rules Console
+                    </a>
+                  )}
+                </div>
+              </div>
+              <pre style={{ margin: 0, maxHeight: 200, overflow: 'auto', fontSize: '0.7rem', lineHeight: 1.4, color: '#cbd5e1', background: 'rgba(0,0,0,0.35)', padding: '0.65rem', borderRadius: '0.45rem', whiteSpace: 'pre-wrap' }}>
+                {firestoreRulesRaw}
+              </pre>
             </div>
           )}
 

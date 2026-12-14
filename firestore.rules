@@ -42,6 +42,14 @@ service cloud.firestore {
         && request.resource.data.keys().hasAll(['id', 'customerName']);
     }
 
+    // Customer notepad scratchpads & discussion logs
+    match /customerNotes/{noteId} {
+      allow read, delete: if isAuthorized();
+      allow create, update: if isAuthorized()
+        && noteId.matches('^[A-Za-z0-9_-]{1,100}$')
+        && request.resource.data.keys().hasAll(['id', 'customerId', 'content']);
+    }
+
     // Invoices collection
     match /invoices/{invoiceId} {
       allow read, delete: if isAuthorized();

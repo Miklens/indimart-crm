@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Search, Plus, RefreshCw, User, Phone, MapPin, Tag, X, Check } from 'lucide-react';
+import { Search, Plus, RefreshCw, User, Phone, MapPin, Tag, X, Check, NotebookPen } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
 import { DATA_CONFIG, parseLocation } from '../utils/dataConfig';
@@ -9,6 +9,7 @@ export default function Insights() {
   const {
     leads,
     customers,
+    customerNotes,
     invoiceHistory,
     syncPastInvoicePricesToProfiles,
     saveCustomerProfile,
@@ -26,8 +27,8 @@ export default function Insights() {
   });
 
   const directory = useMemo(
-    () => buildCustomerDirectory({ leads, invoiceHistory, customers }),
-    [leads, invoiceHistory, customers]
+    () => buildCustomerDirectory({ leads, invoiceHistory, customers, customerNotes }),
+    [leads, invoiceHistory, customers, customerNotes]
   );
 
   const billedCustomers = useMemo(() => directory.filter(c => c.confirmedCount > 0), [directory]);
@@ -36,6 +37,7 @@ export default function Insights() {
   const dueCustomers = useMemo(() => directory.filter(c => c.totalOutstanding > 0), [directory]);
   const quoteCustomers = useMemo(() => directory.filter(c => c.openQuoteCount > 0), [directory]);
   const rateCustomers = useMemo(() => directory.filter(c => c.savedRatesCount > 0), [directory]);
+  const notedCustomers = useMemo(() => directory.filter(c => c.notesCount > 0), [directory]);
 
   const filteredDirectory = useMemo(() => {
     let base = directory;
@@ -44,6 +46,7 @@ export default function Insights() {
     else if (filterTab === 'due') base = dueCustomers;
     else if (filterTab === 'quotes') base = quoteCustomers;
     else if (filterTab === 'rates') base = rateCustomers;
+    else if (filterTab === 'notes') base = notedCustomers;
 
     const q = search.trim().toLowerCase();
     if (!q) return base;
@@ -56,7 +59,7 @@ export default function Insights() {
       c.email?.toLowerCase().includes(q) ||
       c.companyName?.toLowerCase().includes(q)
     );
-  }, [directory, vipCustomers, repeatCustomers, dueCustomers, quoteCustomers, rateCustomers, filterTab, search]);
+  }, [directory, vipCustomers, repeatCustomers, dueCustomers, quoteCustomers, rateCustomers, notedCustomers, filterTab, search]);
 
   const activeLeads = leads.filter(l => !DATA_CONFIG.getDeadStatusLabels().includes(l.status)).length;
   const wonCount = leads.filter(l => DATA_CONFIG.getWonStatusLabels().includes(l.status)).length;
@@ -173,6 +176,7 @@ export default function Insights() {
             { id: 'due', label: 'Balance Due', count: dueCustomers.length },
             { id: 'quotes', label: 'Open Quotes', count: quoteCustomers.length },
             { id: 'rates', label: 'Saved Rates', count: rateCustomers.length },
+            { id: 'notes', label: 'With Notes', count: notedCustomers.length },
           ].map(t => (
             <button
               key={t.id}
@@ -247,6 +251,7 @@ export default function Insights() {
                     {c.deliveredCount > 0 && <span style={{ color: '#10b981', fontWeight: 700 }}>📦 {c.deliveredCount} delivered</span>}
                     {c.openQuoteCount > 0 && <span style={{ color: '#c084fc', fontWeight: 700 }}>📄 {c.openQuoteCount} quote{c.openQuoteCount !== 1 ? 's' : ''}</span>}
                     {c.savedRatesCount > 0 && <span style={{ color: '#38bdf8', fontWeight: 700 }}><Tag size={10} /> {c.savedRatesCount} rates</span>}
+                    {c.notesCount > 0 && <span style={{ color: '#a78bfa', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 3 }}><NotebookPen size={10} /> {c.notesCount} note{c.notesCount !== 1 ? 's' : ''}</span>}
                   </div>
                   {c.totalOutstanding > 0 && (
                     <span style={{ color: '#ef4444', fontWeight: 700 }}>Due: ₹{c.totalOutstanding.toLocaleString()}</span>

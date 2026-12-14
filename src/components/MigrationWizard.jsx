@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Database, ArrowRight, CheckCircle, XCircle, FileText, Users, Package, MessageSquare, Settings, Flame, X } from 'lucide-react';
+import { Database, ArrowRight, CheckCircle, XCircle, FileText, Users, Package, MessageSquare, Settings, Flame, X, NotebookPen } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useModalBackHistory } from '../hooks/useModalBackHistory';
 import { fsMigrateAll } from '../services/firestoreService';
@@ -32,7 +32,7 @@ function CountBadge({ label, count, icon: Icon, color }) {
 }
 
 export default function MigrationWizard({ onClose }) {
-  const { leads, customers, invoiceHistory, products, messageTemplates, companySettings, gsUrl, gsApiSecret } = useApp();
+  const { leads, customers, customerNotes, invoiceHistory, products, messageTemplates, companySettings, gsUrl, gsApiSecret } = useApp();
   const [step, setStep] = useState(STEPS.SELECT);
   const [source, setSource] = useState('local'); // 'local' | 'sheets'
   const [migData, setMigData] = useState(null);
@@ -42,7 +42,7 @@ export default function MigrationWizard({ onClose }) {
   const [result, setResult] = useState(null);
 
   const localData = {
-    leads, customers, invoices: invoiceHistory, products,
+    leads, customers, customerNotes, invoices: invoiceHistory, products,
     templates: messageTemplates, settings: companySettings,
   };
 
@@ -59,6 +59,7 @@ export default function MigrationWizard({ onClose }) {
         const data = {
           leads: res.leads || [],
           customers: res.customers || [],
+          customerNotes: res.customerNotes || [],
           invoices: (res.invoices || []).map(wrapInvoice),
           products: res.products || [],
           templates: res.templates || [],
@@ -165,6 +166,7 @@ export default function MigrationWizard({ onClose }) {
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.6rem', marginBottom: '1.25rem' }}>
                 <CountBadge label="Leads" count={migData.leads?.length || 0} icon={Users} color="#3b82f6" />
                 <CountBadge label="Customer Profiles" count={migData.customers?.length || 0} icon={Users} color="#0ea5e9" />
+                <CountBadge label="Customer Notes" count={migData.customerNotes?.length || 0} icon={NotebookPen} color="#a855f7" />
                 <CountBadge label="Invoices" count={migData.invoices?.length || 0} icon={FileText} color="#8b5cf6" />
                 <CountBadge label="Products" count={migData.products?.length || 0} icon={Package} color="#10b981" />
                 <CountBadge label="Templates" count={migData.templates?.length || 0} icon={MessageSquare} color="#f59e0b" />

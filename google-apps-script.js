@@ -16,6 +16,7 @@
 const SHEET_NAMES = {
   LEADS: 'Leads',
   CUSTOMERS: 'Customers',
+  CUSTOMER_NOTES: 'CustomerNotes',
   CLIENT_PRICES: 'ClientProductPrices',
   PRODUCTS: 'Products',
   SETTINGS: 'CompanySettings',
@@ -325,6 +326,20 @@ function setupSheets() {
   ensureHeaderRow(clientPricesSheet, clientPricesHeaders, '#0284c7', '#ffffff');
   clientPricesSheet.setColumnWidth(2, 180);
   clientPricesSheet.setColumnWidth(5, 220);
+
+  // 1d. CUSTOMER NOTES SHEET (Customer Notepad & Discussion Logs)
+  let customerNotesSheet = ss.getSheetByName(SHEET_NAMES.CUSTOMER_NOTES);
+  if (!customerNotesSheet) customerNotesSheet = ss.insertSheet(SHEET_NAMES.CUSTOMER_NOTES);
+  const customerNotesHeaders = [
+    'id', 'customerId', 'customerName', 'contact', 'city', 'state',
+    'noteType', 'category', 'productName', 'title', 'content', 'pinned',
+    'createdAt', 'updatedAt'
+  ];
+  ensureHeaderRow(customerNotesSheet, customerNotesHeaders, '#8b5cf6', '#ffffff');
+  customerNotesSheet.setColumnWidth(3, 180);
+  customerNotesSheet.setColumnWidth(9, 180);
+  customerNotesSheet.setColumnWidth(10, 200);
+  customerNotesSheet.setColumnWidth(11, 420);
 
   // 2. PRODUCTS SHEET 
   let productsSheet = ss.getSheetByName(SHEET_NAMES.PRODUCTS);
@@ -1449,6 +1464,7 @@ function getAll() {
     success: true,
     leads: getSheetData(ss, SHEET_NAMES.LEADS),
     customers: getSheetData(ss, SHEET_NAMES.CUSTOMERS),
+    customerNotes: getSheetData(ss, SHEET_NAMES.CUSTOMER_NOTES),
     products: getSheetData(ss, SHEET_NAMES.PRODUCTS),
     settings: getSettingsData(ss, SHEET_NAMES.SETTINGS),
     invoices: getSheetData(ss, SHEET_NAMES.INVOICES),
@@ -1564,6 +1580,21 @@ function syncAll(data) {
         'customerId', 'customerName', 'contact', 'city', 'productName',
         'price', 'unit', 'gst', 'hsn', 'invoiceNumber', 'version', 'invoiceDate', 'leadId', 'source', 'updatedAt'
       ], '#0284c7');
+    }
+
+    // Sync Customer Notes (Notepad & Discussion Logs)
+    if (data.customerNotes) {
+      const sortedNotes = data.customerNotes.slice().sort((a, b) => {
+        const nameCmp = String(a.customerName || '').localeCompare(String(b.customerName || ''), undefined, { numeric: true, sensitivity: 'base' });
+        if (nameCmp !== 0) return nameCmp;
+        if (Boolean(b.pinned) !== Boolean(a.pinned)) return b.pinned ? 1 : -1;
+        return String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || ''));
+      });
+      updateSheet(ss, SHEET_NAMES.CUSTOMER_NOTES, sortedNotes, [
+        'id', 'customerId', 'customerName', 'contact', 'city', 'state',
+        'noteType', 'category', 'productName', 'title', 'content', 'pinned',
+        'createdAt', 'updatedAt'
+      ], '#8b5cf6');
     }
 
     // Sync Products (Sorted by ID ascending)

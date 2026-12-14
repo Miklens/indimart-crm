@@ -4,6 +4,7 @@
  * Collections layout:
  *   /leads/{leadId}
  *   /customers/{customerId}
+ *   /customerNotes/{noteId}
  *   /invoices/{invoiceNumber}
  *   /products/{productId}
  *   /templates/{templateId}
@@ -205,6 +206,38 @@ export function fsListenCustomers(callback, maxDocs = 2000, onError = null) {
   );
 }
 
+// ─── Customer Notes (Notepad & Discussion Logs) ──────────────────────────────
+
+export async function fsSetCustomerNote(note) {
+  const id = note?.id || note?._fsId;
+  if (!id) throw new Error('Customer note id required');
+  await setDoc(ref('customerNotes', id), clean({ ...note, _updatedAt: serverTimestamp() }), { merge: true });
+}
+
+export async function fsDeleteCustomerNote(id) {
+  if (!id) return;
+  await deleteDoc(ref('customerNotes', id));
+}
+
+export async function fsGetCustomerNotes() {
+  const snap = await getDocs(col('customerNotes'));
+  return snap.docs.map(d => ({ ...d.data(), _fsId: d.id }));
+}
+
+export function fsListenCustomerNotes(callback, maxDocs = 2000, onError = null) {
+  const q = maxDocs > 0
+    ? query(col('customerNotes'), limit(maxDocs))
+    : col('customerNotes');
+  return onSnapshot(
+    q,
+    snap => callback(snap.docs.map(d => ({ ...d.data(), _fsId: d.id }))),
+    err => {
+      console.warn('customerNotes listener:', err?.code || err?.message || err);
+      onError?.(err);
+    }
+  );
+}
+
 // ─── Products ────────────────────────────────────────────────────────────────
 
 export async function fsGetProducts() {
@@ -331,7 +364,7 @@ export function fsListenMeta(callback) {
  * Migrate all local data to Firestore in batches of 500 (Firestore limit).
  * onProgress(done, total, label) called throughout.
  */
-export async function fsMigrateAll({ leads, customers = [], invoices, products, templates, settings }, onProgress) {
+export async function fsMigrateAll({ leads, customers = [], customerNotes = [], invoices, products, templates, settings }, onProgress) {
   const db = getDb();
   if (!db) throw new Error('Firebase is not initialized');
   const allOps = [];
@@ -339,6 +372,9 @@ export async function fsMigrateAll({ leads, customers = [], invoices, products, 
   leads.forEach(l => allOps.push({ col: 'leads', id: l.id, data: l }));
   customers.forEach(c => {
     if (c?.id) allOps.push({ col: 'customers', id: c.id, data: c });
+  });
+  customerNotes.forEach(n => {
+    if (n?.id) allOps.push({ col: 'customerNotes', id: n.id, data: n });
   });
   invoices.forEach(i => {
     const safeId = safeInvoiceId(i.invoiceNumber);

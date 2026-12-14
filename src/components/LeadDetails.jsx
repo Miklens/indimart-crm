@@ -8,6 +8,7 @@ import InvoiceModal from './InvoiceModal';
 import ProductPicker from './ProductPicker';
 import LeadModal from './LeadModal';
 import ClientPricingCard from './ClientPricingCard';
+import CustomerNotepadCard from './CustomerNotepadCard';
 
 const STATUS_OPTIONS = DATA_CONFIG.getSimpleStatusOptions();
 const nowTimestamp = () => Date.now();
@@ -282,6 +283,18 @@ export default function LeadDetails({ leadId, onBack, onEdit }) {
 
           {/* Client / Lead Saved Product Prices */}
           <ClientPricingCard lead={lead} />
+
+          {/* Customer Notepad & Discussions */}
+          <CustomerNotepadCard
+            contact={lead.contact}
+            customerName={stripHtmlTags(lead.customerName)}
+            city={stripHtmlTags(lead.city)}
+            state={stripHtmlTags(lead.state)}
+            productSuggestions={[
+              ...(lead.product ? [stripHtmlTags(lead.product)] : []),
+              ...((lead.productList || []).map(p => p?.name).filter(Boolean)),
+            ]}
+          />
 
           {/* Related invoices */}
           {relatedInvoices.length > 0 && (

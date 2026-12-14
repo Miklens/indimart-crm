@@ -72,10 +72,10 @@ async function gsPost(gsUrl, payload, timeoutMs = GS_REQUEST_TIMEOUT_MS, { prefe
  * Debounced & serialized — multiple rapid writes collapse into one push and
  * newer edits arriving mid-flight flush automatically right after completion.
  */
-export function scheduleGsBackup(gsUrl, { leads, customers = [], invoices, products, settings, templates, firebaseConfig, apiSecret = '', onStatus = null }) {
+export function scheduleGsBackup(gsUrl, { leads, customers = [], customerNotes = [], invoices, products, settings, templates, firebaseConfig, apiSecret = '', onStatus = null }) {
   if (!isValidAppsScriptUrl(gsUrl)) return;
   _lastGsUrl = gsUrl;
-  _pending = { leads, customers, invoices, products, settings, templates, firebaseConfig, apiSecret, onStatus };
+  _pending = { leads, customers, customerNotes, invoices, products, settings, templates, firebaseConfig, apiSecret, onStatus };
   onStatus?.({ status: 'pending', timestamp: null, error: '' });
   clearTimeout(_timer);
   _timer = setTimeout(() => _flushGsBackup(gsUrl), GS_DEBOUNCE_MS);
@@ -97,6 +97,7 @@ async function _flushGsBackup(gsUrl, { preferKeepalive = false } = {}) {
       apiSecret: snapshot.apiSecret || '',
       leads: snapshot.leads,
       customers: snapshot.customers || [],
+      customerNotes: snapshot.customerNotes || [],
       products: snapshot.products,
       settings: snapshot.settings,
       templates: snapshot.templates,
@@ -127,12 +128,13 @@ export function flushGsBackupNow(gsUrl) {
 /**
  * Manual full sync push to Google Sheets using authenticated gsPost (with idToken & timeout).
  */
-export async function gsSyncAll(gsUrl, { leads, customers = [], invoices, products, settings, templates, firebaseConfig, apiSecret = '' }) {
+export async function gsSyncAll(gsUrl, { leads, customers = [], customerNotes = [], invoices, products, settings, templates, firebaseConfig, apiSecret = '' }) {
   return gsPost(gsUrl, {
     action: 'syncAll',
     apiSecret,
     leads,
     customers,
+    customerNotes,
     products,
     settings,
     templates,

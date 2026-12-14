@@ -27,7 +27,7 @@ function highlight(text, query) {
 }
 
 export default function GlobalSearch({ onClose, onOpenCustomer360 }) {
-  const { leads, customers, invoiceHistory } = useApp();
+  const { leads, customers, customerNotes, invoiceHistory } = useApp();
   const { openLead, openInvoice } = useAppUI();
   const [query, setQuery] = useState('');
   const [cursor, setCursor] = useState(0);
@@ -37,8 +37,8 @@ export default function GlobalSearch({ onClose, onOpenCustomer360 }) {
   useEffect(() => { inputRef.current?.focus(); }, []);
 
   const directory = useMemo(
-    () => buildCustomerDirectory({ leads, invoiceHistory, customers }),
-    [leads, invoiceHistory, customers]
+    () => buildCustomerDirectory({ leads, invoiceHistory, customers, customerNotes }),
+    [leads, invoiceHistory, customers, customerNotes]
   );
 
   const items = useMemo(() => {
@@ -47,20 +47,31 @@ export default function GlobalSearch({ onClose, onOpenCustomer360 }) {
 
     const out = [];
 
-    // Unified normalized customers (across customers, leads, and invoices)
+    // Unified normalized customers (across customers, leads, invoices & customer notes)
     directory.forEach(c => {
+      const hasNoteMatch = (customerNotes || []).some(n =>
+        n &&
+        n.customerId === c.id &&
+        (
+          String(n.title || '').toLowerCase().includes(q) ||
+          String(n.content || '').toLowerCase().includes(q) ||
+          String(n.productName || '').toLowerCase().includes(q)
+        )
+      );
       if (
         c.name?.toLowerCase().includes(q) ||
         (c.contact || '').includes(q) ||
         c.city?.toLowerCase().includes(q) ||
         c.gst?.toLowerCase().includes(q) ||
-        c.email?.toLowerCase().includes(q)
+        c.email?.toLowerCase().includes(q) ||
+        hasNoteMatch
       ) {
         const parts = [
           c.city || 'Unknown city',
           `₹${(c.totalBilled || 0).toLocaleString()} billed`,
           `${c.leadCount} lead${c.leadCount !== 1 ? 's' : ''}`,
           ...(c.savedRatesCount > 0 ? [`${c.savedRatesCount} saved rates`] : []),
+          ...(c.notesCount > 0 ? [`${c.notesCount} note${c.notesCount !== 1 ? 's' : ''}`] : []),
         ];
         out.push({
           type: 'customer',
@@ -112,7 +123,7 @@ export default function GlobalSearch({ onClose, onOpenCustomer360 }) {
     });
 
     return out.slice(0, 12);
-  }, [query, directory, leads, invoiceHistory]);
+  }, [query, directory, leads, invoiceHistory, customerNotes]);
 
   const handleKeyDown = (e) => {
     if (e.key === 'ArrowDown') { e.preventDefault(); setCursor(c => items.length ? Math.min(c + 1, items.length - 1) : 0); }

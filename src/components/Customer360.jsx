@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import {
   X, Phone, MapPin, TrendingUp, FileText, Clock, MessageCircle,
   ChevronDown, ChevronUp, ExternalLink, Edit3, Check, Plus,
-  RefreshCw, Mail, Building2, Eye, Copy, Share2,
+  RefreshCw, Mail, Building2, Eye, Copy, Share2, NotebookPen,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
@@ -21,10 +21,11 @@ import {
   getLocalYmd,
   stripHtmlTags,
 } from '../utils/dataConfig';
-import { findCustomerProfile, compareInvoicesChronological } from '../utils/customerPricing';
-import { parseFlexibleDateMs, summarizeCustomerFinancials } from '../utils/customerProfiles';
+import { findCustomerProfile, compareInvoicesChronological, getCustomerProfileId } from '../utils/customerPricing';
+import { parseFlexibleDateMs, summarizeCustomerFinancials, getNotesForCustomer } from '../utils/customerProfiles';
 import InvoiceModal from './InvoiceModal';
 import ClientPricingCard from './ClientPricingCard';
+import CustomerNotepadCard from './CustomerNotepadCard';
 
 function isGenericName(name) {
   const n = String(name || '').trim().toLowerCase();
@@ -44,7 +45,7 @@ function StatPill({ label, value, sub, color = 'var(--primary)' }) {
 const PAY_COLOR = { Paid: '#10b981', Partial: '#f59e0b', Pending: '#ef4444' };
 
 export default function Customer360({ customer, onClose }) {
-  const { leads, customers, invoiceHistory, saveCustomerProfile, addLead, showBanner } = useApp();
+  const { leads, customers, customerNotes, invoiceHistory, saveCustomerProfile, addLead, showBanner } = useApp();
   const { openLead } = useAppUI() || {};
   const [expandedLead, setExpandedLead] = useState(null);
   const [viewInvoice, setViewInvoice] = useState(null);
@@ -205,6 +206,28 @@ export default function Customer360({ customer, onClose }) {
   const countryInfo = detectCountry(`${displayCity} ${displayState} ${customer?.country || ''}`, displayContact);
   const latestLead = custLeads[0] || null;
 
+  const resolvedCustomerId = storedProfile?.id || getCustomerProfileId({ contact: displayContact, customerName: displayName });
+  const customerProductSuggestions = useMemo(() => {
+    const names = [];
+    custLeads.forEach(l => {
+      if (l?.product) names.push(stripHtmlTags(l.product));
+      (l?.productList || []).forEach(it => { if (it?.name) names.push(it.name); });
+    });
+    custInvoices.forEach(inv => {
+      const ver = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
+      (ver?.items || []).forEach(it => { if (it?.name) names.push(it.name); });
+    });
+    return names;
+  }, [custLeads, custInvoices]);
+  const customerNotesCount = useMemo(
+    () => getNotesForCustomer(customerNotes, {
+      customerId: resolvedCustomerId,
+      contact: displayContact,
+      customerName: displayName,
+    }).filter(n => String(n?.content || '').trim().length > 0).length,
+    [customerNotes, resolvedCustomerId, displayContact, displayName]
+  );
+
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal-box customer360-modal" style={{ padding: 0 }} onClick={e => e.stopPropagation()}>
@@ -240,6 +263,26 @@ export default function Customer360({ customer, onClose }) {
                         🔁 Repeat
                       </span>
                     )}
+                    <button
+                      type="button"
+                      onClick={() => document.getElementById('customer-notepad-section')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })}
+                      style={{
+                        fontSize: '0.64rem',
+                        background: 'rgba(139,92,246,0.18)',
+                        color: '#c4b5fd',
+                        padding: '2px 8px',
+                        borderRadius: 999,
+                        fontWeight: 700,
+                        border: '1px solid rgba(139,92,246,0.35)',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        cursor: 'pointer',
+                      }}
+                      title="Jump to Customer Notepad"
+                    >
+                      <NotebookPen size={10} /> {customerNotesCount > 0 ? `${customerNotesCount} Note${customerNotesCount !== 1 ? 's' : ''}` : 'Notepad'}
+                    </button>
                   </div>
                   <div style={{ display: 'flex', gap: '0.75rem', marginTop: 4, flexWrap: 'wrap', fontSize: '0.76rem', color: 'var(--text-dim)' }}>
                     {displayContact && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}><Phone size={11} /> {displayContact}</span>}
@@ -435,6 +478,16 @@ export default function Customer360({ customer, onClose }) {
                 </div>
               );
             })}
+
+            <CustomerNotepadCard
+              customerId={resolvedCustomerId}
+              contact={displayContact}
+              customerName={displayName}
+              city={displayCity}
+              state={displayState}
+              productSuggestions={customerProductSuggestions}
+              compact
+            />
           </div>
 
           {/* RIGHT — Invoices, Client Pricing & Activity */}

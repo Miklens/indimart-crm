@@ -10,7 +10,7 @@ import { downloadBlobFile, exportExecutiveExcel } from '../utils/exportReports';
 import { getLocalYmd } from '../utils/dataConfig';
 
 export default function Settings() {
-  const { companySettings, saveSettings, gsUrl, saveGsUrl, gsApiSecret, saveGsApiSecret, autoSyncEnabled, lastGsBackup, toggleAutoSync, testConnection, pushToSheets, clearLocalCache, isSyncing, showBanner, leads, customers, invoiceHistory, products, importCompleteData, messageTemplates, gmailSyncing, lastGmailSync, syncGmailLeadsNow } = useApp();
+  const { companySettings, saveSettings, gsUrl, saveGsUrl, gsApiSecret, saveGsApiSecret, autoSyncEnabled, lastGsBackup, toggleAutoSync, testConnection, pushToSheets, clearLocalCache, isSyncing, showBanner, leads, customers, customerNotes, invoiceHistory, products, importCompleteData, messageTemplates, gmailSyncing, lastGmailSync, syncGmailLeadsNow } = useApp();
   const [formDraft, setFormDraft] = useState(null);
   const form = { ...companySettings, ...(formDraft || {}) };
   const setForm = (updater) => {
@@ -202,6 +202,7 @@ export default function Settings() {
       const dataStr = JSON.stringify({
         leads,
         customers,
+        customerNotes,
         products,
         invoiceHistory,
         companySettings,

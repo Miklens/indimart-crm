@@ -5,7 +5,7 @@ import {
   normalizeDeliveryStatus,
   stripHtmlTags,
 } from './dataConfig';
-import { isGenericBuyerName } from './deduplication';
+import { isGenericBuyerName, normalizeDedupPhone } from './deduplication';
 import { getCustomerProfileId, mergeProductPrices } from './customerPricing';
 
 /**
@@ -87,10 +87,33 @@ function getPreferredName(existingName, candidateName) {
 }
 
 /**
- * Build a unified customer directory combining `customers`, `leads`, and `invoiceHistory`.
+ * Match all notepad/discussion notes belonging to a customer by customerId, normalized phone, or non-generic name.
+ */
+export function getNotesForCustomer(customerNotes = [], { customerId = '', contact = '', customerName = '' } = {}) {
+  if (!Array.isArray(customerNotes) || customerNotes.length === 0) return [];
+  const normPhone = normalizeDedupPhone(contact);
+  const resolvedId = (customerId && !/^c_0+$/.test(customerId))
+    ? customerId
+    : getCustomerProfileId({ contact, customerName });
+  const cleanName = stripHtmlTags(customerName || '').trim().toLowerCase();
+
+  return customerNotes.filter(note => {
+    if (!note) return false;
+    if (resolvedId && note.customerId === resolvedId) return true;
+    const notePhone = normalizeDedupPhone(note.contact);
+    if (normPhone && notePhone) return notePhone === normPhone;
+    if (!normPhone && !notePhone && cleanName && !isGenericBuyerName(cleanName)) {
+      return stripHtmlTags(note.customerName || '').trim().toLowerCase() === cleanName;
+    }
+    return false;
+  });
+}
+
+/**
+ * Build a unified customer directory combining `customers`, `leads`, `invoiceHistory`, and `customerNotes`.
  * Never merges distinct valid phone numbers and ignores dummy contacts like `0000000000`.
  */
-export function buildCustomerDirectory({ leads = [], invoiceHistory = [], customers = [] } = {}) {
+export function buildCustomerDirectory({ leads = [], invoiceHistory = [], customers = [], customerNotes = [] } = {}) {
   const map = new Map();
 
   const ensureEntry = ({ contact = '', name = '', profileId = '' } = {}) => {
@@ -205,12 +228,19 @@ export function buildCustomerDirectory({ leads = [], invoiceHistory = [], custom
   for (const entry of map.values()) {
     const fin = summarizeCustomerFinancials(entry.invoices);
     const isRepeat = entry.leads.length > 1 || fin.confirmedCount > 1;
+    const matchedNotes = getNotesForCustomer(customerNotes, {
+      customerId: entry.id,
+      contact: entry.contact,
+      customerName: entry.name,
+    });
+    const notesCount = matchedNotes.filter(n => String(n?.content || '').trim().length > 0).length;
     results.push({
       ...entry,
       ...fin,
       leadCount: entry.leads.length,
       invoiceCount: entry.invoices.length,
       savedRatesCount: entry.productPrices.length,
+      notesCount,
       isRepeat,
     });
   }

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { MessageCircle, X, AlertTriangle, ShieldCheck, Layers } from 'lucide-react';
+import { MessageCircle, X, AlertTriangle, ShieldCheck, Layers, Tag } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { DATA_CONFIG, getWhatsAppLink } from '../utils/dataConfig';
 import { normalizeDedupPhone, isGenericBuyerName, isGenericProductName } from '../utils/deduplication';
@@ -8,7 +8,8 @@ import { safeOpenExternalUrl } from '../utils/security';
 const nowTimestamp = () => Date.now();
 
 export default function BulkTools() {
-  const { leads, messageTemplates, companySettings, updateLeadStatus, updateLead, deleteLead, showBanner, updateInvoiceField, invoiceHistory } = useApp();
+  const { leads, customers, messageTemplates, companySettings, updateLeadStatus, updateLead, deleteLead, showBanner, updateInvoiceField, invoiceHistory, syncPastInvoicePricesToProfiles } = useApp();
+  const [syncingPrices, setSyncingPrices] = useState(false);
   const [selected, setSelected] = useState(new Set());
   const [newStatus, setNewStatus] = useState('');
   const [followUpDate, setFollowUpDate] = useState('');
@@ -344,6 +345,37 @@ export default function BulkTools() {
         <h2 className="section-title">⚡ Bulk Tools</h2>
         <span style={{ color: 'var(--text-dim)', fontSize: '0.8rem' }}>{selected.size} selected</span>
       </div>
+
+      {/* 💰 Sync Past Invoice Prices to Customer & Lead Profiles */}
+      {invoiceHistory.length > 0 && (
+        <div className="glass-card" style={{ marginBottom: '1.25rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', borderLeft: '4px solid #0ea5e9' }}>
+          <div>
+            <div style={{ fontWeight: 700, fontSize: '0.92rem', color: '#38bdf8', display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Tag size={16} /> Sync Client Product Prices from Past Invoices
+            </div>
+            <div style={{ fontSize: '0.78rem', color: 'var(--text-dim)', marginTop: 3 }}>
+              Populates Firebase <code>/customers</code> ({customers?.length || 0} saved) &amp; lead profiles with the latest invoice version price per product, ready for Google Sheets backup.
+            </div>
+          </div>
+          <button
+            className="btn btn-primary"
+            disabled={syncingPrices}
+            onClick={async () => {
+              setSyncingPrices(true);
+              try {
+                const res = await syncPastInvoicePricesToProfiles();
+                showBanner(`✅ Synced ${res.customersCount} customer profile(s) & ${res.leadsCount} lead(s) from latest invoice versions!`, 'success');
+              } catch (err) {
+                showBanner('❌ Price sync failed: ' + (err?.message || 'Unknown error'), 'error');
+              } finally {
+                setSyncingPrices(false);
+              }
+            }}
+          >
+            <Tag size={14} /> {syncingPrices ? 'Syncing Prices...' : 'Sync All Client Prices'}
+          </button>
+        </div>
+      )}
 
       {/* ⚠️ Invalid / Wrongly Synced Leads Quick Cleaner */}
       {invalidLeads.length > 0 && (

@@ -3,11 +3,12 @@ import { X, Plus, Trash2, Globe } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { DATA_CONFIG, COUNTRIES, detectCountry, normalizeContact, getLocalYmd } from '../utils/dataConfig';
 import { findDuplicateLeadInList } from '../utils/deduplication';
+import { resolveClientProductPrice } from '../utils/customerPricing';
 
 const EMPTY_ROW = { name: '', qty: 1, price: 0, gst: '5', hsn: '', _lastHint: null };
 
 export default function LeadModal({ leadId, onClose }) {
-  const { leads, products, addLead, updateLead, showBanner } = useApp();
+  const { leads, customers, invoiceHistory, products, addLead, updateLead, showBanner } = useApp();
   const [autofillToast, setAutofillToast] = useState(false);
   const [allowDuplicateAnyway, setAllowDuplicateAnyway] = useState(false);
   const existing = leadId ? leads.find(l => l.id === leadId) : null;
@@ -58,28 +59,24 @@ export default function LeadModal({ leadId, onClose }) {
       const updated = [...prev];
       updated[idx] = { ...updated[idx], [field]: value };
       if (field === 'name') {
-        const catProd = products.find(p => p.name === value);
-        if (catProd) {
-          updated[idx].price = catProd.price;
-          updated[idx].gst = catProd.gst || '5';
-          updated[idx].hsn = catProd.hsn || '';
-        }
-        let lastPrice = null;
-        const normFn = r => normalizeContact(r) || String(r || '').trim();
-        if (form.contact) {
-          const pastLeads = leads.filter(l => normFn(l.contact) === normFn(form.contact) && l.id !== leadId);
-          pastLeads.slice().reverse().forEach(l => {
-            if (lastPrice !== null) return;
-            const items = l.productList || [{ name: l.product, price: l.orderValue }];
-            const match = items.find(i => i.name === value);
-            if (match) lastPrice = match.price;
-          });
-          if (lastPrice !== null) {
-            updated[idx].price = lastPrice;
-            updated[idx]._lastHint = lastPrice;
-          } else {
-            updated[idx]._lastHint = null;
-          }
+        const resolved = resolveClientProductPrice({
+          productName: value,
+          lead: existing || { contact: form.contact, customerName: form.customerName },
+          customers,
+          leads,
+          invoiceHistory,
+          products,
+        });
+        if (resolved.source !== 'none') {
+          updated[idx].price = resolved.price;
+          updated[idx].gst = resolved.gst || '5';
+          updated[idx].hsn = resolved.hsn || '';
+          updated[idx].unit = resolved.unit || updated[idx].unit || 'Ltr';
+          updated[idx]._lastHint = resolved.source !== 'catalog'
+            ? { price: resolved.price, source: resolved.source, invoiceNumber: resolved.invoiceNumber }
+            : null;
+        } else {
+          updated[idx]._lastHint = null;
         }
       }
       return updated;
@@ -295,7 +292,11 @@ export default function LeadModal({ leadId, onClose }) {
                     <div>
                       <input list="prod-suggestions" placeholder="Product name" value={row.name} onChange={e => updateRow(idx, 'name', e.target.value)} required style={{ width: '100%' }} />
                       {row._lastHint != null && (
-                        <div style={{ fontSize: '0.6rem', color: '#f59e0b', marginTop: 2 }}>Last: ₹{Number(row._lastHint).toLocaleString()}</div>
+                        <div style={{ fontSize: '0.62rem', color: '#38bdf8', fontWeight: 700, marginTop: 2 }}>
+                          {typeof row._lastHint === 'object'
+                            ? `Client Rate: ₹${Number(row._lastHint.price).toLocaleString()}${row._lastHint.invoiceNumber ? ` (${row._lastHint.invoiceNumber})` : ''}`
+                            : `Last: ₹${Number(row._lastHint).toLocaleString()}`}
+                        </div>
                       )}
                     </div>
                     <input type="number" placeholder="Qty" value={row.qty} onChange={e => updateRow(idx, 'qty', e.target.value)} min="0" step="any" />

@@ -34,6 +34,14 @@ service cloud.firestore {
         && request.resource.data.keys().hasAll(['id', 'customerName']);
     }
 
+    // Customer profiles & per-customer latest product pricing
+    match /customers/{customerId} {
+      allow read, delete: if isAuthorized();
+      allow create, update: if isAuthorized()
+        && customerId.matches('^[A-Za-z0-9_-]{1,80}$')
+        && request.resource.data.keys().hasAll(['id', 'customerName']);
+    }
+
     // Invoices collection
     match /invoices/{invoiceId} {
       allow read, delete: if isAuthorized();

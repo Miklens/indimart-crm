@@ -199,10 +199,30 @@ export default function Invoices() {
                 {/* Header: Invoice # + Date + WhatsApp */}
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                   <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                       <span style={{ fontWeight: 800, fontSize: '0.96rem', color: 'var(--primary)' }}>
                         {inv.invoiceNumber}
                       </span>
+                      {inv.leadId && (
+                        <button
+                          type="button"
+                          onClick={() => setViewLeadId(inv.leadId)}
+                          style={{
+                            fontSize: '0.68rem',
+                            fontWeight: 800,
+                            fontFamily: 'monospace',
+                            padding: '1px 6px',
+                            borderRadius: 5,
+                            background: 'rgba(16,185,129,0.14)',
+                            color: 'var(--primary)',
+                            border: '1px solid rgba(16,185,129,0.35)',
+                            cursor: 'pointer',
+                          }}
+                          title="View Lead Profile"
+                        >
+                          {inv.leadId}
+                        </button>
+                      )}
                       <span style={{ 
                         fontSize: '0.65rem', 
                         fontWeight: 800, 
@@ -409,6 +429,16 @@ export default function Invoices() {
                           onClick={() => setViewInvoice({ ...inv, _editMode: false, initialVersion: Math.max(0, (inv.versions?.length || 1) - 1) })}>
                           {inv.invoiceNumber}
                         </span>
+                        {inv.leadId && (
+                          <button
+                            type="button"
+                            onClick={() => setViewLeadId(inv.leadId)}
+                            style={{ fontSize: '0.65rem', fontWeight: 800, fontFamily: 'monospace', padding: '1px 5px', borderRadius: 4, background: 'rgba(16,185,129,0.14)', color: 'var(--primary)', border: '1px solid rgba(16,185,129,0.35)', cursor: 'pointer' }}
+                            title="View Lead Profile"
+                          >
+                            {inv.leadId}
+                          </button>
+                        )}
                         {hasVersions && (
                           <button className="btn-icon" style={{ padding: 1, minWidth: 20, minHeight: 20, fontSize: '0.65rem' }}
                             onClick={() => toggleVersions(inv.invoiceNumber)}>

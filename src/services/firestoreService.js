@@ -3,6 +3,7 @@
  *
  * Collections layout:
  *   /leads/{leadId}
+ *   /customers/{customerId}
  *   /invoices/{invoiceNumber}
  *   /products/{productId}
  *   /templates/{templateId}
@@ -118,6 +119,41 @@ export function fsListenInvoices(callback, maxDocs = 2000) {
     q,
     snap => callback(snap.docs.map(d => ({ ...d.data(), _fsId: d.id }))),
     err => console.error('invoices listener:', err)
+  );
+}
+
+// ─── Customers (Per-Client Latest Product Pricing & Profile) ─────────────────
+
+export async function fsSetCustomer(customer) {
+  const id = customer?.id || customer?._fsId;
+  if (!id) throw new Error('Customer id required');
+  await setDoc(ref('customers', id), clean({ ...customer, _updatedAt: serverTimestamp() }), { merge: true });
+}
+
+export async function fsUpdateCustomer(id, updates) {
+  await updateDoc(ref('customers', id), clean({ ...updates, _updatedAt: serverTimestamp() }));
+}
+
+export async function fsDeleteCustomer(id) {
+  await deleteDoc(ref('customers', id));
+}
+
+export async function fsGetCustomers() {
+  const snap = await getDocs(col('customers'));
+  return snap.docs.map(d => ({ ...d.data(), _fsId: d.id }));
+}
+
+export function fsListenCustomers(callback, maxDocs = 2000, onError = null) {
+  const q = maxDocs > 0
+    ? query(col('customers'), limit(maxDocs))
+    : col('customers');
+  return onSnapshot(
+    q,
+    snap => callback(snap.docs.map(d => ({ ...d.data(), _fsId: d.id }))),
+    err => {
+      console.warn('customers listener:', err?.code || err?.message || err);
+      onError?.(err);
+    }
   );
 }
 
@@ -247,12 +283,15 @@ export function fsListenMeta(callback) {
  * Migrate all local data to Firestore in batches of 500 (Firestore limit).
  * onProgress(done, total, label) called throughout.
  */
-export async function fsMigrateAll({ leads, invoices, products, templates, settings }, onProgress) {
+export async function fsMigrateAll({ leads, customers = [], invoices, products, templates, settings }, onProgress) {
   const db = getDb();
   if (!db) throw new Error('Firebase is not initialized');
   const allOps = [];
 
   leads.forEach(l => allOps.push({ col: 'leads', id: l.id, data: l }));
+  customers.forEach(c => {
+    if (c?.id) allOps.push({ col: 'customers', id: c.id, data: c });
+  });
   invoices.forEach(i => {
     const safeId = safeInvoiceId(i.invoiceNumber);
     const createdAt = i.createdAt || (i.versions?.length ? i.versions[0].createdAt : null) || new Date().toISOString();

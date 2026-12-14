@@ -1,8 +1,9 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
-import { X, Printer, Save, Edit3, Download, FileDown, MessageCircle } from 'lucide-react';
+import { X, Printer, Save, Edit3, Download, FileDown, MessageCircle, Tag } from 'lucide-react';
 import QRCode from 'qrcode';
 import { useApp } from '../context/AppContext';
 import { numberToWords, formatDate, getWhatsAppLink } from '../utils/dataConfig';
+import { resolveClientProductPrice } from '../utils/customerPricing';
 import { sanitizeSpreadsheetCell, safeOpenExternalUrl } from '../utils/security';
 import { downloadBlobFile, shareOrDownloadBlobFile } from '../utils/exportReports';
 
@@ -24,7 +25,7 @@ export default function InvoiceModal(props) {
     onClose,
   } = props;
 
-  const { leads, invoiceHistory, products, companySettings: c, saveInvoiceToHistory, getNextInvoiceNumber, showBanner } = useApp();
+  const { leads, customers, invoiceHistory, products, companySettings: c, saveInvoiceToHistory, getNextInvoiceNumber, showBanner } = useApp();
 
   // ── Unified prop resolution (handles all calling patterns across Leads, Invoices, LeadDetails, Customer360) ──
   const isDuplicate = isDupProp || !!duplicateFrom;
@@ -87,14 +88,35 @@ export default function InvoiceModal(props) {
     if (itemsFromProps?.length) {
       const real = itemsFromProps.filter(it => it && (it.name?.trim() || (parseFloat(it.price) || 0) > 0));
       if (real.length) {
-        return real.map(it => ({
-          name: it.name || '',
-          qty: parseFloat(it.qty) || 1,
-          price: parseFloat(it.price) || 0,
-          gst: String(it.gst || '5').replace('%', ''),
-          hsn: it.hsn || '',
-          unit: it.unit || 'Ltr',
-        }));
+        return real.map(it => {
+          let price = parseFloat(it.price) || 0;
+          let gst = String(it.gst || '5').replace('%', '');
+          let hsn = it.hsn || '';
+          let unit = it.unit || 'Ltr';
+          if (price <= 0 && it.name?.trim()) {
+            const resolved = resolveClientProductPrice({
+              productName: it.name,
+              linkedProduct: it.linkedProduct || lead?.linkedProduct || '',
+              lead: lead || { contact: cust.contact, customerName: cust.customerName },
+              customers,
+              leads,
+              invoiceHistory,
+              products,
+            });
+            if (resolved.price > 0) price = resolved.price;
+            if (!hsn && resolved.hsn) hsn = resolved.hsn;
+            if (!it.gst && resolved.gst) gst = resolved.gst;
+            if (!it.unit && resolved.unit) unit = resolved.unit;
+          }
+          return {
+            name: it.name || '',
+            qty: parseFloat(it.qty) || 1,
+            price,
+            gst,
+            hsn,
+            unit,
+          };
+        });
       }
     }
 
@@ -122,27 +144,32 @@ export default function InvoiceModal(props) {
         : [];
 
     const mapped = rawList.map(item => {
-      let gstVal = item.gst || '5';
-      let hsnVal = item.hsn || '';
-      if (!hsnVal || !item.gst) {
-        const cat = (products || []).find(p => p.name?.toLowerCase() === item.name?.toLowerCase());
-        if (cat) {
-          if (!hsnVal) hsnVal = cat.hsn || '';
-          if (!item.gst) gstVal = cat.gst || '5';
-        }
-      }
+      const resolved = resolveClientProductPrice({
+        productName: item.name,
+        linkedProduct: item.linkedProduct || lead?.linkedProduct || '',
+        lead: lead || { contact: cust.contact, customerName: cust.customerName },
+        customers,
+        leads,
+        invoiceHistory,
+        products,
+      });
+      const rawPrice = parseFloat(item.price) || 0;
+      const finalPrice = rawPrice > 0 ? rawPrice : (resolved.price || 0);
+      const gstVal = item.gst || resolved.gst || '5';
+      const hsnVal = item.hsn || resolved.hsn || '';
+      const unitVal = item.unit || resolved.unit || 'Ltr';
       return {
         name: item.name || '',
         qty: parseFloat(item.qty) || 1,
-        price: parseFloat(item.price) || 0,
+        price: finalPrice,
         gst: String(gstVal).replace('%', ''),
         hsn: hsnVal,
-        unit: item.unit || 'Ltr',
+        unit: unitVal,
       };
     }).filter(it => it.name?.trim() || it.price > 0);
 
     return mapped.length ? mapped : [{ name: '', qty: 1, price: 0, gst: '5', hsn: '', unit: 'Ltr' }];
-  }, [itemsFromProps, activeVersion?.items, latest, lead, products]);
+  }, [itemsFromProps, activeVersion?.items, latest, lead, cust.contact, cust.customerName, customers, leads, invoiceHistory, products]);
 
   // Editable items state
   const [rawItems, setRawItems] = useState(resolvedItems);
@@ -216,6 +243,8 @@ export default function InvoiceModal(props) {
   const [showUpiQr, setShowUpiQr] = useState(() => Boolean(activeVersion?.showUpiQr ?? latest?.showUpiQr ?? true));
   const [prefillQrAmount, setPrefillQrAmount] = useState(true);
   const [showBankDetails, setShowBankDetails] = useState(() => Boolean(activeVersion?.showBankDetails ?? latest?.showBankDetails ?? true));
+  const [saveClientPrices, setSaveClientPrices] = useState(true);
+  const [quickPickName, setQuickPickName] = useState('');
   const [compVat, setCompVat] = useState(() => activeVersion?.companyVat || latest?.companyVat || c.vat || '');
   const [compCst, setCompCst] = useState(() => activeVersion?.companyCst || latest?.companyCst || c.cst || '');
   const [compPan, setCompPan] = useState(() => activeVersion?.companyPan || latest?.companyPan || c.pan || '');
@@ -401,12 +430,17 @@ export default function InvoiceModal(props) {
           despatchedThrough,
           destination,
           termsOfDelivery,
-        });
+        }, { saveClientPrices });
         resolve();
       });
       const nextVerNum = allVersions.length > 0 ? allVersions.length + 1 : 1;
       setSelectedVersionIdx(allVersions.length);
-      showBanner(`✅ Invoice ${finalNo} saved as version v${nextVerNum}!`, 'success');
+      showBanner(
+        saveClientPrices
+          ? `✅ Invoice ${finalNo} (v${nextVerNum}) saved & latest prices synced to client profile!`
+          : `✅ Invoice ${finalNo} saved as version v${nextVerNum}!`,
+        'success'
+      );
       setSavedToast(true);
       setIsDirty(false);
       setTimeout(() => setSavedToast(false), 3000);
@@ -415,7 +449,39 @@ export default function InvoiceModal(props) {
     } finally {
       setSaving(false);
     }
-  }, [saving, invNo, invDate, buyerName, buyerContact, buyerGst, buyerCity, buyerState, cust, targetLeadId, rawItems, grandTotal, freight, freightGst, roundOff, isDuplicate, activeVersion, consigneeName, consigneeAddr, consigneeState, consigneeMob, consigneeGst, compName, compAddress, compGst, compMobile, compEmail, compBankName, compAccNo, compBranch, compIfsc, compUpiId, showUpiQr, showBankDetails, compVat, compCst, compPan, deliveryNote, paymentTerms, supplierRef, otherRef, buyerOrderNo, buyerOrderDate, despatchedThrough, destination, termsOfDelivery, saveInvoiceToHistory, showBanner, allVersions.length]);
+  }, [saving, invNo, invDate, buyerName, buyerContact, buyerGst, buyerCity, buyerState, cust, targetLeadId, rawItems, grandTotal, freight, freightGst, roundOff, isDuplicate, activeVersion, consigneeName, consigneeAddr, consigneeState, consigneeMob, consigneeGst, compName, compAddress, compGst, compMobile, compEmail, compBankName, compAccNo, compBranch, compIfsc, compUpiId, showUpiQr, showBankDetails, compVat, compCst, compPan, deliveryNote, paymentTerms, supplierRef, otherRef, buyerOrderNo, buyerOrderDate, despatchedThrough, destination, termsOfDelivery, saveClientPrices, saveInvoiceToHistory, showBanner, allVersions.length]);
+
+  const handleQuickAddCatalogProduct = (prodName) => {
+    const clean = String(prodName || '').trim();
+    if (!clean) return;
+    const resolved = resolveClientProductPrice({
+      productName: clean,
+      lead: lead || { contact: buyerContact || cust.contact, customerName: buyerName || cust.customerName },
+      customers,
+      leads,
+      invoiceHistory,
+      products,
+    });
+    const newItem = {
+      name: clean,
+      qty: 1,
+      price: resolved.price || 0,
+      gst: resolved.gst || '5',
+      hsn: resolved.hsn || '',
+      unit: resolved.unit || 'Ltr',
+    };
+    setIsDirty(true);
+    setRawItems(prev => {
+      if (prev.length === 1 && !prev[0].name?.trim() && (parseFloat(prev[0].price) || 0) === 0) {
+        return [newItem];
+      }
+      return [...prev, newItem];
+    });
+    setQuickPickName('');
+    if (resolved.source !== 'catalog' && resolved.source !== 'none') {
+      showBanner(`💰 Applied saved client price ₹${resolved.price} for "${clean}"`, 'info');
+    }
+  };
 
   const latestPdfDataRef = useRef(null);
   useEffect(() => {
@@ -1074,6 +1140,15 @@ export default function InvoiceModal(props) {
               <span>QR Amount</span>
             </label>
           )}
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: '0.78rem', fontWeight: 700, color: saveClientPrices ? '#38bdf8' : 'var(--text-dim)', cursor: 'pointer', padding: '0.35rem 0.6rem', borderRadius: '0.5rem', border: '1px solid var(--glass-border)', background: 'var(--bg-input)' }} title="Save latest item prices with product name to this lead & client profile">
+            <input
+              type="checkbox"
+              checked={saveClientPrices}
+              onChange={e => setSaveClientPrices(e.target.checked)}
+            />
+            <Tag size={12} />
+            <span>Save Client Prices</span>
+          </label>
           <button className="btn btn-secondary" onClick={() => setEditMode(e => !e)}
             title={editMode ? 'Click anywhere on the invoice to edit any text. Click Lock Edits when done.' : 'Makes every field on the invoice directly editable — click any text to change it'}
             style={{ background: editMode ? 'rgba(245,158,11,0.25)' : undefined, borderColor: editMode ? '#f59e0b' : undefined, color: editMode ? '#f59e0b' : undefined, fontWeight: editMode ? 700 : undefined }}>
@@ -1102,6 +1177,31 @@ export default function InvoiceModal(props) {
           <div className="no-print mobile-only" style={{ fontSize: '0.72rem', color: '#94a3b8', textAlign: 'center', marginBottom: '0.45rem' }}>
             Swipe sideways to inspect full A4 sheet · Tap PDF to save clean A4 portrait
           </div>
+          {products?.length > 0 && (
+            <div className="no-print" style={{ maxWidth: '210mm', margin: '0 auto 0.75rem', display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', background: 'rgba(15,23,42,0.75)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '0.6rem', padding: '0.5rem 0.75rem' }}>
+              <Tag size={14} style={{ color: '#38bdf8', flexShrink: 0 }} />
+              <span style={{ fontSize: '0.76rem', color: '#cbd5e1', fontWeight: 700 }}>Quick Add Item:</span>
+              <input
+                list="invoice-quick-prods"
+                value={quickPickName}
+                onChange={e => setQuickPickName(e.target.value)}
+                placeholder="Pick product (auto-fills client/catalog rate)..."
+                style={{ flex: 1, minWidth: 180, fontSize: '0.8rem', padding: '0.35rem 0.6rem', minHeight: 32 }}
+              />
+              <datalist id="invoice-quick-prods">
+                {products.map(p => <option key={p.id} value={p.name} />)}
+              </datalist>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={!quickPickName.trim()}
+                onClick={() => handleQuickAddCatalogProduct(quickPickName)}
+                style={{ fontSize: '0.76rem', padding: '0.35rem 0.85rem', minHeight: 32 }}
+              >
+                + Add to Invoice
+              </button>
+            </div>
+          )}
           {sharePrompt && (
             <div className="no-print" style={{ background: 'rgba(37, 211, 102, 0.14)', border: '1px solid rgba(37, 211, 102, 0.4)', color: '#4ade80', padding: '0.55rem 0.85rem', borderRadius: '0.5rem', fontSize: '0.8rem', marginBottom: '0.75rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
               <span>📄 Proforma Invoice PDF ready to attach in WhatsApp</span>

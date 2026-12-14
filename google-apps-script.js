@@ -15,6 +15,7 @@
 
 const SHEET_NAMES = {
   LEADS: 'Leads',
+  CUSTOMERS: 'Customers',
   PRODUCTS: 'Products',
   SETTINGS: 'CompanySettings',
   INVOICES: 'Invoices',
@@ -256,6 +257,7 @@ function loadFirestoreLeadsRaw_(cfg) {
           timestamp: getNum('timestamp'),
           history: getArr('history'),
           productList: getArr('productList'),
+          productPrices: getArr('productPrices'),
           updatedAt: getStr('updatedAt')
         });
       });
@@ -273,21 +275,24 @@ function loadFirestoreLeadsRaw_(cfg) {
 function setupSheets() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
 
+  const ensureHeaderRow = (sheet, headers, bgColor, fontColor) => {
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    sheet.getRange(1, 1, 1, headers.length)
+      .setBackground(bgColor).setFontColor(fontColor || '#ffffff').setFontWeight('bold');
+    sheet.setFrozenRows(1);
+  };
+
   // 1. LEADS SHEET
   let leadsSheet = ss.getSheetByName(SHEET_NAMES.LEADS);
   if (!leadsSheet) leadsSheet = ss.insertSheet(SHEET_NAMES.LEADS);
-  leadsSheet.clearContents();
   const leadsHeaders = [
     'id', 'date', 'customerName', 'contact', 'gst', 'product', 'city', 'state',
     'status', 'paymentStatus', 'paymentReceivedAmount', 'transactionId', 'orderValue',
     'dispatchDate', 'dispatchMethod', 'trackingId', 'materialReachedDate',
     'followUpDate', 'lostReason', 'remarks', 'customerFeedback', 'customerRating',
-    'source', 'timestamp', 'history', 'productList', 'updatedAt'
+    'source', 'timestamp', 'history', 'productList', 'productPrices', 'updatedAt'
   ];
-  leadsSheet.getRange(1, 1, 1, leadsHeaders.length).setValues([leadsHeaders]);
-  leadsSheet.getRange(1, 1, 1, leadsHeaders.length)
-    .setBackground('#1a73e8').setFontColor('#ffffff').setFontWeight('bold');
-  leadsSheet.setFrozenRows(1);
+  ensureHeaderRow(leadsSheet, leadsHeaders, '#1a73e8', '#ffffff');
   leadsSheet.setColumnWidth(1, 80);
   leadsSheet.setColumnWidth(3, 180);
   leadsSheet.setColumnWidth(6, 160);
@@ -295,33 +300,40 @@ function setupSheets() {
   leadsSheet.setColumnWidth(20, 300); // remarks
   leadsSheet.setColumnWidth(25, 300); // history
   leadsSheet.setColumnWidth(26, 300); // productList
+  leadsSheet.setColumnWidth(27, 320); // productPrices
+
+  // 1b. CUSTOMERS SHEET (Per-Client Latest Product Pricing & Profile)
+  let customersSheet = ss.getSheetByName(SHEET_NAMES.CUSTOMERS);
+  if (!customersSheet) customersSheet = ss.insertSheet(SHEET_NAMES.CUSTOMERS);
+  const customersHeaders = [
+    'id', 'customerName', 'contact', 'city', 'state', 'gst',
+    'productPrices', 'latestInvoiceNumber', 'latestInvoiceDate', 'updatedAt'
+  ];
+  ensureHeaderRow(customersSheet, customersHeaders, '#0ea5e9', '#ffffff');
+  customersSheet.setColumnWidth(2, 180);
+  customersSheet.setColumnWidth(7, 380);
 
   // 2. PRODUCTS SHEET 
   let productsSheet = ss.getSheetByName(SHEET_NAMES.PRODUCTS);
   if (!productsSheet) productsSheet = ss.insertSheet(SHEET_NAMES.PRODUCTS);
-  productsSheet.clearContents();
   const productsHeaders = ['id', 'name', 'price', 'hsn', 'gst', 'unit', 'category', 'updatedAt'];
-  productsSheet.getRange(1, 1, 1, productsHeaders.length).setValues([productsHeaders]);
-  productsSheet.getRange(1, 1, 1, productsHeaders.length)
-    .setBackground('#34a853').setFontColor('#ffffff').setFontWeight('bold');
-  productsSheet.setFrozenRows(1);
+  ensureHeaderRow(productsSheet, productsHeaders, '#34a853', '#ffffff');
 
   // 3. COMPANY SETTINGS SHEET 
   let settingsSheet = ss.getSheetByName(SHEET_NAMES.SETTINGS);
   if (!settingsSheet) settingsSheet = ss.insertSheet(SHEET_NAMES.SETTINGS);
-  settingsSheet.clearContents();
   const settingsHeaders = ['key', 'value'];
-  settingsSheet.getRange(1, 1, 1, 2).setValues([settingsHeaders]);
-  settingsSheet.getRange(1, 1, 1, 2)
-    .setBackground('#fbbc04').setFontColor('#000000').setFontWeight('bold');
-  const defaultSettings = [
-    ['name', ''],
-    ['gst', ''],
-    ['address', ''],
-    ['email', ''],
-    ['mobile', '']
-  ];
-  settingsSheet.getRange(2, 1, defaultSettings.length, 2).setValues(defaultSettings);
+  ensureHeaderRow(settingsSheet, settingsHeaders, '#fbbc04', '#000000');
+  if (settingsSheet.getLastRow() < 2) {
+    const defaultSettings = [
+      ['name', ''],
+      ['gst', ''],
+      ['address', ''],
+      ['email', ''],
+      ['mobile', '']
+    ];
+    settingsSheet.getRange(2, 1, defaultSettings.length, 2).setValues(defaultSettings);
+  }
 
   // Ensure API Secret exists for authenticating CRM requests
   const secret = ensureApiSecret_();
@@ -330,37 +342,31 @@ function setupSheets() {
   // 4. INVOICES SHEET 
   let invoicesSheet = ss.getSheetByName(SHEET_NAMES.INVOICES);
   if (!invoicesSheet) invoicesSheet = ss.insertSheet(SHEET_NAMES.INVOICES);
-  invoicesSheet.clearContents();
   const invoiceHeaders = [
     'id', 'invoiceNumber', 'invoiceDate', 'customerName', 'customerContact',
     'customerGst', 'customerCity', 'customerState', 'leadId', 'items',
     'totalAmount', 'otherCharges', 'roundOff', 'receivedAmount', 'paymentStatus', 'status', 'versions', 'latestVersion', 'createdAt', 'updatedAt'
   ];
-  invoicesSheet.getRange(1, 1, 1, invoiceHeaders.length).setValues([invoiceHeaders]);
-  invoicesSheet.getRange(1, 1, 1, invoiceHeaders.length)
-    .setBackground('#9334e6').setFontColor('#ffffff').setFontWeight('bold');
-  invoicesSheet.setFrozenRows(1);
+  ensureHeaderRow(invoicesSheet, invoiceHeaders, '#9334e6', '#ffffff');
 
   // 5. MESSAGE TEMPLATES SHEET
   let templatesSheet = ss.getSheetByName(SHEET_NAMES.TEMPLATES);
   if (!templatesSheet) templatesSheet = ss.insertSheet(SHEET_NAMES.TEMPLATES);
-  templatesSheet.clearContents();
   const templateHeaders = ['id', 'name', 'content', 'category', 'updatedAt'];
-  templatesSheet.getRange(1, 1, 1, templateHeaders.length).setValues([templateHeaders]);
-  templatesSheet.getRange(1, 1, 1, templateHeaders.length)
-    .setBackground('#ff5722').setFontColor('#ffffff').setFontWeight('bold');
-  templatesSheet.setFrozenRows(1);
+  ensureHeaderRow(templatesSheet, templateHeaders, '#ff5722', '#ffffff');
 
   // 6. SYNC LOG SHEET 
   let logSheet = ss.getSheetByName(SHEET_NAMES.SYNC_LOG);
   if (!logSheet) logSheet = ss.insertSheet(SHEET_NAMES.SYNC_LOG);
-  logSheet.clearContents();
   const logHeaders = ['timestamp', 'action', 'recordId', 'status', 'details'];
-  logSheet.getRange(1, 1, 1, logHeaders.length).setValues([logHeaders]);
-  logSheet.getRange(1, 1, 1, logHeaders.length)
-    .setBackground('#ea4335').setFontColor('#ffffff').setFontWeight('bold');
+  ensureHeaderRow(logSheet, logHeaders, '#ea4335', '#ffffff');
 
-  SpreadsheetApp.getUi().alert('✅ SYNC SETUP COMPLETE!\n\nCheck Apps Script Execution Log (View -> Logs) for your CRM_API_SECRET and paste it into CRM Settings.');
+  Logger.log('✅ SYNC SETUP COMPLETE!');
+  try {
+    SpreadsheetApp.getUi().alert('✅ SYNC SETUP COMPLETE!\n\nCheck Apps Script Execution Log (View -> Logs) for your CRM_API_SECRET and paste it into CRM Settings.');
+  } catch (e) {
+    // getUi() is unavailable when executed directly from the standalone Apps Script editor
+  }
 }
 
 // ─── SECURITY & AUTHENTICATION HELPERS ───────────────────────────────────────
@@ -1390,6 +1396,7 @@ function getAll() {
   return {
     success: true,
     leads: getSheetData(ss, SHEET_NAMES.LEADS),
+    customers: getSheetData(ss, SHEET_NAMES.CUSTOMERS),
     products: getSheetData(ss, SHEET_NAMES.PRODUCTS),
     settings: getSettingsData(ss, SHEET_NAMES.SETTINGS),
     invoices: getSheetData(ss, SHEET_NAMES.INVOICES),
@@ -1462,8 +1469,17 @@ function syncAll(data) {
         'status', 'paymentStatus', 'paymentReceivedAmount', 'transactionId', 'orderValue',
         'dispatchDate', 'dispatchMethod', 'trackingId', 'materialReachedDate',
         'followUpDate', 'lostReason', 'remarks', 'customerFeedback', 'customerRating',
-        'source', 'timestamp', 'history', 'productList', 'updatedAt'
+        'source', 'timestamp', 'history', 'productList', 'productPrices', 'updatedAt'
       ], '#1a73e8');
+    }
+
+    // Sync Customers (Per-Client Latest Product Pricing & Profile)
+    if (data.customers) {
+      const sortedCustomers = data.customers.slice().sort(naturalSortAsc('customerName'));
+      updateSheet(ss, SHEET_NAMES.CUSTOMERS, sortedCustomers, [
+        'id', 'customerName', 'contact', 'city', 'state', 'gst',
+        'productPrices', 'latestInvoiceNumber', 'latestInvoiceDate', 'updatedAt'
+      ], '#0ea5e9');
     }
 
     // Sync Products (Sorted by ID ascending)
@@ -2732,7 +2748,7 @@ function appendLeadToSheet_(ss, leadPayload) {
     'status', 'paymentStatus', 'paymentReceivedAmount', 'transactionId', 'orderValue',
     'dispatchDate', 'dispatchMethod', 'trackingId', 'materialReachedDate',
     'followUpDate', 'lostReason', 'remarks', 'customerFeedback', 'customerRating',
-    'source', 'timestamp', 'history', 'productList', 'updatedAt'
+    'source', 'timestamp', 'history', 'productList', 'productPrices', 'updatedAt'
   ];
   const row = leadsHeaders.map(h => safeCellValue(leadPayload[h]));
   sheet.appendRow(row);

@@ -1,10 +1,19 @@
 /* eslint-disable react-hooks/set-state-in-effect, react-refresh/only-export-components */
 import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { generateInvoiceNumber, DATA_CONFIG, normalizeContact, getLeadForInvoice, getLocalYmd } from '../utils/dataConfig';
-import { findDuplicateLeadInList, mergeLeadEnrichment } from '../utils/deduplication';
+import { findDuplicateLeadInList, mergeLeadEnrichment, normalizeProductKey } from '../utils/deduplication';
+import {
+  getCustomerProfileId,
+  buildProductPriceEntriesFromInvoice,
+  mergeProductPrices,
+  removeProductPriceFromList,
+  normalizeProductPriceEntry,
+  syncLeadProductsFromInvoice,
+} from '../utils/customerPricing';
 import { isFirebaseConfigured, initFirebaseIfConfigured, getFirebaseConfig, getCurrentUser } from '../firebase';
 import {
   fsSetLead, fsUpdateLead, fsBatchUpdateLeads, fsDeleteLead, fsListenLeads,
+  fsSetCustomer, fsListenCustomers,
   fsSetInvoice, fsDeleteInvoice, fsListenInvoices,
   fsSetProduct, fsDeleteProduct, fsGetProducts,
   fsSetTemplate, fsDeleteTemplate, fsGetTemplates,
@@ -184,6 +193,7 @@ export function AppProvider({ children, authUser }) {
 
   // ── State — strictly in-memory only (zero plaintext browser cache) ────────
   const [leads, setLeads] = useState([]);
+  const [customers, setCustomers] = useState([]);
   const [products, setProducts] = useState([]);
   const [invoiceHistory, setInvoiceHistory] = useState([]);
   const [companySettings, setCompanySettings] = useState(DEFAULT_SETTINGS);
@@ -197,6 +207,7 @@ export function AppProvider({ children, authUser }) {
   const [lastGsBackup, setLastGsBackup] = useState({ status: 'idle', timestamp: null, error: '' });
   const [invoicesLoaded, setInvoicesLoaded] = useState(!fbEnabled);
   const [leadsLoaded, setLeadsLoaded] = useState(!fbEnabled);
+  const [customersLoaded, setCustomersLoaded] = useState(!fbEnabled);
   const [catalogLoaded, setCatalogLoaded] = useState(!fbEnabled);
   const [syncStatus, setSyncStatus] = useState({ status: fbEnabled ? 'syncing' : 'idle', text: fbEnabled ? 'Connecting...' : 'No Firebase' });
   const [syncBanner, setSyncBanner] = useState(null);
@@ -213,6 +224,7 @@ export function AppProvider({ children, authUser }) {
     }
   });
   const unsubLeadsRef = useRef(null);
+  const unsubCustomersRef = useRef(null);
   const unsubInvoicesRef = useRef(null);
   const unsubMetaRef = useRef(null);
   const gmailSyncInFlightRef = useRef(false);
@@ -224,6 +236,7 @@ export function AppProvider({ children, authUser }) {
   const autoSyncRef = useRef(autoSyncEnabled);
   const sellerMobileRef = useRef(companySettings.mobile || '');
   const leadsRef = useRef(leads);
+  const customersRef = useRef(customers);
   const invoiceHistoryRef = useRef(invoiceHistory);
   const productsRef = useRef(products);
   const messageTemplatesRef = useRef(messageTemplates);
@@ -238,6 +251,7 @@ export function AppProvider({ children, authUser }) {
     sellerMobileRef.current = companySettings.mobile || '';
   }, [gsUrl, gsApiSecret, autoSyncEnabled, companySettings.mobile]);
   useEffect(() => { leadsRef.current = leads; }, [leads]);
+  useEffect(() => { customersRef.current = customers; }, [customers]);
   useEffect(() => { invoiceHistoryRef.current = invoiceHistory; }, [invoiceHistory]);
   useEffect(() => { productsRef.current = products; }, [products]);
   useEffect(() => { messageTemplatesRef.current = messageTemplates; }, [messageTemplates]);
@@ -270,24 +284,26 @@ export function AppProvider({ children, authUser }) {
     if (!gsUrl || !isValidAppsScriptUrl(gsUrl)) return;
     const fbCfg = getFirebaseConfig();
     scheduleGsBackup(gsUrl, {
-      leads, invoices: invoiceHistory, products,
+      leads, customers, invoices: invoiceHistory, products,
       settings: companySettings, templates: messageTemplates,
       apiSecret: gsApiSecret,
       firebaseConfig: fbCfg?.projectId ? { projectId: fbCfg.projectId, apiKey: fbCfg.apiKey || '' } : undefined,
       onStatus: (next) => setLastGsBackup(next),
       ...overrides,
     });
-  }, [gsUrl, gsApiSecret, leads, invoiceHistory, products, companySettings, messageTemplates]);
+  }, [gsUrl, gsApiSecret, leads, customers, invoiceHistory, products, companySettings, messageTemplates]);
 
   // ── Firebase real-time listeners (strictly gated on authUser) ─────────────
   useEffect(() => {
     if (!fbEnabled || !authUser) {
       setLeads([]);
+      setCustomers([]);
       setProducts([]);
       setInvoiceHistory([]);
       setGsUrl('');
       setGsApiSecret('');
       setLeadsLoaded(false);
+      setCustomersLoaded(false);
       setInvoicesLoaded(false);
       setCatalogLoaded(false);
       mirroredRevisionRef.current = 0;
@@ -308,6 +324,16 @@ export function AppProvider({ children, authUser }) {
       }, 0);
       if (maxNum + 1 > nextLeadNumRef.current) nextLeadNumRef.current = maxNum + 1;
     });
+
+    // Customers listener (per-client latest product pricing & profile)
+    unsubCustomersRef.current = fsListenCustomers(
+      (fsCustomers) => {
+        setCustomers(fsCustomers);
+        setCustomersLoaded(true);
+      },
+      2000,
+      () => setCustomersLoaded(true)
+    );
 
     // Invoices listener
     unsubInvoicesRef.current = fsListenInvoices((fsInvoices) => {
@@ -343,6 +369,7 @@ export function AppProvider({ children, authUser }) {
 
     return () => {
       unsubLeadsRef.current?.();
+      unsubCustomersRef.current?.();
       unsubInvoicesRef.current?.();
       unsubMetaRef.current?.();
     };
@@ -670,8 +697,248 @@ export function AppProvider({ children, authUser }) {
     if (fbEnabled) fsDeleteTemplate(id).catch(console.error);
   }, [persist, fbEnabled]);
 
+  // ── Customer & Lead Product Pricing Helpers ───────────────────────────────
+  const syncCustomerProfileFromInvoice = useCallback((invoiceObj, { allowZeroOverride = false } = {}) => {
+    if (!invoiceObj) return;
+    const entries = buildProductPriceEntriesFromInvoice(invoiceObj);
+    if (entries.length === 0) return;
+
+    const normContact = normalizeContact(invoiceObj.customerContact || invoiceObj.contact || '');
+    const customerId = getCustomerProfileId({
+      contact: normContact,
+      customerName: invoiceObj.customerName || '',
+    });
+    if (!customerId) return;
+
+    const prevCustomers = customersRef.current;
+    const existingCust = prevCustomers.find(c => c.id === customerId);
+    const entryKeys = new Set(entries.map(e => normalizeProductKey(e.productName)).filter(Boolean));
+    const nextRemovedKeys = (existingCust?.removedProductPriceKeys || []).filter(k => !entryKeys.has(normalizeProductKey(k)));
+    const nextProductPrices = mergeProductPrices(existingCust?.productPrices || [], entries, { allowZeroOverride });
+
+    const nextCustomer = {
+      ...(existingCust || {}),
+      id: customerId,
+      customerName: invoiceObj.customerName || existingCust?.customerName || 'Customer',
+      contact: normContact || existingCust?.contact || '',
+      city: invoiceObj.customerCity || existingCust?.city || '',
+      state: invoiceObj.customerState || existingCust?.state || '',
+      gst: (invoiceObj.customerGst && invoiceObj.customerGst !== '-') ? invoiceObj.customerGst : (existingCust?.gst || ''),
+      productPrices: nextProductPrices,
+      removedProductPriceKeys: nextRemovedKeys,
+      latestInvoiceNumber: invoiceObj.invoiceNumber || existingCust?.latestInvoiceNumber || '',
+      latestInvoiceDate: invoiceObj.invoiceDate || existingCust?.latestInvoiceDate || '',
+      updatedAt: new Date().toISOString(),
+    };
+
+    const nextCustomers = existingCust
+      ? prevCustomers.map(c => (c.id === customerId ? nextCustomer : c))
+      : [...prevCustomers, nextCustomer];
+
+    customersRef.current = nextCustomers;
+    setCustomers(nextCustomers);
+    persist('indimart_customers', nextCustomers);
+    if (fbEnabled) {
+      fsSetCustomer(nextCustomer).catch(e => console.warn('fsSetCustomer:', e?.message || e));
+    }
+  }, [persist, fbEnabled]);
+
+  const upsertClientProductPrice = useCallback(({
+    leadId = '',
+    contact = '',
+    customerName = '',
+    city = '',
+    state = '',
+    gst = '',
+    entry = {},
+  }) => {
+    const normalizedEntry = normalizeProductPriceEntry({
+      ...entry,
+      leadId: leadId || entry.leadId || '',
+      source: entry.source || 'manual',
+      updatedAt: new Date().toISOString(),
+    });
+    if (!normalizedEntry) return;
+    const entryKey = normalizeProductKey(normalizedEntry.productName);
+
+    // 1. Update matching Lead if leadId is given
+    if (leadId) {
+      let updatedLead = null;
+      const nextLeads = leadsRef.current.map(l => {
+        if (l.id !== leadId) return l;
+        const nextPrices = mergeProductPrices(l.productPrices || [], [normalizedEntry], { allowZeroOverride: true });
+        const nextRemoved = (l.removedProductPriceKeys || []).filter(k => normalizeProductKey(k) !== entryKey);
+        updatedLead = { ...l, productPrices: nextPrices, removedProductPriceKeys: nextRemoved };
+        return updatedLead;
+      });
+      if (updatedLead) {
+        leadsRef.current = nextLeads;
+        setLeads(nextLeads);
+        persist('indimart_leads', nextLeads);
+        if (fbEnabled) {
+          fsUpdateLead(leadId, {
+            productPrices: updatedLead.productPrices,
+            removedProductPriceKeys: updatedLead.removedProductPriceKeys,
+          }).catch(console.error);
+        }
+      }
+    }
+
+    // 2. Update Customer profile
+    const normContact = normalizeContact(contact);
+    const customerId = getCustomerProfileId({ contact: normContact || contact, customerName });
+    if (customerId) {
+      const prevCustomers = customersRef.current;
+      const existingCust = prevCustomers.find(c => c.id === customerId);
+      const nextPrices = mergeProductPrices(existingCust?.productPrices || [], [normalizedEntry], { allowZeroOverride: true });
+      const nextRemoved = (existingCust?.removedProductPriceKeys || []).filter(k => normalizeProductKey(k) !== entryKey);
+      const nextCustomer = {
+        ...(existingCust || {}),
+        id: customerId,
+        customerName: customerName || existingCust?.customerName || 'Customer',
+        contact: normContact || existingCust?.contact || '',
+        city: city || existingCust?.city || '',
+        state: state || existingCust?.state || '',
+        gst: (gst && gst !== '-') ? gst : (existingCust?.gst || ''),
+        productPrices: nextPrices,
+        removedProductPriceKeys: nextRemoved,
+        updatedAt: new Date().toISOString(),
+      };
+      const nextCustomers = existingCust
+        ? prevCustomers.map(c => (c.id === customerId ? nextCustomer : c))
+        : [...prevCustomers, nextCustomer];
+      customersRef.current = nextCustomers;
+      setCustomers(nextCustomers);
+      persist('indimart_customers', nextCustomers);
+      if (fbEnabled) {
+        fsSetCustomer(nextCustomer).catch(e => console.warn('fsSetCustomer:', e?.message || e));
+      }
+    }
+  }, [persist, fbEnabled]);
+
+  const removeClientProductPrice = useCallback(({
+    leadId = '',
+    contact = '',
+    customerName = '',
+    productName = '',
+  }) => {
+    const key = normalizeProductKey(productName);
+    if (!key) return;
+
+    if (leadId) {
+      let updatedLead = null;
+      const nextLeads = leadsRef.current.map(l => {
+        if (l.id !== leadId) return l;
+        const nextPrices = removeProductPriceFromList(l.productPrices || [], productName);
+        const nextRemoved = Array.from(new Set([...(l.removedProductPriceKeys || []), key]));
+        updatedLead = { ...l, productPrices: nextPrices, removedProductPriceKeys: nextRemoved };
+        return updatedLead;
+      });
+      if (updatedLead) {
+        leadsRef.current = nextLeads;
+        setLeads(nextLeads);
+        persist('indimart_leads', nextLeads);
+        if (fbEnabled) {
+          fsUpdateLead(leadId, {
+            productPrices: updatedLead.productPrices,
+            removedProductPriceKeys: updatedLead.removedProductPriceKeys,
+          }).catch(console.error);
+        }
+      }
+    }
+
+    const normContact = normalizeContact(contact);
+    const customerId = getCustomerProfileId({ contact: normContact || contact, customerName });
+    if (customerId) {
+      const prevCustomers = customersRef.current;
+      const existingCust = prevCustomers.find(c => c.id === customerId);
+      if (existingCust) {
+        const nextPrices = removeProductPriceFromList(existingCust.productPrices || [], productName);
+        const nextRemoved = Array.from(new Set([...(existingCust.removedProductPriceKeys || []), key]));
+        const nextCustomer = {
+          ...existingCust,
+          productPrices: nextPrices,
+          removedProductPriceKeys: nextRemoved,
+          updatedAt: new Date().toISOString(),
+        };
+        const nextCustomers = prevCustomers.map(c => (c.id === customerId ? nextCustomer : c));
+        customersRef.current = nextCustomers;
+        setCustomers(nextCustomers);
+        persist('indimart_customers', nextCustomers);
+        if (fbEnabled) {
+          fsSetCustomer(nextCustomer).catch(e => console.warn('fsSetCustomer:', e?.message || e));
+        }
+      }
+    }
+  }, [persist, fbEnabled]);
+
+  const syncPastInvoicePricesToProfiles = useCallback(async () => {
+    const sortedInv = [...invoiceHistoryRef.current].sort((a, b) => {
+      const ta = new Date(a?.updatedAt || a?.createdAt || 0).getTime() || 0;
+      const tb = new Date(b?.updatedAt || b?.createdAt || 0).getTime() || 0;
+      return ta - tb;
+    });
+
+    const custMap = new Map();
+    customersRef.current.forEach(c => { if (c?.id) custMap.set(c.id, { ...c }); });
+    const leadUpdatesMap = new Map();
+    let nextLeads = [...leadsRef.current];
+
+    sortedInv.forEach(inv => {
+      const entries = buildProductPriceEntriesFromInvoice(inv);
+      if (!entries.length) return;
+      const normContact = normalizeContact(inv.customerContact || inv.contact || '');
+      const custId = getCustomerProfileId({ contact: normContact, customerName: inv.customerName || '' });
+      if (custId) {
+        const prev = custMap.get(custId) || { id: custId };
+        const removed = new Set((prev.removedProductPriceKeys || []).map(k => normalizeProductKey(k)));
+        const allowedEntries = entries.filter(e => !removed.has(normalizeProductKey(e.productName)));
+        if (allowedEntries.length) {
+          custMap.set(custId, {
+            ...prev,
+            id: custId,
+            customerName: inv.customerName || prev.customerName || 'Customer',
+            contact: normContact || prev.contact || '',
+            city: inv.customerCity || prev.city || '',
+            state: inv.customerState || prev.state || '',
+            gst: (inv.customerGst && inv.customerGst !== '-') ? inv.customerGst : (prev.gst || ''),
+            productPrices: mergeProductPrices(prev.productPrices || [], allowedEntries),
+            latestInvoiceNumber: inv.invoiceNumber || prev.latestInvoiceNumber || '',
+            latestInvoiceDate: inv.invoiceDate || prev.latestInvoiceDate || '',
+            updatedAt: new Date().toISOString(),
+          });
+        }
+      }
+
+      const matchedLead = getLeadForInvoice({ ...inv, customerContact: normContact }, nextLeads);
+      if (matchedLead) {
+        const patch = syncLeadProductsFromInvoice(matchedLead, inv);
+        if (patch) {
+          const mergedLead = { ...matchedLead, ...patch };
+          nextLeads = nextLeads.map(l => (l.id === matchedLead.id ? mergedLead : l));
+          leadUpdatesMap.set(matchedLead.id, { id: matchedLead.id, data: patch });
+        }
+      }
+    });
+
+    const nextCustomers = Array.from(custMap.values());
+    customersRef.current = nextCustomers;
+    setCustomers(nextCustomers);
+    leadsRef.current = nextLeads;
+    setLeads(nextLeads);
+    persist('indimart_customers', nextCustomers);
+
+    if (fbEnabled) {
+      if (leadUpdatesMap.size > 0) {
+        await fsBatchUpdateLeads(Array.from(leadUpdatesMap.values())).catch(console.error);
+      }
+      await Promise.all(nextCustomers.map(c => fsSetCustomer(c).catch(() => {})));
+    }
+    return { customersCount: nextCustomers.length, leadsCount: leadUpdatesMap.size };
+  }, [persist, fbEnabled]);
+
   // ── Invoice operations ────────────────────────────────────────────────────
-  const syncPaymentToLead = useCallback((updatedHistory, invoiceNumber) => {
+  const syncPaymentToLead = useCallback((updatedHistory, invoiceNumber, invoiceForPrices = null) => {
     const inv = updatedHistory.find(i => i.invoiceNumber === invoiceNumber);
     if (!inv) return;
     const prevLeads = leadsRef.current;
@@ -694,6 +961,7 @@ export function AppProvider({ children, authUser }) {
     const newPayStatus = totalReceived >= totalValue && totalValue > 0 ? 'Paid' : totalReceived > 0 ? 'Partial' : 'Pending';
 
     let updatedLeadObj = null;
+    let fsPayload = null;
     const nextLeads = prevLeads.map(l => {
       if (l.id !== matchedLead.id) return l;
       let newStatus = l.status;
@@ -705,23 +973,43 @@ export function AppProvider({ children, authUser }) {
         extra.status = newStatus;
         extra.history = [...(l.history || []), { status: newStatus, timestamp: Date.now(), note: `Status auto-synced to ${newStatus} based on invoice payments` }];
       }
-      updatedLeadObj = { ...l, paymentReceivedAmount: totalReceived, paymentStatus: newPayStatus, ...extra };
+      const pricePatch = invoiceForPrices ? syncLeadProductsFromInvoice(l, invoiceForPrices) : null;
+      const nextRemoved = pricePatch?.productPrices?.length
+        ? (l.removedProductPriceKeys || []).filter(k => !pricePatch.productPrices.some(p => normalizeProductKey(p.productName) === normalizeProductKey(k)))
+        : l.removedProductPriceKeys;
+
+      updatedLeadObj = {
+        ...l,
+        paymentReceivedAmount: totalReceived,
+        paymentStatus: newPayStatus,
+        ...extra,
+        ...(pricePatch || {}),
+        ...(nextRemoved !== undefined ? { removedProductPriceKeys: nextRemoved } : {}),
+      };
+      fsPayload = {
+        paymentReceivedAmount: updatedLeadObj.paymentReceivedAmount,
+        paymentStatus: updatedLeadObj.paymentStatus,
+        status: updatedLeadObj.status,
+        history: updatedLeadObj.history,
+        ...(pricePatch ? {
+          productPrices: pricePatch.productPrices,
+          productList: pricePatch.productList,
+          orderValue: pricePatch.orderValue,
+          removedProductPriceKeys: nextRemoved || [],
+        } : {}),
+      };
       return updatedLeadObj;
     });
     leadsRef.current = nextLeads;
     setLeads(nextLeads);
     persist('indimart_leads', nextLeads);
-    if (fbEnabled && updatedLeadObj) {
-      fsUpdateLead(matchedLead.id, {
-        paymentReceivedAmount: updatedLeadObj.paymentReceivedAmount,
-        paymentStatus: updatedLeadObj.paymentStatus,
-        status: updatedLeadObj.status,
-        history: updatedLeadObj.history,
-      }).catch(console.error);
+    if (fbEnabled && fsPayload) {
+      fsUpdateLead(matchedLead.id, fsPayload).catch(console.error);
     }
   }, [persist, fbEnabled]);
 
-  const saveInvoiceToHistory = useCallback((invoiceData) => {
+  const saveInvoiceToHistory = useCallback((invoiceData, options = {}) => {
+    const shouldSaveClientPrices = options.saveClientPrices !== false;
     const invPayload = { ...invoiceData };
     if (!invPayload.totalAmount && invPayload.items) {
       invPayload.totalAmount = invPayload.items.reduce((s, it) => s + ((parseFloat(it.price) || 0) * (parseFloat(it.qty) || 1)), 0);
@@ -876,9 +1164,12 @@ export function AppProvider({ children, authUser }) {
     if (fbEnabled) fsSetInvoice(upserted).catch(console.error);
 
     if (resolvedLeadId) {
-      syncPaymentToLead(updated, invPayload.invoiceNumber);
+      syncPaymentToLead(updated, invPayload.invoiceNumber, shouldSaveClientPrices ? upserted : null);
     }
-  }, [persist, fbEnabled, syncPaymentToLead]);
+    if (shouldSaveClientPrices) {
+      syncCustomerProfileFromInvoice(upserted);
+    }
+  }, [persist, fbEnabled, syncPaymentToLead, syncCustomerProfileFromInvoice]);
 
   const updateInvoiceField = useCallback((invoiceNumber, field, value) => {
     let upserted = null;
@@ -990,7 +1281,11 @@ export function AppProvider({ children, authUser }) {
       if (deletedWhole) fsDeleteInvoice(invoiceNumber).catch(console.error);
       else if (upserted) fsSetInvoice(upserted).catch(console.error);
     }
-  }, [persist, fbEnabled]);
+    if (upserted) {
+      syncPaymentToLead(updated, invoiceNumber, upserted);
+      syncCustomerProfileFromInvoice(upserted);
+    }
+  }, [persist, fbEnabled, syncPaymentToLead, syncCustomerProfileFromInvoice]);
 
   // ── Settings ──────────────────────────────────────────────────────────────
   const saveSettings = useCallback((newSettings) => {
@@ -1206,6 +1501,7 @@ export function AppProvider({ children, authUser }) {
       await gsSyncAll(gsUrl, {
         apiSecret: gsApiSecret,
         leads,
+        customers,
         products,
         settings: companySettings,
         invoices: invoiceHistory,
@@ -1214,17 +1510,17 @@ export function AppProvider({ children, authUser }) {
       });
       setLastGsBackup({ status: 'synced', timestamp: Date.now(), error: '' });
       updateSyncStatus('connected', 'Synced ✓');
-      showBanner(`✅ Pushed ${leads.length} leads to Google Sheets.`, 'success');
+      showBanner(`✅ Pushed ${leads.length} leads & ${customers.length} customer profiles to Google Sheets.`, 'success');
     } catch (err) {
       updateSyncStatus('error', 'Push failed');
       showBanner('❌ Push failed: ' + err.message, 'error');
     } finally { setIsSyncing(false); }
-  }, [isSyncing, gsUrl, gsApiSecret, leads, products, companySettings, invoiceHistory, messageTemplates, updateSyncStatus, showBanner]);
+  }, [isSyncing, gsUrl, gsApiSecret, leads, customers, products, companySettings, invoiceHistory, messageTemplates, updateSyncStatus, showBanner]);
 
   const clearLocalCache = useCallback(async () => {
     await purgeAllSensitiveBrowserCaches({ preserveSessionAuth: true });
     if (!fbEnabled) {
-      setLeads([]); setInvoiceHistory([]); setProducts([]); setMessageTemplates([]);
+      setLeads([]); setCustomers([]); setInvoiceHistory([]); setProducts([]); setMessageTemplates([]);
     }
     showBanner('🗑️ Browser cache & storage purged.', 'info');
   }, [showBanner, fbEnabled]);
@@ -1237,6 +1533,9 @@ export function AppProvider({ children, authUser }) {
     // 1. Validate & update in-memory state
     if (Array.isArray(data.leads)) {
       setLeads(data.leads);
+    }
+    if (Array.isArray(data.customers)) {
+      setCustomers(data.customers);
     }
     if (Array.isArray(data.products)) {
       setProducts(data.products);
@@ -1263,6 +1562,7 @@ export function AppProvider({ children, authUser }) {
       try {
         await fsMigrateAll({
           leads: Array.isArray(data.leads) ? data.leads.filter(l => l && l.id) : [],
+          customers: Array.isArray(data.customers) ? data.customers.filter(c => c && c.id) : [],
           invoices: mappedInvoices ? mappedInvoices.filter(inv => inv && inv.invoiceNumber) : [],
           products: Array.isArray(data.products) ? data.products.filter(p => p && p.id) : [],
           templates: Array.isArray(data.messageTemplates) ? data.messageTemplates.filter(t => t && t.id) : [],
@@ -1279,7 +1579,7 @@ export function AppProvider({ children, authUser }) {
 
   // ── Auto GS backup (debounced 20s on local mutations — avoids JSON.stringify on every render) ─
   useEffect(() => {
-    const dataReady = !fbEnabled || (leadsLoaded && invoicesLoaded && catalogLoaded);
+    const dataReady = !fbEnabled || (leadsLoaded && customersLoaded && invoicesLoaded && catalogLoaded);
     if (!dataReady) return;
 
     const urlJustConfigured = gsUrl && gsUrl !== prevGsUrlForBackupRef.current;
@@ -1294,7 +1594,7 @@ export function AppProvider({ children, authUser }) {
       gsBackup();
     }, 20000);
     return () => clearTimeout(t);
-  }, [fbEnabled, leadsLoaded, invoicesLoaded, catalogLoaded, autoSyncEnabled, gsUrl, dataRevision, gsBackup]);
+  }, [fbEnabled, leadsLoaded, customersLoaded, invoicesLoaded, catalogLoaded, autoSyncEnabled, gsUrl, dataRevision, gsBackup]);
 
   // Flush any pending Sheets backup cleanly when switching away or closing tab
   useEffect(() => {
@@ -1376,13 +1676,14 @@ export function AppProvider({ children, authUser }) {
   }, [gsUrl, fbEnabled, authUser, syncGmailLeadsNow]);
 
   const value = {
-    leads, products, invoiceHistory, companySettings, messageTemplates,
+    leads, customers, products, invoiceHistory, companySettings, messageTemplates,
     gsUrl, gsApiSecret, autoSyncEnabled, lastGsBackup, syncStatus, syncBanner, isSyncing, currentSection,
     fbEnabled, gmailSyncing, lastGmailSync,
     setCurrentSection, addLead, updateLead, updateLeadStatus, deleteLead,
     addProduct, updateProduct, deleteProduct,
     saveTemplate, deleteTemplate,
     saveInvoiceToHistory, updateInvoiceField, updateInvoicePayment, deleteInvoice, deleteInvoiceVersion,
+    upsertClientProductPrice, removeClientProductPrice, syncPastInvoicePricesToProfiles,
     saveSettings, saveGsUrl, saveGsApiSecret, toggleAutoSync, getNextInvoiceNumber,
     testConnection, pushToSheets, clearLocalCache,
     importCompleteData, syncGmailLeadsNow,

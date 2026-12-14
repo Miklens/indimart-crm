@@ -5,6 +5,8 @@ import { DATA_CONFIG, detectCountry, getWhatsAppLink, getTelLink, stripHtmlTags,
 import { safeOpenExternalUrl } from '../utils/security';
 import InvoiceModal from './InvoiceModal';
 import ProductPicker from './ProductPicker';
+import LeadModal from './LeadModal';
+import ClientPricingCard from './ClientPricingCard';
 
 const STATUS_OPTIONS = DATA_CONFIG.getSimpleStatusOptions();
 const nowTimestamp = () => Date.now();
@@ -15,6 +17,7 @@ export default function LeadDetails({ leadId, onBack, onEdit }) {
   const [viewInvoice, setViewInvoice] = useState(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [invoiceItems, setInvoiceItems] = useState(null);
+  const [localEditOpen, setLocalEditOpen] = useState(false);
   const lead = leads.find(l => l.id === leadId);
   const currentSimpleStatus = lead ? DATA_CONFIG.getSimpleStatusLabel(lead.status) : 'New Enquiry';
 
@@ -69,6 +72,9 @@ export default function LeadDetails({ leadId, onBack, onEdit }) {
     <div className="page-section">
       <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1.5rem', flexWrap: 'wrap' }}>
         <button className="btn btn-secondary" onClick={onBack}><ArrowLeft size={14} /> Back to Leads</button>
+        <span style={{ fontSize: '0.8rem', fontWeight: 800, fontFamily: 'monospace', color: 'var(--primary)', background: 'rgba(16,185,129,0.14)', border: '1px solid rgba(16,185,129,0.35)', padding: '3px 9px', borderRadius: 6 }}>
+          {lead.id}
+        </span>
         <h2 style={{ fontSize: '1.3rem' }}>{stripHtmlTags(lead.customerName)}</h2>
         {countryInfo && (
           <span style={{ fontSize: '0.75rem', background: 'var(--bg-card2)', border: '1px solid var(--glass-border)', padding: '2px 8px', borderRadius: 999, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
@@ -90,7 +96,7 @@ export default function LeadDetails({ leadId, onBack, onEdit }) {
           <button className="btn btn-secondary" onClick={() => safeOpenExternalUrl(getWhatsAppLink(lead.contact))}><MessageCircle size={14} style={{ color: '#25d366' }} /> WhatsApp</button>
           <button className="btn btn-secondary" onClick={handleGenerateInvoice}><FileText size={14} /> Generate Invoice</button>
           <button className="btn btn-secondary" onClick={reorder}><RefreshCw size={14} /> Reorder</button>
-          <button className="btn btn-primary" onClick={() => onEdit(leadId)}><Edit size={14} /> Edit Lead</button>
+          <button className="btn btn-primary" onClick={() => (onEdit ? onEdit(leadId) : setLocalEditOpen(true))}><Edit size={14} /> Edit Lead</button>
         </div>
 
         {/* Inline status update */}
@@ -256,6 +262,9 @@ export default function LeadDetails({ leadId, onBack, onEdit }) {
             </div>
           )}
 
+          {/* Client / Lead Saved Product Prices */}
+          <ClientPricingCard lead={lead} />
+
           {/* Related invoices */}
           {relatedInvoices.length > 0 && (
             <div style={{ marginTop: '1rem' }}>
@@ -313,6 +322,7 @@ export default function LeadDetails({ leadId, onBack, onEdit }) {
       {pickerOpen && <ProductPicker lead={lead} onConfirm={(items) => { setInvoiceItems(items); setPickerOpen(false); setShowInvoice(true); }} onClose={() => setPickerOpen(false)} />}
       {showInvoice && <InvoiceModal leadId={leadId} initialItems={invoiceItems} onClose={() => { setShowInvoice(false); setInvoiceItems(null); }} />}
       {viewInvoice && <InvoiceModal invoice={invoiceHistory.find(i => i.invoiceNumber === viewInvoice.invoiceNumber) || viewInvoice} onClose={() => setViewInvoice(null)} />}
+      {localEditOpen && <LeadModal leadId={leadId} onClose={() => setLocalEditOpen(false)} />}
     </div>
   );
 }

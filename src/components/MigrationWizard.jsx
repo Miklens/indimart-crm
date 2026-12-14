@@ -32,7 +32,7 @@ function CountBadge({ label, count, icon: Icon, color }) {
 }
 
 export default function MigrationWizard({ onClose }) {
-  const { leads, invoiceHistory, products, messageTemplates, companySettings, gsUrl, gsApiSecret } = useApp();
+  const { leads, customers, invoiceHistory, products, messageTemplates, companySettings, gsUrl, gsApiSecret } = useApp();
   const [step, setStep] = useState(STEPS.SELECT);
   const [source, setSource] = useState('local'); // 'local' | 'sheets'
   const [migData, setMigData] = useState(null);
@@ -42,7 +42,7 @@ export default function MigrationWizard({ onClose }) {
   const [result, setResult] = useState(null);
 
   const localData = {
-    leads, invoices: invoiceHistory, products,
+    leads, customers, invoices: invoiceHistory, products,
     templates: messageTemplates, settings: companySettings,
   };
 
@@ -58,6 +58,7 @@ export default function MigrationWizard({ onClose }) {
         const res = await gsPullAll(gsUrl, gsApiSecret);
         const data = {
           leads: res.leads || [],
+          customers: res.customers || [],
           invoices: (res.invoices || []).map(wrapInvoice),
           products: res.products || [],
           templates: res.templates || [],
@@ -163,6 +164,7 @@ export default function MigrationWizard({ onClose }) {
               </p>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.6rem', marginBottom: '1.25rem' }}>
                 <CountBadge label="Leads" count={migData.leads?.length || 0} icon={Users} color="#3b82f6" />
+                <CountBadge label="Customer Profiles" count={migData.customers?.length || 0} icon={Users} color="#0ea5e9" />
                 <CountBadge label="Invoices" count={migData.invoices?.length || 0} icon={FileText} color="#8b5cf6" />
                 <CountBadge label="Products" count={migData.products?.length || 0} icon={Package} color="#10b981" />
                 <CountBadge label="Templates" count={migData.templates?.length || 0} icon={MessageSquare} color="#f59e0b" />

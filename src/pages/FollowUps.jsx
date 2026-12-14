@@ -192,7 +192,10 @@ export default function FollowUps() {
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                     <div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: '0.7rem', fontWeight: 800, fontFamily: 'monospace', color: 'var(--primary)', background: 'rgba(16,185,129,0.14)', border: '1px solid rgba(16,185,129,0.35)', padding: '1px 6px', borderRadius: 5 }}>
+                          {task.id}
+                        </span>
                         <span style={{ fontSize: '0.65rem', fontWeight: 800, color: badgeColor, background: `${badgeColor}18`, padding: '2px 6px', borderRadius: 999, border: `1px solid ${badgeColor}33` }}>
                           {badgeLabel}
                         </span>
@@ -337,7 +340,12 @@ export default function FollowUps() {
                           style={{ fontSize: '0.68rem', padding: '2px 4px' }} />
                       </td>
                       <td>
-                        <div style={{ fontWeight: 600 }}>{task.customerName}</div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <span style={{ fontSize: '0.7rem', fontWeight: 800, fontFamily: 'monospace', color: 'var(--primary)', background: 'rgba(16,185,129,0.12)', padding: '1px 5px', borderRadius: 4 }}>
+                            {task.id}
+                          </span>
+                          <span style={{ fontWeight: 600 }}>{task.customerName}</span>
+                        </div>
                         <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)' }}>{task.contact}</div>
                         <div style={{ fontSize: '0.68rem', color: 'var(--text-dim)' }}>{task.city || ''}</div>
                       </td>

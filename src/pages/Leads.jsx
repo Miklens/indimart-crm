@@ -407,9 +407,9 @@ export default function Leads() {
                 borderLeft: `4px solid ${DATA_CONFIG.getStatusColor(lead.status)}`,
               }}
             >
-              {/* Card Header: Avatar + Customer Name + Date + WhatsApp quick button */}
+              {/* Card Header: Avatar + Lead ID + Customer Name + Date + Call/WhatsApp */}
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', minWidth: 0, flex: 1 }}>
                   <div style={{
                     width: 38, height: 38, borderRadius: '50%',
                     background: getAvatarColor(lead.customerName),
@@ -417,12 +417,46 @@ export default function Leads() {
                     color: '#fff', fontWeight: 800, fontSize: '0.85rem', flexShrink: 0,
                     boxShadow: '0 2px 8px rgba(0,0,0,0.2)'
                   }}>
-                    {(String(lead.customerName || 'U').trim()[0] || 'U').toUpperCase()}
+                    {(String(stripHtmlTags(lead.customerName) || 'U').trim()[0] || 'U').toUpperCase()}
                   </div>
-                  <div style={{ minWidth: 0 }}>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', marginBottom: 2 }}>
+                      <span
+                        onClick={() => setDetailsLeadId(lead.id)}
+                        style={{
+                          fontSize: '0.72rem',
+                          fontWeight: 800,
+                          fontFamily: 'monospace',
+                          color: 'var(--primary)',
+                          background: 'rgba(16, 185, 129, 0.14)',
+                          border: '1px solid rgba(16, 185, 129, 0.35)',
+                          padding: '1px 7px',
+                          borderRadius: 6,
+                          cursor: 'pointer',
+                          letterSpacing: '0.02em',
+                        }}
+                      >
+                        {lead.id}
+                      </span>
+                      <span style={{ fontSize: '0.68rem', color: payColor(lead.paymentStatus), fontWeight: 700 }}>
+                        ● {lead.paymentStatus || 'Pending'}
+                      </span>
+                      {(() => {
+                        const key = normC(lead.contact) || String(lead.customerName || '').trim();
+                        const count = leadCountsByContact[key] || 1;
+                        if (count > 1) {
+                          return (
+                            <span style={{ fontSize: '0.62rem', background: 'rgba(59,130,246,0.15)', color: '#3b82f6', padding: '1px 6px', borderRadius: 999, fontWeight: 800, border: '1px solid rgba(59,130,246,0.3)' }}>
+                              Repeat ({count})
+                            </span>
+                          );
+                        }
+                        return null;
+                      })()}
+                    </div>
                     <div 
                       style={{ fontWeight: 800, fontSize: '0.96rem', color: 'var(--text-main)', cursor: 'pointer', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
-                      onClick={() => openCustomer360({ name: lead.customerName, contact: lead.contact, city: lead.city })}
+                      onClick={() => openCustomer360({ name: stripHtmlTags(lead.customerName), contact: lead.contact, city: stripHtmlTags(lead.city) })}
                     >
                       {stripHtmlTags(lead.customerName)}
                     </div>
@@ -481,8 +515,22 @@ export default function Leads() {
                   <span style={{ fontWeight: 800, fontSize: '0.95rem', color: 'var(--primary)', flexShrink: 0 }}>₹{(lead.orderValue || 0).toLocaleString()}</span>
                 </div>
                 {lead.contact && (
-                  <div style={{ fontSize: '0.74rem', color: 'var(--text-dim)', marginTop: 4, display: 'flex', alignItems: 'center', gap: 4 }}>
-                    <Phone size={11} /> <span>{/^[6-9]\d{9}$/.test(String(lead.contact).trim()) ? `+91 ${lead.contact}` : lead.contact}</span>
+                  <div style={{ fontSize: '0.74rem', color: 'var(--text-dim)', marginTop: 4, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      <Phone size={11} /> {/^[6-9]\d{9}$/.test(String(lead.contact).trim()) ? `+91 ${lead.contact}` : lead.contact}
+                    </span>
+                    {lead.trackingId && (
+                      <span style={{ fontSize: '0.68rem', fontFamily: 'monospace', color: '#38bdf8', background: 'rgba(56,189,248,0.12)', border: '1px solid rgba(56,189,248,0.3)', padding: '1px 6px', borderRadius: 4 }}>
+                        {lead.dispatchMethod ? `${lead.dispatchMethod} · ` : ''}{lead.trackingId}
+                      </span>
+                    )}
+                  </div>
+                )}
+                {!lead.contact && lead.trackingId && (
+                  <div style={{ marginTop: 4 }}>
+                    <span style={{ fontSize: '0.68rem', fontFamily: 'monospace', color: '#38bdf8', background: 'rgba(56,189,248,0.12)', border: '1px solid rgba(56,189,248,0.3)', padding: '1px 6px', borderRadius: 4 }}>
+                      {lead.dispatchMethod ? `${lead.dispatchMethod} · ` : ''}{lead.trackingId}
+                    </span>
                   </div>
                 )}
                 {stripHtmlTags(lead.remarks) && (

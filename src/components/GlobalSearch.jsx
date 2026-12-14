@@ -200,6 +200,11 @@ export default function GlobalSearch({ onClose, onOpenCustomer360 }) {
                       </div>
                       <div className="gsearch-item-body">
                         <div className="gsearch-item-title">
+                          {type === 'lead' && (
+                            <span style={{ marginRight: 6, fontSize: '0.7rem', fontFamily: 'monospace', fontWeight: 800, color: 'var(--primary)', background: 'rgba(16,185,129,0.14)', padding: '1px 6px', borderRadius: 4 }}>
+                              {item.id}
+                            </span>
+                          )}
                           {highlight(item.title, query)}
                           {item.statusColor && (
                             <span style={{ marginLeft: 6, fontSize: '0.65rem', background: `${item.statusColor}22`, color: item.statusColor, padding: '1px 6px', borderRadius: 999, fontWeight: 600 }}>

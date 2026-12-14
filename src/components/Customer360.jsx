@@ -1,9 +1,11 @@
 import { useState } from 'react';
-import { X, Phone, MapPin, TrendingUp, FileText, Clock, MessageCircle, ChevronDown, ChevronUp } from 'lucide-react';
+import { X, Phone, MapPin, TrendingUp, FileText, Clock, MessageCircle, ChevronDown, ChevronUp, ExternalLink } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { useAppUI } from '../context/AppUIContext';
 import { DATA_CONFIG, normalizeDisplayDate, detectCountry, getWhatsAppLink, getTelLink, normalizeContact } from '../utils/dataConfig';
 
 import InvoiceModal from './InvoiceModal';
+import ClientPricingCard from './ClientPricingCard';
 
 function normC(raw) {
   return normalizeContact(raw);
@@ -32,6 +34,7 @@ const PAY_COLOR = { Paid: '#10b981', Partial: '#f59e0b', Pending: '#ef4444' };
 
 export default function Customer360({ customer, onClose }) {
   const { leads, invoiceHistory } = useApp();
+  const { openLead } = useAppUI() || {};
   const [expandedLead, setExpandedLead] = useState(null);
   const [viewInvoice, setViewInvoice] = useState(null);
 
@@ -138,8 +141,13 @@ export default function Customer360({ customer, onClose }) {
                   >
                     <div style={{ width: 8, height: 8, borderRadius: '50%', background: statusColor, flexShrink: 0 }} />
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontWeight: 600, fontSize: '0.82rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{lead.product || 'No product'}</div>
-                      <div style={{ fontSize: '0.68rem', color: 'var(--text-dim)' }}>{normalizeDisplayDate(lead.date)} · ₹{(lead.orderValue || 0).toLocaleString()}</div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <span style={{ fontSize: '0.68rem', fontWeight: 800, fontFamily: 'monospace', color: 'var(--primary)', background: 'rgba(16,185,129,0.14)', padding: '1px 5px', borderRadius: 4, flexShrink: 0 }}>
+                          {lead.id}
+                        </span>
+                        <div style={{ fontWeight: 600, fontSize: '0.82rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{lead.product || 'No product'}</div>
+                      </div>
+                      <div style={{ fontSize: '0.68rem', color: 'var(--text-dim)', marginTop: 2 }}>{normalizeDisplayDate(lead.date)} · ₹{(lead.orderValue || 0).toLocaleString()}</div>
                     </div>
                     <span style={{ fontSize: '0.65rem', background: `${statusColor}22`, color: statusColor, padding: '2px 7px', borderRadius: 999, fontWeight: 600, flexShrink: 0 }}>{lead.status}</span>
                     {isExpanded ? <ChevronUp size={12} style={{ color: 'var(--text-dim)', flexShrink: 0 }} /> : <ChevronDown size={12} style={{ color: 'var(--text-dim)', flexShrink: 0 }} />}
@@ -163,6 +171,18 @@ export default function Customer360({ customer, onClose }) {
                       {lead.remarks && (
                         <div style={{ gridColumn: '1/-1', marginTop: 4, fontStyle: 'italic', color: 'var(--text-dim)' }}>"{lead.remarks}"</div>
                       )}
+                      {openLead && (
+                        <div style={{ gridColumn: '1/-1', marginTop: 4, display: 'flex', justifyContent: 'flex-end' }}>
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            style={{ fontSize: '0.7rem', padding: '3px 9px', minHeight: 26, gap: 4 }}
+                            onClick={() => { openLead(lead.id); onClose(); }}
+                          >
+                            <ExternalLink size={11} /> Open {lead.id}
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -170,8 +190,15 @@ export default function Customer360({ customer, onClose }) {
             })}
           </div>
 
-          {/* RIGHT — Invoices & Activity */}
+          {/* RIGHT — Invoices, Client Pricing & Activity */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            <ClientPricingCard
+              contact={customer.contact}
+              customerName={customer.name}
+              city={customer.city}
+              compact
+            />
+
             <div>
               <h3 style={{ margin: '0 0 0.65rem', fontSize: '0.88rem', color: 'var(--primary)', display: 'flex', alignItems: 'center', gap: 6 }}><FileText size={14} /> Invoices ({custInvoices.length})</h3>
 

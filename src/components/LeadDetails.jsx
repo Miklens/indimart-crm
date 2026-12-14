@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { ArrowLeft, Edit, RefreshCw, Truck, PackageCheck, FileText, MessageCircle, Eye, Phone } from 'lucide-react';
+import { ArrowLeft, Edit, RefreshCw, Truck, PackageCheck, FileText, MessageCircle, Eye, Phone, User } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { useAppUI } from '../context/AppUIContext';
 import { DATA_CONFIG, detectCountry, getWhatsAppLink, getTelLink, stripHtmlTags, getLocalYmd, getEffectiveLeadDeliveryStatus } from '../utils/dataConfig';
 import { safeOpenExternalUrl } from '../utils/security';
 import InvoiceModal from './InvoiceModal';
@@ -13,6 +14,7 @@ const nowTimestamp = () => Date.now();
 
 export default function LeadDetails({ leadId, onBack, onEdit }) {
   const { leads, invoiceHistory, updateLeadStatus, updateLeadDeliveryStatus, updateLead, addLead, showBanner } = useApp();
+  const { openCustomer360 } = useAppUI() || {};
   const [showInvoice, setShowInvoice] = useState(false);
   const [viewInvoice, setViewInvoice] = useState(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -76,7 +78,13 @@ export default function LeadDetails({ leadId, onBack, onEdit }) {
         <span style={{ fontSize: '0.8rem', fontWeight: 800, fontFamily: 'monospace', color: 'var(--primary)', background: 'rgba(16,185,129,0.14)', border: '1px solid rgba(16,185,129,0.35)', padding: '3px 9px', borderRadius: 6 }}>
           {lead.id}
         </span>
-        <h2 style={{ fontSize: '1.3rem' }}>{stripHtmlTags(lead.customerName)}</h2>
+        <h2
+          style={{ fontSize: '1.3rem', cursor: openCustomer360 ? 'pointer' : 'default' }}
+          onClick={() => openCustomer360?.({ name: stripHtmlTags(lead.customerName), contact: lead.contact, city: stripHtmlTags(lead.city), state: stripHtmlTags(lead.state), gst: lead.gst || '' })}
+          title={openCustomer360 ? 'Open Full Customer Profile (360°)' : undefined}
+        >
+          {stripHtmlTags(lead.customerName)}
+        </h2>
         {countryInfo && (
           <span style={{ fontSize: '0.75rem', background: 'var(--bg-card2)', border: '1px solid var(--glass-border)', padding: '2px 8px', borderRadius: 999, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
             <span>{countryInfo.flag}</span> <span>{countryInfo.name}</span>
@@ -97,6 +105,15 @@ export default function LeadDetails({ leadId, onBack, onEdit }) {
           <button className="btn btn-secondary" onClick={() => safeOpenExternalUrl(getWhatsAppLink(lead.contact))}><MessageCircle size={14} style={{ color: '#25d366' }} /> WhatsApp</button>
           <button className="btn btn-secondary" onClick={handleGenerateInvoice}><FileText size={14} /> Generate Invoice</button>
           <button className="btn btn-secondary" onClick={reorder}><RefreshCw size={14} /> Reorder</button>
+          {openCustomer360 && (
+            <button
+              className="btn btn-secondary"
+              onClick={() => openCustomer360({ name: stripHtmlTags(lead.customerName), contact: lead.contact, city: stripHtmlTags(lead.city), state: stripHtmlTags(lead.state), gst: lead.gst || '' })}
+              style={{ borderColor: 'rgba(16,185,129,0.4)', color: 'var(--primary)' }}
+            >
+              <User size={14} /> Customer 360°
+            </button>
+          )}
           <button className="btn btn-primary" onClick={() => (onEdit ? onEdit(leadId) : setLocalEditOpen(true))}><Edit size={14} /> Edit Lead</button>
         </div>
 

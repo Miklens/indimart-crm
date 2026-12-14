@@ -1,37 +1,91 @@
+import { useMemo, useState } from 'react';
+import { Search, Plus, RefreshCw, User, Phone, MapPin, Tag, X, Check } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
-import { DATA_CONFIG, normalizeContact, parseLocation } from '../utils/dataConfig';
+import { DATA_CONFIG, parseLocation } from '../utils/dataConfig';
+import { buildCustomerDirectory } from '../utils/customerProfiles';
 
 export default function Insights() {
-  const { leads, invoiceHistory } = useApp();
+  const {
+    leads,
+    customers,
+    invoiceHistory,
+    syncPastInvoicePricesToProfiles,
+    saveCustomerProfile,
+    showBanner,
+  } = useApp();
   const { openCustomer360 } = useAppUI() || {};
 
-  const contactLTV = {}; // key = contact || name fallback
-  const contactMeta = {}; // key -> { contact, name }
-  invoiceHistory.forEach(inv => {
-    const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
-    const received = parseFloat(latest.receivedAmount) || 0;
-    if (received <= 0) return;
-    
-    const contact = inv.customerContact || inv.contact || '';
-    const name = inv.customerName || '';
-    const normContact = normalizeContact(contact) || contact.trim();
-    const key = normContact || name.trim() || inv.invoiceNumber;
-    contactLTV[key] = (contactLTV[key] || 0) + received;
-    if (!contactMeta[key]) contactMeta[key] = { contact, name };
+  const [search, setSearch] = useState('');
+  const [filterTab, setFilterTab] = useState('all'); // all | vip | repeat | due | quotes | rates
+  const [visibleCount, setVisibleCount] = useState(30);
+  const [syncingRates, setSyncingRates] = useState(false);
+  const [newOpen, setNewOpen] = useState(false);
+  const [newForm, setNewForm] = useState({
+    customerName: '', companyName: '', contact: '', email: '', gst: '', city: '', state: '', address: '', notes: '',
   });
 
-  const vipCount = Object.values(contactLTV).filter(v => v > 50000).length;
-  const totalCustomers = Object.keys(contactLTV).length;
+  const directory = useMemo(
+    () => buildCustomerDirectory({ leads, invoiceHistory, customers }),
+    [leads, invoiceHistory, customers]
+  );
+
+  const billedCustomers = useMemo(() => directory.filter(c => c.confirmedCount > 0), [directory]);
+  const vipCustomers = useMemo(() => directory.filter(c => c.isVip), [directory]);
+  const repeatCustomers = useMemo(() => directory.filter(c => c.isRepeat), [directory]);
+  const dueCustomers = useMemo(() => directory.filter(c => c.totalOutstanding > 0), [directory]);
+  const quoteCustomers = useMemo(() => directory.filter(c => c.openQuoteCount > 0), [directory]);
+  const rateCustomers = useMemo(() => directory.filter(c => c.savedRatesCount > 0), [directory]);
+
+  const filteredDirectory = useMemo(() => {
+    let base = directory;
+    if (filterTab === 'vip') base = vipCustomers;
+    else if (filterTab === 'repeat') base = repeatCustomers;
+    else if (filterTab === 'due') base = dueCustomers;
+    else if (filterTab === 'quotes') base = quoteCustomers;
+    else if (filterTab === 'rates') base = rateCustomers;
+
+    const q = search.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter(c =>
+      c.name?.toLowerCase().includes(q) ||
+      (c.contact || '').includes(q) ||
+      c.city?.toLowerCase().includes(q) ||
+      c.state?.toLowerCase().includes(q) ||
+      c.gst?.toLowerCase().includes(q) ||
+      c.email?.toLowerCase().includes(q) ||
+      c.companyName?.toLowerCase().includes(q)
+    );
+  }, [directory, vipCustomers, repeatCustomers, dueCustomers, quoteCustomers, rateCustomers, filterTab, search]);
+
   const activeLeads = leads.filter(l => !DATA_CONFIG.getDeadStatusLabels().includes(l.status)).length;
   const wonCount = leads.filter(l => DATA_CONFIG.getWonStatusLabels().includes(l.status)).length;
   const conversionRate = leads.length ? ((wonCount / leads.length) * 100).toFixed(1) : 0;
 
-  // Top customers by LTV
-  const topCustomers = Object.entries(contactLTV)
-    .map(([key, ltv]) => ({ key, ltv, ...contactMeta[key] }))
-    .sort((a, b) => b.ltv - a.ltv)
-    .slice(0, 10);
+  const handleSyncAllRates = async () => {
+    setSyncingRates(true);
+    try {
+      const res = await syncPastInvoicePricesToProfiles();
+      showBanner(`✅ Synced rates across ${res.customersCount} customer profile(s) & ${res.leadsCount} lead(s).`, 'success');
+    } catch (err) {
+      showBanner(`❌ Rate sync failed: ${err?.message || 'Error'}`, 'error');
+    } finally {
+      setSyncingRates(false);
+    }
+  };
+
+  const handleCreateCustomer = async (e) => {
+    e.preventDefault();
+    try {
+      const saved = await saveCustomerProfile(newForm);
+      showBanner(`✅ Saved customer profile "${saved.customerName}"`, 'success');
+      setNewForm({ customerName: '', companyName: '', contact: '', email: '', gst: '', city: '', state: '', address: '', notes: '' });
+      setNewOpen(false);
+      openCustomer360?.({ name: saved.customerName, contact: saved.contact, city: saved.city, state: saved.state, gst: saved.gst });
+    } catch (err) {
+      showBanner(`❌ ${err?.message || 'Could not save customer'}`, 'error');
+    }
+  };
 
   // City breakdown (normalized so "Bengaluru, Karnataka" groups cleanly with "Bengaluru")
   const cityData = {};
@@ -57,41 +111,162 @@ export default function Insights() {
 
   return (
     <div className="page-section">
-      <div className="section-header"><h2 className="section-title">Customer Insights</h2></div>
-
-      {/* KPI Cards */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: '1rem', marginBottom: '1.5rem' }}>
-        <div className="segment-card"><h3>Total Customers</h3><div className="value">{totalCustomers}</div><div className="desc">Unique buyers</div></div>
-        <div className="segment-card" style={{ borderColor: '#f59e0b' }}><h3>⭐ VIP Customers</h3><div className="value" style={{ color: '#f59e0b' }}>{vipCount}</div><div className="desc">LTV &gt; ₹50,000</div></div>
-        <div className="segment-card"><h3>Active Leads</h3><div className="value">{activeLeads}</div><div className="desc">In pipeline</div></div>
-        <div className="segment-card"><h3>Conversion Rate</h3><div className="value">{conversionRate}%</div><div className="desc">{wonCount} won / {leads.length} total</div></div>
+      <div className="section-header" style={{ flexWrap: 'wrap', gap: '0.75rem' }}>
+        <div>
+          <h2 className="section-title">Customer Profiles &amp; Insights</h2>
+          <div style={{ fontSize: '0.78rem', color: 'var(--text-dim)', marginTop: 2 }}>
+            {directory.length} customer profile{directory.length !== 1 ? 's' : ''} · {billedCustomers.length} billed · {repeatCustomers.length} repeat
+          </div>
+        </div>
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={handleSyncAllRates}
+            disabled={syncingRates}
+            style={{ fontSize: '0.8rem' }}
+            title="Rebuild customer & lead saved rates from past invoices"
+          >
+            <RefreshCw size={14} className={syncingRates ? 'spin' : ''} /> {syncingRates ? 'Syncing...' : 'Sync Invoice Rates'}
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => setNewOpen(true)}
+            style={{ fontSize: '0.8rem' }}
+          >
+            <Plus size={14} /> New Customer
+          </button>
+        </div>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '1.25rem' }}>
-        {/* Top customers */}
-        <div className="glass-card">
-          <h3 style={{ marginBottom: '1rem', fontSize: '0.9rem' }}>🏆 Top Customers by LTV</h3>
-          {topCustomers.length === 0 && <div style={{ color: 'var(--text-dim)', fontSize: '0.85rem' }}>No billed customers yet.</div>}
-          {topCustomers.map((c, i) => (
-            <div key={c.key} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.5rem 0', borderBottom: '1px solid var(--glass-border)' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <span style={{ fontWeight: 700, color: i === 0 ? '#f59e0b' : 'var(--text-dim)', fontSize: '0.8rem' }}>#{i + 1}</span>
-                <div>
-                  <div
-                    style={{ fontWeight: 600, fontSize: '0.85rem', cursor: openCustomer360 ? 'pointer' : 'default' }}
-                    onClick={() => openCustomer360?.({ name: c.name, contact: c.contact })}
-                    title="Open Customer 360 & Saved Prices"
-                  >
-                    {c.name || c.key}
-                  </div>
-                  <div style={{ fontSize: '0.68rem', color: 'var(--text-dim)' }}>{c.contact}</div>
-                </div>
-              </div>
-              <div style={{ fontWeight: 700, color: c.ltv > 50000 ? '#f59e0b' : 'var(--primary)', fontSize: '0.88rem' }}>₹{c.ltv.toLocaleString()}</div>
-            </div>
+      {/* KPI Cards */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(170px, 1fr))', gap: '0.85rem', marginBottom: '1.5rem' }}>
+        <div className="segment-card"><h3>Total Profiles</h3><div className="value">{directory.length}</div><div className="desc">{billedCustomers.length} billed buyers</div></div>
+        <div className="segment-card" style={{ borderColor: '#f59e0b' }}><h3>⭐ VIP Customers</h3><div className="value" style={{ color: '#f59e0b' }}>{vipCustomers.length}</div><div className="desc">₹50k+ or 3+ orders</div></div>
+        <div className="segment-card" style={{ borderColor: '#3b82f6' }}><h3>🔁 Repeat Buyers</h3><div className="value" style={{ color: '#60a5fa' }}>{repeatCustomers.length}</div><div className="desc">Multiple enquiries/orders</div></div>
+        <div className="segment-card"><h3>Active Pipeline</h3><div className="value">{activeLeads}</div><div className="desc">{conversionRate}% conversion ({wonCount} won)</div></div>
+      </div>
+
+      {/* Unified Customer Directory */}
+      <div className="glass-card" style={{ marginBottom: '1.5rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '0.85rem' }}>
+          <h3 style={{ margin: 0, fontSize: '0.95rem', display: 'flex', alignItems: 'center', gap: 6 }}>
+            <User size={16} color="var(--primary)" /> Customer Directory
+          </h3>
+          <div style={{ position: 'relative', minWidth: 240, flex: '1 1 260px', maxWidth: 380 }}>
+            <Search size={14} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-dim)' }} />
+            <input
+              value={search}
+              onChange={e => { setSearch(e.target.value); setVisibleCount(30); }}
+              placeholder="Search name, phone, city, GSTIN, email..."
+              style={{ paddingLeft: '2rem', fontSize: '0.82rem' }}
+            />
+          </div>
+        </div>
+
+        <div className="tabs" style={{ marginBottom: '0.9rem' }}>
+          {[
+            { id: 'all', label: 'All', count: directory.length },
+            { id: 'vip', label: 'VIP', count: vipCustomers.length },
+            { id: 'repeat', label: 'Repeat', count: repeatCustomers.length },
+            { id: 'due', label: 'Balance Due', count: dueCustomers.length },
+            { id: 'quotes', label: 'Open Quotes', count: quoteCustomers.length },
+            { id: 'rates', label: 'Saved Rates', count: rateCustomers.length },
+          ].map(t => (
+            <button
+              key={t.id}
+              type="button"
+              className={`tab-btn ${filterTab === t.id ? 'active' : ''}`}
+              onClick={() => { setFilterTab(t.id); setVisibleCount(30); }}
+            >
+              {t.label}
+              {t.count > 0 && (
+                <span style={{
+                  marginLeft: 6,
+                  background: filterTab === t.id ? 'rgba(255,255,255,0.25)' : 'var(--primary-light)',
+                  color: filterTab === t.id ? '#fff' : 'var(--primary)',
+                  borderRadius: 999,
+                  padding: '1px 6px',
+                  fontSize: '0.68rem',
+                  fontWeight: 800,
+                }}>
+                  {t.count}
+                </span>
+              )}
+            </button>
           ))}
         </div>
 
+        {filteredDirectory.length === 0 ? (
+          <div style={{ textAlign: 'center', padding: '2rem 1rem', color: 'var(--text-dim)', fontSize: '0.85rem' }}>
+            No matching customer profiles found.
+          </div>
+        ) : (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(285px, 1fr))', gap: '0.75rem' }}>
+            {filteredDirectory.slice(0, visibleCount).map(c => (
+              <div
+                key={c.id}
+                onClick={() => openCustomer360?.({ name: c.name, contact: c.contact, city: c.city, state: c.state, gst: c.gst })}
+                style={{
+                  background: 'var(--bg-card2)',
+                  border: '1px solid var(--glass-border)',
+                  borderRadius: '0.65rem',
+                  padding: '0.85rem',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.45rem',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                      <span style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-main)' }}>{c.name}</span>
+                      {c.isVip && <span style={{ fontSize: '0.6rem', background: 'rgba(245,158,11,0.18)', color: '#f59e0b', padding: '1px 6px', borderRadius: 999, fontWeight: 700 }}>⭐ VIP</span>}
+                      {c.isRepeat && <span style={{ fontSize: '0.6rem', background: 'rgba(59,130,246,0.16)', color: '#60a5fa', padding: '1px 6px', borderRadius: 999, fontWeight: 700 }}>🔁 Repeat</span>}
+                    </div>
+                    <div style={{ fontSize: '0.74rem', color: 'var(--text-dim)', display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 3 }}>
+                      {c.contact && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}><Phone size={10} /> {c.contact}</span>}
+                      {(c.city || c.state) && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}><MapPin size={10} /> {[c.city, c.state].filter(Boolean).join(', ')}</span>}
+                    </div>
+                  </div>
+                  <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                    <div style={{ fontWeight: 800, fontSize: '0.95rem', color: c.isVip ? '#f59e0b' : 'var(--primary)' }}>
+                      ₹{(c.totalBilled || 0).toLocaleString()}
+                    </div>
+                    <div style={{ fontSize: '0.64rem', color: 'var(--text-dim)' }}>
+                      {c.confirmedCount} order{c.confirmedCount !== 1 ? 's' : ''}
+                    </div>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6, fontSize: '0.68rem', paddingTop: '0.4rem', borderTop: '1px solid var(--glass-border)' }}>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', color: 'var(--text-dim)' }}>
+                    <span>{c.leadCount} lead{c.leadCount !== 1 ? 's' : ''}</span>
+                    {c.deliveredCount > 0 && <span style={{ color: '#10b981', fontWeight: 700 }}>📦 {c.deliveredCount} delivered</span>}
+                    {c.openQuoteCount > 0 && <span style={{ color: '#c084fc', fontWeight: 700 }}>📄 {c.openQuoteCount} quote{c.openQuoteCount !== 1 ? 's' : ''}</span>}
+                    {c.savedRatesCount > 0 && <span style={{ color: '#38bdf8', fontWeight: 700 }}><Tag size={10} /> {c.savedRatesCount} rates</span>}
+                  </div>
+                  {c.totalOutstanding > 0 && (
+                    <span style={{ color: '#ef4444', fontWeight: 700 }}>Due: ₹{c.totalOutstanding.toLocaleString()}</span>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {filteredDirectory.length > visibleCount && (
+          <div style={{ display: 'flex', justifyContent: 'center', marginTop: '1rem' }}>
+            <button type="button" className="btn btn-secondary" onClick={() => setVisibleCount(v => v + 30)}>
+              Show More ({filteredDirectory.length - visibleCount} remaining)
+            </button>
+          </div>
+        )}
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '1.25rem' }}>
         {/* City breakdown */}
         <div className="glass-card">
           <h3 style={{ marginBottom: '1rem', fontSize: '0.9rem' }}>📍 Leads by City</h3>
@@ -103,7 +278,7 @@ export default function Insights() {
                 <span style={{ fontSize: '0.78rem', color: 'var(--text-dim)' }}>{count}</span>
               </div>
               <div style={{ height: 5, background: 'var(--bg-input)', borderRadius: 3 }}>
-                <div style={{ height: '100%', background: 'var(--primary)', borderRadius: 3, width: `${(count / leads.length) * 100}%` }} />
+                <div style={{ height: '100%', background: 'var(--primary)', borderRadius: 3, width: `${leads.length ? (count / leads.length) * 100 : 0}%` }} />
               </div>
             </div>
           ))}
@@ -120,7 +295,7 @@ export default function Insights() {
                 <span style={{ fontSize: '0.78rem', color: 'var(--text-dim)' }}>{count} ({leads.length ? ((count / leads.length) * 100).toFixed(1) : 0}%)</span>
               </div>
               <div style={{ height: 5, background: 'var(--bg-input)', borderRadius: 3 }}>
-                <div style={{ height: '100%', background: '#8b5cf6', borderRadius: 3, width: `${(count / leads.length) * 100}%` }} />
+                <div style={{ height: '100%', background: '#8b5cf6', borderRadius: 3, width: `${leads.length ? (count / leads.length) * 100 : 0}%` }} />
               </div>
             </div>
           ))}
@@ -137,12 +312,72 @@ export default function Insights() {
                 <span style={{ fontSize: '0.78rem', color: 'var(--text-dim)' }}>{count} ({leads.length ? ((count / leads.length) * 100).toFixed(1) : 0}%)</span>
               </div>
               <div style={{ height: 5, background: 'var(--bg-input)', borderRadius: 3 }}>
-                <div style={{ height: '100%', background: '#6366f1', borderRadius: 3, width: `${(count / leads.length) * 100}%` }} />
+                <div style={{ height: '100%', background: '#6366f1', borderRadius: 3, width: `${leads.length ? (count / leads.length) * 100 : 0}%` }} />
               </div>
             </div>
           ))}
         </div>
       </div>
+
+      {/* Create New Customer Profile Modal */}
+      {newOpen && (
+        <div className="modal-overlay" onClick={e => e.target === e.currentTarget && setNewOpen(false)}>
+          <div className="modal-content" style={{ maxWidth: 520 }}>
+            <div className="modal-header">
+              <h2>New Customer Profile</h2>
+              <button className="btn-icon" onClick={() => setNewOpen(false)}><X size={18} /></button>
+            </div>
+            <form onSubmit={handleCreateCustomer} style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.6rem' }}>
+                <div>
+                  <label>Customer Name *</label>
+                  <input required value={newForm.customerName} onChange={e => setNewForm(f => ({ ...f, customerName: e.target.value }))} />
+                </div>
+                <div>
+                  <label>Phone *</label>
+                  <input required value={newForm.contact} onChange={e => setNewForm(f => ({ ...f, contact: e.target.value }))} placeholder="10-digit mobile" />
+                </div>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.6rem' }}>
+                <div>
+                  <label>Company / Farm Name</label>
+                  <input value={newForm.companyName} onChange={e => setNewForm(f => ({ ...f, companyName: e.target.value }))} />
+                </div>
+                <div>
+                  <label>GSTIN</label>
+                  <input value={newForm.gst} onChange={e => setNewForm(f => ({ ...f, gst: e.target.value.toUpperCase() }))} style={{ fontFamily: 'monospace' }} />
+                </div>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.6rem' }}>
+                <div>
+                  <label>Email</label>
+                  <input type="email" value={newForm.email} onChange={e => setNewForm(f => ({ ...f, email: e.target.value }))} />
+                </div>
+                <div>
+                  <label>City</label>
+                  <input value={newForm.city} onChange={e => setNewForm(f => ({ ...f, city: e.target.value }))} />
+                </div>
+                <div>
+                  <label>State</label>
+                  <input value={newForm.state} onChange={e => setNewForm(f => ({ ...f, state: e.target.value }))} />
+                </div>
+              </div>
+              <div>
+                <label>Billing / Delivery Address</label>
+                <input value={newForm.address} onChange={e => setNewForm(f => ({ ...f, address: e.target.value }))} />
+              </div>
+              <div>
+                <label>Notes</label>
+                <input value={newForm.notes} onChange={e => setNewForm(f => ({ ...f, notes: e.target.value }))} />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.5rem' }}>
+                <button type="button" className="btn btn-secondary" onClick={() => setNewOpen(false)}>Cancel</button>
+                <button type="submit" className="btn btn-primary"><Check size={14} /> Save Customer</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

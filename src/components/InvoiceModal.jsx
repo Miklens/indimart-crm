@@ -3,7 +3,7 @@ import { X, Printer, Save, Edit3, Download, FileDown, MessageCircle, Tag } from 
 import QRCode from 'qrcode';
 import { useApp } from '../context/AppContext';
 import { numberToWords, formatDate, getWhatsAppLink } from '../utils/dataConfig';
-import { resolveClientProductPrice } from '../utils/customerPricing';
+import { resolveClientProductPrice, findCustomerProfile } from '../utils/customerPricing';
 import { sanitizeSpreadsheetCell, safeOpenExternalUrl } from '../utils/security';
 import { downloadBlobFile, shareOrDownloadBlobFile } from '../utils/exportReports';
 
@@ -57,30 +57,40 @@ export default function InvoiceModal(props) {
   const itemsFromProps = itemsProp1 || itemsProp2 || (leadObjProp?.productList?.length ? leadObjProp.productList : null);
   const hasSavedVersion = !!(activeVersion && (allVersions.length > 0 || activeVersion.items?.length));
 
-  // Customer / Lead details fallback
+  // Customer / Lead details fallback (enriched with stored Customer Profile GST, address, city, state)
   const cust = useMemo(() => {
+    const rawContact = lead
+      ? (lead.contact || lead.mobile || lead.phone || '')
+      : (activeVersion?.customerContact || latest?.customerContact || inv?.customerContact || inv?.contact || '');
+    const rawName = lead
+      ? (lead.customerName || '')
+      : (activeVersion?.customerName || latest?.customerName || inv?.customerName || '');
+    const storedProfile = findCustomerProfile(customers, { contact: rawContact, customerName: rawName, lead });
+
     if (lead) {
       return {
-        customerName: lead.customerName || '',
-        contact: lead.contact || lead.mobile || lead.phone || '',
-        gst: lead.gst || lead.customerGst || '',
-        city: lead.city || '',
-        state: lead.state || '',
+        customerName: storedProfile?.customerName || lead.customerName || '',
+        contact: rawContact || storedProfile?.contact || '',
+        gst: (lead.gst && lead.gst !== '-' ? lead.gst : '') || (lead.customerGst && lead.customerGst !== '-' ? lead.customerGst : '') || storedProfile?.gst || '',
+        city: lead.city || storedProfile?.city || '',
+        state: lead.state || storedProfile?.state || '',
+        address: lead.address || storedProfile?.address || '',
         id: lead.id || '',
       };
     }
     if (inv) {
       return {
-        customerName: activeVersion?.customerName || latest?.customerName || inv.customerName || '',
-        contact: activeVersion?.customerContact || latest?.customerContact || inv.customerContact || inv.contact || '',
-        gst: activeVersion?.customerGst || latest?.customerGst || inv.customerGst || inv.gst || '',
-        city: activeVersion?.customerCity || latest?.customerCity || inv.customerCity || inv.city || '',
-        state: activeVersion?.customerState || latest?.customerState || inv.customerState || inv.state || '',
+        customerName: rawName || storedProfile?.customerName || '',
+        contact: rawContact || storedProfile?.contact || '',
+        gst: activeVersion?.customerGst || latest?.customerGst || inv.customerGst || inv.gst || storedProfile?.gst || '',
+        city: activeVersion?.customerCity || latest?.customerCity || inv.customerCity || inv.city || storedProfile?.city || '',
+        state: activeVersion?.customerState || latest?.customerState || inv.customerState || inv.state || storedProfile?.state || '',
+        address: activeVersion?.consigneeAddr || latest?.consigneeAddr || inv.consigneeAddr || storedProfile?.address || '',
         id: inv.leadId || '',
       };
     }
     return {};
-  }, [lead, inv, activeVersion, latest]);
+  }, [lead, inv, activeVersion, latest, customers]);
 
   // Resolve items for invoice
   const resolvedItems = useMemo(() => {
@@ -224,7 +234,7 @@ export default function InvoiceModal(props) {
 
   // Consignee state
   const [consigneeName, setConsigneeName] = useState(() => activeVersion?.consigneeName || latest?.consigneeName || inv?.consigneeName || buyerName || cust.customerName || '');
-  const [consigneeAddr, setConsigneeAddr] = useState(() => activeVersion?.consigneeAddr || latest?.consigneeAddr || inv?.consigneeAddr || (buyerCity ? `${buyerCity}${buyerState ? ', ' + buyerState : ''}` : '') || '');
+  const [consigneeAddr, setConsigneeAddr] = useState(() => activeVersion?.consigneeAddr || latest?.consigneeAddr || inv?.consigneeAddr || cust.address || (buyerCity ? `${buyerCity}${buyerState ? ', ' + buyerState : ''}` : '') || '');
   const [consigneeState, setConsigneeState] = useState(() => activeVersion?.consigneeState || latest?.consigneeState || inv?.consigneeState || buyerState || cust.state || '');
   const [consigneeMob, setConsigneeMob] = useState(() => activeVersion?.consigneeMob || latest?.consigneeMob || inv?.consigneeMob || buyerContact || cust.contact || '');
   const [consigneeGst, setConsigneeGst] = useState(() => activeVersion?.consigneeGst || latest?.consigneeGst || inv?.consigneeGst || buyerGst || cust.gst || '-');

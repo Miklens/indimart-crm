@@ -1,6 +1,6 @@
 /* eslint-disable react-hooks/set-state-in-effect, react-refresh/only-export-components */
 import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
-import { generateInvoiceNumber, DATA_CONFIG, normalizeContact, getLeadForInvoice, getLocalYmd, normalizeDeliveryStatus, getEffectiveLeadDeliveryStatus } from '../utils/dataConfig';
+import { generateInvoiceNumber, DATA_CONFIG, normalizeContact, isValidContactPhone, getLeadForInvoice, getLocalYmd, normalizeDeliveryStatus, getEffectiveLeadDeliveryStatus } from '../utils/dataConfig';
 import { findDuplicateLeadInList, mergeLeadEnrichment, normalizeProductKey } from '../utils/deduplication';
 import {
   getCustomerProfileId,
@@ -887,7 +887,8 @@ export function AppProvider({ children, authUser }) {
     const entries = buildProductPriceEntriesFromInvoice(invoiceObj);
     if (entries.length === 0) return;
 
-    const normContact = normalizeContact(invoiceObj.customerContact || invoiceObj.contact || '');
+    const rawContact = invoiceObj.customerContact || invoiceObj.contact || '';
+    const normContact = isValidContactPhone(rawContact) ? normalizeContact(rawContact) : '';
     const customerId = getCustomerProfileId({
       contact: normContact,
       customerName: invoiceObj.customerName || '',
@@ -969,8 +970,8 @@ export function AppProvider({ children, authUser }) {
     }
 
     // 2. Update Customer profile
-    const normContact = normalizeContact(contact);
-    const customerId = getCustomerProfileId({ contact: normContact || contact, customerName });
+    const normContact = isValidContactPhone(contact) ? normalizeContact(contact) : '';
+    const customerId = getCustomerProfileId({ contact: normContact, customerName });
     if (customerId) {
       const prevCustomers = customersRef.current;
       const existingCust = prevCustomers.find(c => c.id === customerId);
@@ -1031,8 +1032,8 @@ export function AppProvider({ children, authUser }) {
       }
     }
 
-    const normContact = normalizeContact(contact);
-    const customerId = getCustomerProfileId({ contact: normContact || contact, customerName });
+    const normContact = isValidContactPhone(contact) ? normalizeContact(contact) : '';
+    const customerId = getCustomerProfileId({ contact: normContact, customerName });
     if (customerId) {
       const prevCustomers = customersRef.current;
       const existingCust = prevCustomers.find(c => c.id === customerId);
@@ -1067,7 +1068,8 @@ export function AppProvider({ children, authUser }) {
     sortedInv.forEach(inv => {
       const entries = buildProductPriceEntriesFromInvoice(inv);
       if (!entries.length) return;
-      const normContact = normalizeContact(inv.customerContact || inv.contact || '');
+      const rawInvContact = inv.customerContact || inv.contact || '';
+      const normContact = isValidContactPhone(rawInvContact) ? normalizeContact(rawInvContact) : '';
       const custId = getCustomerProfileId({ contact: normContact, customerName: inv.customerName || '' });
       if (custId) {
         const prev = custMap.get(custId) || { id: custId };
@@ -1126,7 +1128,6 @@ export function AppProvider({ children, authUser }) {
     if (!matchedLead) return;
 
     const leadInvoices = updatedHistory.filter(i => {
-      if (i.leadId && matchedLead.id) return i.leadId === matchedLead.id;
       const targetLead = getLeadForInvoice(i, prevLeads);
       return targetLead && targetLead.id === matchedLead.id;
     });
@@ -2020,6 +2021,75 @@ export function AppProvider({ children, authUser }) {
     };
   }, [fbEnabled, persist, showBanner]);
 
+  const saveCustomerProfile = useCallback(async (profileData = {}) => {
+    const validPhone = isValidContactPhone(profileData.contact) ? normalizeContact(profileData.contact) : '';
+    const cleanName = String(profileData.customerName || profileData.name || '').trim();
+    const customerId = profileData.id && !/^c_0+$/.test(profileData.id)
+      ? profileData.id
+      : getCustomerProfileId({ contact: validPhone, customerName: cleanName });
+    if (!customerId) throw new Error('Customer name or valid phone number required');
+
+    const prevCustomers = customersRef.current;
+    const existingCust = prevCustomers.find(c => c.id === customerId)
+      || (validPhone ? prevCustomers.find(c => isValidContactPhone(c?.contact) && normalizeContact(c.contact) === validPhone) : null);
+
+    const nextCustomer = {
+      ...(existingCust || {}),
+      id: existingCust?.id || customerId,
+      customerName: cleanName || existingCust?.customerName || 'Customer',
+      contact: validPhone || existingCust?.contact || '',
+      city: profileData.city !== undefined ? String(profileData.city).trim() : (existingCust?.city || ''),
+      state: profileData.state !== undefined ? String(profileData.state).trim() : (existingCust?.state || ''),
+      gst: profileData.gst !== undefined ? String(profileData.gst).trim().toUpperCase() : (existingCust?.gst || ''),
+      email: profileData.email !== undefined ? String(profileData.email).trim() : (existingCust?.email || ''),
+      address: profileData.address !== undefined ? String(profileData.address).trim() : (existingCust?.address || ''),
+      companyName: profileData.companyName !== undefined ? String(profileData.companyName).trim() : (existingCust?.companyName || ''),
+      notes: profileData.notes !== undefined ? String(profileData.notes).trim() : (existingCust?.notes || ''),
+      productPrices: existingCust?.productPrices || [],
+      removedProductPriceKeys: existingCust?.removedProductPriceKeys || [],
+      updatedAt: new Date().toISOString(),
+    };
+
+    const nextCustomers = existingCust
+      ? prevCustomers.map(c => (c.id === existingCust.id ? nextCustomer : c))
+      : [...prevCustomers, nextCustomer];
+    customersRef.current = nextCustomers;
+    setCustomers(nextCustomers);
+    persist('indimart_customers', nextCustomers);
+    if (fbEnabled) {
+      await fsSetCustomer(nextCustomer);
+    }
+
+    // Backfill missing city/state/gst on matching leads
+    if (validPhone || cleanName) {
+      const leadBatch = [];
+      const nextLeads = leadsRef.current.map(l => {
+        const lPhone = isValidContactPhone(l?.contact) ? normalizeContact(l.contact) : '';
+        const matches = (validPhone && lPhone === validPhone)
+          || (!validPhone && !lPhone && cleanName && String(l?.customerName || '').trim().toLowerCase() === cleanName.toLowerCase());
+        if (!matches) return l;
+        const patch = {};
+        if (nextCustomer.city && !l.city) patch.city = nextCustomer.city;
+        if (nextCustomer.state && !l.state) patch.state = nextCustomer.state;
+        if (nextCustomer.gst && !l.gst) patch.gst = nextCustomer.gst;
+        if (nextCustomer.email && !l.email) patch.email = nextCustomer.email;
+        if (Object.keys(patch).length === 0) return l;
+        leadBatch.push({ id: l.id, data: patch });
+        return { ...l, ...patch };
+      });
+      if (leadBatch.length > 0) {
+        leadsRef.current = nextLeads;
+        setLeads(nextLeads);
+        persist('indimart_leads', nextLeads);
+        if (fbEnabled) {
+          fsBatchUpdateLeads(leadBatch).catch(console.error);
+        }
+      }
+    }
+
+    return nextCustomer;
+  }, [persist, fbEnabled]);
+
   const value = {
     leads, customers, products, invoiceHistory, companySettings, messageTemplates,
     gsUrl, gsApiSecret, autoSyncEnabled, lastGsBackup, syncStatus, syncBanner, isSyncing, currentSection,
@@ -2028,7 +2098,7 @@ export function AppProvider({ children, authUser }) {
     addProduct, updateProduct, deleteProduct,
     saveTemplate, deleteTemplate,
     saveInvoiceToHistory, updateInvoiceField, updateInvoicePayment, deleteInvoice, deleteInvoiceVersion,
-    upsertClientProductPrice, removeClientProductPrice, syncPastInvoicePricesToProfiles,
+    upsertClientProductPrice, removeClientProductPrice, syncPastInvoicePricesToProfiles, saveCustomerProfile,
     saveSettings, saveGsUrl, saveGsApiSecret, toggleAutoSync, getNextInvoiceNumber,
     testConnection, pushToSheets, clearLocalCache,
     importCompleteData, syncGmailLeadsNow, applyIntegrityRepairs,

@@ -2,13 +2,13 @@ import { useState } from 'react';
 import { RefreshCw, Search, Phone } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
-import { normalizeContact, getTelLink, getLocalYmd } from '../utils/dataConfig';
+import { normalizeContact, isValidContactPhone, isConfirmedOrderInvoice, normalizeDeliveryStatus, getTelLink, getLocalYmd } from '../utils/dataConfig';
 
 const nowTimestamp = () => Date.now();
 
 export default function SalesHistory() {
   const { invoiceHistory, leads, addLead, showBanner } = useApp();
-  const { openCustomer360 } = useAppUI() || {};
+  const { openCustomer360, openInvoice } = useAppUI() || {};
   const [search, setSearch] = useState('');
   const [visibleCount, setVisibleCount] = useState(50);
 
@@ -56,27 +56,24 @@ export default function SalesHistory() {
     );
   }
 
-  // Group by customer contact (fallback to name if contact blank)
+  // Group by validated customer contact (fallback to non-empty name if contact missing/invalid)
   const customers = {};
   invoiceHistory.forEach(inv => {
     const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
-    
-    // Skip unpaid/pending invoices (not actual purchases yet)
-    if (latest.paymentStatus === 'Pending' && (parseFloat(latest.receivedAmount) || 0) <= 0) {
+    if (!isConfirmedOrderInvoice(inv)) {
       return;
     }
 
     const rawContact = inv.customerContact || inv.contact || '';
-    const digits = rawContact.replace(/\D/g, '');
-    const contact = digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits.slice(-10) || rawContact.trim();
+    const contact = isValidContactPhone(rawContact) ? normalizeContact(rawContact) : '';
     const name = inv.customerName || '';
-    const key = contact || name.trim() || inv.invoiceNumber;
+    const key = contact || name.trim().toLowerCase() || inv.invoiceNumber;
     if (!customers[key]) {
-      customers[key] = { name, contact, key, invoices: [], totalValue: 0, totalOrders: 0 };
+      customers[key] = { name, contact, key, invoices: [], totalValue: 0, totalReceived: 0, totalOrders: 0 };
     }
     customers[key].invoices.push({ ...inv, latest });
-    // Total value reflects actual money received
-    customers[key].totalValue += parseFloat(latest.receivedAmount || 0) || 0;
+    customers[key].totalValue += parseFloat(latest.totalAmount || 0) || 0;
+    customers[key].totalReceived += parseFloat(latest.receivedAmount || 0) || 0;
     customers[key].totalOrders++;
   });
 
@@ -119,7 +116,7 @@ export default function SalesHistory() {
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
         {filtered.slice(0, visibleCount).map(c => {
-          const isVip = c.totalValue > 50000;
+          const isVip = c.totalValue >= 50000 || c.totalOrders >= 3;
           return (
             <div key={c.key} className="glass-card">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.75rem' }}>
@@ -157,19 +154,31 @@ export default function SalesHistory() {
               </div>
 
               <div style={{ background: 'var(--bg-card2)', borderRadius: '0.5rem', padding: '1rem', border: '1px solid var(--glass-border)' }}>
-                {c.invoices.map(inv => (
+                {c.invoices.map(inv => {
+                  const deliv = normalizeDeliveryStatus(inv.latest.deliveryStatus ?? inv.deliveryStatus);
+                  return (
                   <div key={inv.invoiceNumber} style={{ marginBottom: '0.75rem' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.4rem', paddingBottom: '0.4rem', borderBottom: '1px solid var(--glass-border)' }}>
-                      <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--primary)' }}>📄 {inv.invoiceNumber}</span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <span
+                          style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--primary)', cursor: openInvoice ? 'pointer' : 'default' }}
+                          onClick={() => openInvoice?.(inv.invoiceNumber)}
+                          title="View Invoice"
+                        >
+                          📄 {inv.invoiceNumber}
+                        </span>
+                        {deliv === 'Material Reached' && <span style={{ fontSize: '0.62rem', color: '#10b981', fontWeight: 700 }}>📦 Delivered</span>}
+                        {deliv === 'Material Dispatched' && <span style={{ fontSize: '0.62rem', color: '#38bdf8', fontWeight: 700 }}>🚚 In Transit</span>}
+                      </div>
                       <span style={{ fontSize: '0.72rem', color: 'var(--text-dim)' }}>{inv.latest.invoiceDate || '-'}</span>
                     </div>
                     {(inv.latest.items || []).map((item, i) => (
                       <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.35rem 0 0.35rem 0.5rem', borderBottom: '1px solid var(--td-border)' }}>
                         <div>
                           <div style={{ fontWeight: 600, fontSize: '0.85rem' }}>{item.name}</div>
-                          <div style={{ fontSize: '0.68rem', color: 'var(--text-dim)', marginTop: 1 }}>Qty: {item.qty} · ₹{(item.price || 0).toLocaleString()}/unit</div>
+                          <div style={{ fontSize: '0.68rem', color: 'var(--text-dim)', marginTop: 1 }}>Qty: {item.qty} · ₹{(item.rate || item.price || 0).toLocaleString()}/unit</div>
                         </div>
-                        <div style={{ fontWeight: 600, color: 'var(--text-main)' }}>₹{((item.price || 0) * (item.qty || 1)).toLocaleString()}</div>
+                        <div style={{ fontWeight: 600, color: 'var(--text-main)' }}>₹{((item.rate || item.price || 0) * (item.qty || 1)).toLocaleString()}</div>
                       </div>
                     ))}
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.4rem 0 0', marginTop: '0.2rem' }}>
@@ -177,7 +186,8 @@ export default function SalesHistory() {
                       <span style={{ fontWeight: 700, color: 'var(--primary)', fontSize: '0.9rem' }}>₹{(inv.latest.totalAmount || 0).toLocaleString()}</span>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           );

@@ -3,6 +3,7 @@ import { Search, X, Users, FileText, User, ChevronRight } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
 import { DATA_CONFIG } from '../utils/dataConfig';
+import { buildCustomerDirectory } from '../utils/customerProfiles';
 
 const RESULT_TYPES = {
   lead:     { icon: Users,    color: '#3b82f6', label: 'Lead' },
@@ -26,7 +27,7 @@ function highlight(text, query) {
 }
 
 export default function GlobalSearch({ onClose, onOpenCustomer360 }) {
-  const { leads, invoiceHistory } = useApp();
+  const { leads, customers, invoiceHistory } = useApp();
   const { openLead, openInvoice } = useAppUI();
   const [query, setQuery] = useState('');
   const [cursor, setCursor] = useState(0);
@@ -35,31 +36,37 @@ export default function GlobalSearch({ onClose, onOpenCustomer360 }) {
 
   useEffect(() => { inputRef.current?.focus(); }, []);
 
+  const directory = useMemo(
+    () => buildCustomerDirectory({ leads, invoiceHistory, customers }),
+    [leads, invoiceHistory, customers]
+  );
+
   const items = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (q.length < 1) return [];
 
     const out = [];
 
-    // Unique customers derived from leads
-    const customerMap = {};
-    leads.forEach(l => {
-      const key = (l.contact || '').trim() || l.customerName;
-      if (!customerMap[key]) customerMap[key] = { name: l.customerName, contact: l.contact, city: l.city, leads: [] };
-      customerMap[key].leads.push(l);
-    });
-    Object.values(customerMap).forEach(c => {
+    // Unified normalized customers (across customers, leads, and invoices)
+    directory.forEach(c => {
       if (
         c.name?.toLowerCase().includes(q) ||
         (c.contact || '').includes(q) ||
-        c.city?.toLowerCase().includes(q)
+        c.city?.toLowerCase().includes(q) ||
+        c.gst?.toLowerCase().includes(q) ||
+        c.email?.toLowerCase().includes(q)
       ) {
-        const totalValue = c.leads.reduce((s, l) => s + (parseFloat(l.orderValue) || 0), 0);
+        const parts = [
+          c.city || 'Unknown city',
+          `₹${(c.totalBilled || 0).toLocaleString()} billed`,
+          `${c.leadCount} lead${c.leadCount !== 1 ? 's' : ''}`,
+          ...(c.savedRatesCount > 0 ? [`${c.savedRatesCount} saved rates`] : []),
+        ];
         out.push({
           type: 'customer',
-          id: c.contact || c.name,
+          id: c.id,
           title: c.name,
-          sub: `${c.city || 'Unknown city'} · ₹${totalValue.toLocaleString()} LTV · ${c.leads.length} lead${c.leads.length !== 1 ? 's' : ''}`,
+          sub: parts.join(' · '),
           data: c,
         });
       }
@@ -105,7 +112,7 @@ export default function GlobalSearch({ onClose, onOpenCustomer360 }) {
     });
 
     return out.slice(0, 12);
-  }, [query, leads, invoiceHistory]);
+  }, [query, directory, leads, invoiceHistory]);
 
   const handleKeyDown = (e) => {
     if (e.key === 'ArrowDown') { e.preventDefault(); setCursor(c => items.length ? Math.min(c + 1, items.length - 1) : 0); }

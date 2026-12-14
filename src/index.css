@@ -1362,3 +1362,21 @@ tr:hover td { background: var(--row-hover); }
     display: none;
   }
 }
+
+/* Invoice toolbar options drawer (inline on desktop, collapsible on mobile) */
+.invoice-options-panel {
+  display: contents;
+}
+@media (max-width: 639px) {
+  .invoice-options-panel {
+    display: none;
+    width: 100%;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    padding-top: 0.35rem;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  .invoice-options-panel.open {
+    display: flex;
+  }
+}

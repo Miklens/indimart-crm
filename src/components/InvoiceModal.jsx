@@ -1,7 +1,8 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
-import { X, Printer, Save, Edit3, Download, FileDown, MessageCircle, Tag } from 'lucide-react';
+import { X, Printer, Save, Edit3, Download, FileDown, MessageCircle, Tag, SlidersHorizontal } from 'lucide-react';
 import QRCode from 'qrcode';
 import { useApp } from '../context/AppContext';
+import { useEscapeClose } from '../hooks/useModalBackHistory';
 import { numberToWords, formatDate, getWhatsAppLink } from '../utils/dataConfig';
 import { resolveClientProductPrice, findCustomerProfile } from '../utils/customerPricing';
 import { sanitizeSpreadsheetCell, safeOpenExternalUrl } from '../utils/security';
@@ -26,6 +27,7 @@ export default function InvoiceModal(props) {
   } = props;
 
   const { leads, customers, invoiceHistory, products, companySettings: c, saveInvoiceToHistory, getNextInvoiceNumber, showBanner } = useApp();
+  useEscapeClose(true, onClose);
 
   // ── Unified prop resolution (handles all calling patterns across Leads, Invoices, LeadDetails, Customer360) ──
   const isDuplicate = isDupProp || !!duplicateFrom;
@@ -254,6 +256,7 @@ export default function InvoiceModal(props) {
   const [prefillQrAmount, setPrefillQrAmount] = useState(true);
   const [showBankDetails, setShowBankDetails] = useState(() => Boolean(activeVersion?.showBankDetails ?? latest?.showBankDetails ?? true));
   const [saveClientPrices, setSaveClientPrices] = useState(true);
+  const [showOptions, setShowOptions] = useState(false);
   const [quickPickName, setQuickPickName] = useState('');
   const [compVat, setCompVat] = useState(() => activeVersion?.companyVat || latest?.companyVat || c.vat || '');
   const [compCst, setCompCst] = useState(() => activeVersion?.companyCst || latest?.companyCst || c.cst || '');
@@ -1124,6 +1127,15 @@ export default function InvoiceModal(props) {
               </div>
             )}
           </div>
+          <button
+            type="button"
+            className="btn btn-secondary mobile-only"
+            onClick={() => setShowOptions(o => !o)}
+            style={showOptions ? { borderColor: 'var(--primary)', color: 'var(--primary)' } : undefined}
+          >
+            <SlidersHorizontal size={14} /> Options
+          </button>
+          <div className={`invoice-options-panel${showOptions ? ' open' : ''}`}>
           <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: '0.78rem', fontWeight: 700, color: showBankDetails ? '#10b981' : 'var(--text-dim)', cursor: 'pointer', padding: '0.35rem 0.6rem', borderRadius: '0.5rem', border: '1px solid var(--glass-border)', background: 'var(--bg-input)' }} title="Show/Hide Bank Details on Invoice">
             <input
               type="checkbox"
@@ -1159,6 +1171,7 @@ export default function InvoiceModal(props) {
             <Tag size={12} />
             <span>Save Client Prices</span>
           </label>
+          </div>
           <button className="btn btn-secondary" onClick={() => setEditMode(e => !e)}
             title={editMode ? 'Click anywhere on the invoice to edit any text. Click Lock Edits when done.' : 'Makes every field on the invoice directly editable — click any text to change it'}
             style={{ background: editMode ? 'rgba(245,158,11,0.25)' : undefined, borderColor: editMode ? '#f59e0b' : undefined, color: editMode ? '#f59e0b' : undefined, fontWeight: editMode ? 700 : undefined }}>

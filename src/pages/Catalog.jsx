@@ -2,8 +2,10 @@ import { useState } from 'react';
 import { Plus, Edit3, Trash2, X, Search } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { DATA_CONFIG, PRODUCT_CATEGORIES } from '../utils/dataConfig';
+import { useEscapeClose } from '../hooks/useModalBackHistory';
 
 function ProductModal({ product, onClose, onSave, companySettings }) {
+  useEscapeClose(true, onClose);
   const [form, setForm] = useState({ 
     name: product?.name || '', 
     price: product?.price || '', 

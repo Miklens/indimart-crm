@@ -272,10 +272,17 @@ export function AppProvider({ children, authUser }) {
     setDataRevision(r => r + 1);
   }, []);
 
-  const showBanner = useCallback((msg, type = 'info') => {
-    setSyncBanner({ msg, type });
+  const showBanner = useCallback((msg, type = 'info', options = {}) => {
+    setSyncBanner({
+      msg,
+      type,
+      actionLabel: options?.actionLabel || null,
+      onAction: typeof options?.onAction === 'function' ? options.onAction : null,
+    });
     if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
-    bannerTimerRef.current = setTimeout(() => setSyncBanner(null), 5000);
+    if (options?.sticky || options?.actionLabel) return;
+    const duration = Number(options?.duration) > 0 ? Number(options.duration) : 5000;
+    bannerTimerRef.current = setTimeout(() => setSyncBanner(null), duration);
   }, []);
 
   const clearBanner = useCallback(() => {
@@ -617,6 +624,9 @@ export function AppProvider({ children, authUser }) {
     if (maxFromState + 1 > nextLeadNumRef.current) nextLeadNumRef.current = maxFromState + 1;
     const idNum = nextLeadNumRef.current++;
     const resolvedStatus = leadData.status || 'New Enquiry';
+    const isManualStatus = leadData.manualStatus !== undefined
+      ? Boolean(leadData.manualStatus)
+      : resolvedStatus !== 'New Enquiry';
     const tempId = 'IM' + idNum.toString().padStart(3, '0');
     const nowTs = Date.now();
     const leadBase = {
@@ -626,6 +636,7 @@ export function AppProvider({ children, authUser }) {
       ...leadData,
       contact: normalizeContact(leadData.contact || ''),
       status: resolvedStatus,
+      manualStatus: isManualStatus,
       orderValue: parseFloat(leadData.orderValue) || 0,
       timestamp: leadData.timestamp || nowTs,
       history: leadData.history?.length ? leadData.history : [{ status: resolvedStatus, timestamp: nowTs, note: 'Lead created' }],
@@ -1839,7 +1850,7 @@ export function AppProvider({ children, authUser }) {
     }
   }, [fbEnabled, showBanner]);
 
-  // ── Auto GS backup (debounced 20s on local mutations — avoids JSON.stringify on every render) ─
+  // ── Auto GS backup (debounced 60s on local mutations — avoids JSON.stringify on every render) ─
   useEffect(() => {
     const dataReady = !fbEnabled || (leadsLoaded && customersLoaded && customerNotesLoaded && invoicesLoaded && catalogLoaded);
     if (!dataReady) return;
@@ -1854,7 +1865,7 @@ export function AppProvider({ children, authUser }) {
     const t = setTimeout(() => {
       mirroredRevisionRef.current = dataRevision;
       gsBackup();
-    }, 20000);
+    }, 60000);
     return () => clearTimeout(t);
   }, [fbEnabled, leadsLoaded, customersLoaded, customerNotesLoaded, invoicesLoaded, catalogLoaded, autoSyncEnabled, gsUrl, dataRevision, gsBackup]);
 

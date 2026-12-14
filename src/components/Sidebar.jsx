@@ -4,33 +4,9 @@ import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
 import { getCurrentUser } from '../firebase';
 import { DATA_CONFIG, getLocalYmd } from '../utils/dataConfig';
-import { findDuplicateLeadInList } from '../utils/deduplication';
+import { importLeadsFromCsvFile } from '../utils/csvImport';
 import { exportExecutiveExcel } from '../utils/exportReports';
 import { usePwaInstall } from '../utils/pwaInstall';
-
-function parseCsvLine(line) {
-  const out = [];
-  let cur = '';
-  let inQuotes = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (ch === '"') {
-      if (inQuotes && line[i + 1] === '"') {
-        cur += '"';
-        i++;
-      } else {
-        inQuotes = !inQuotes;
-      }
-    } else if (ch === ',' && !inQuotes) {
-      out.push(cur.trim());
-      cur = '';
-    } else {
-      cur += ch;
-    }
-  }
-  out.push(cur.trim());
-  return out;
-}
 
 const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -99,62 +75,13 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onTh
   };
 
   const handleImportCSV = (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    if (file.size > 5 * 1024 * 1024) {
-      showBanner('❌ CSV file too large (max 5 MB).', 'error');
-      e.target.value = '';
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      const lines = String(ev.target?.result || '').split(/\r?\n/).filter(Boolean);
-      if (lines.length < 2) {
-        showBanner('⚠️ CSV file has no data rows.', 'info');
-        e.target.value = '';
-        return;
-      }
-      const headers = parseCsvLine(lines[0]).map(h => h.toLowerCase());
-      let imported = 0;
-      let merged = 0;
-      const workingList = [...leads];
-      lines.slice(1).forEach(line => {
-        const vals = parseCsvLine(line);
-        const row = {};
-        headers.forEach((h, i) => { row[h] = vals[i] || ''; });
-        if (!row.customername && !row['customer name']) return;
-        const candidate = {
-          customerName: row.customername || row['customer name'] || '',
-          contact: row.contact || row.mobile || row.phone || '',
-          product: row.product || '',
-          city: row.city || '', state: row.state || '',
-          date: row.date || getLocalYmd(),
-          status: row.status || 'New Enquiry',
-          source: row.source || 'Other',
-          orderValue: parseFloat(String(row.ordervalue || row['order value'] || 0).replace(/[^0-9.-]/g, '')) || 0,
-          remarks: row.remarks || '',
-          followUpDate: row.followupdate || '',
-          productList: [],
-          history: [{ status: 'New Enquiry', timestamp: Date.now() }],
-        };
-        const dupMatch = findDuplicateLeadInList(workingList, candidate);
-        addLead(candidate, { silentDupBanner: true });
-        if (dupMatch) {
-          merged++;
-        } else {
-          workingList.push(candidate);
-          imported++;
-        }
-      });
-      showBanner(
-        merged > 0
-          ? `✅ Imported ${imported} new lead(s) & merged ${merged} duplicate(s)`
-          : `✅ Imported ${imported} leads`,
-        'success'
-      );
-      e.target.value = '';
-    };
-    reader.readAsText(file);
+    importLeadsFromCsvFile({
+      file: e.target.files?.[0],
+      inputEl: e.target,
+      existingLeads: leads,
+      addLead,
+      showBanner,
+    });
   };
 
   // ── Executive Excel Export Engine ──────────────────────────────────────────

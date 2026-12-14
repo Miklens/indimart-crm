@@ -4,10 +4,12 @@ import { useApp } from '../context/AppContext';
 import { DATA_CONFIG, COUNTRIES, detectCountry, normalizeContact, getLocalYmd } from '../utils/dataConfig';
 import { findDuplicateLeadInList } from '../utils/deduplication';
 import { resolveClientProductPrice } from '../utils/customerPricing';
+import { useEscapeClose } from '../hooks/useModalBackHistory';
 
 const EMPTY_ROW = { name: '', qty: 1, price: 0, gst: '5', hsn: '', _lastHint: null };
 
 export default function LeadModal({ leadId, onClose }) {
+  useEscapeClose(true, onClose);
   const { leads, customers, invoiceHistory, products, addLead, updateLead, showBanner } = useApp();
   const [autofillToast, setAutofillToast] = useState(false);
   const [allowDuplicateAnyway, setAllowDuplicateAnyway] = useState(false);

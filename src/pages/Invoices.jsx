@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, lazy, Suspense } from 'react';
 import { Search, Trash2, Download, RefreshCw, Eye, Copy, MessageCircle } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
@@ -6,7 +6,7 @@ import { getLocalYmd, normalizeDeliveryStatus } from '../utils/dataConfig';
 import { sanitizeSpreadsheetCell } from '../utils/security';
 import { downloadBlobFile } from '../utils/exportReports';
 import { useModalBackHistory } from '../hooks/useModalBackHistory';
-import InvoiceModal from '../components/InvoiceModal';
+const InvoiceModal = lazy(() => import('../components/InvoiceModal'));
 import LeadDetails from '../components/LeadDetails';
 
 export default function Invoices() {
@@ -632,12 +632,14 @@ export default function Invoices() {
         </div>
       )}
 
-      {activeViewInvoice && (
-        <InvoiceModal lead={activeViewInvoice} editInvoice={activeViewInvoice} onClose={() => { setViewInvoice(null); clearPendingInvoiceNo(); }} />
-      )}
-      {duplicateInvoice && (
-        <InvoiceModal duplicateFrom={duplicateInvoice} onClose={() => setDuplicateInvoice(null)} />
-      )}
+      <Suspense fallback={null}>
+        {activeViewInvoice && (
+          <InvoiceModal lead={activeViewInvoice} editInvoice={activeViewInvoice} onClose={() => { setViewInvoice(null); clearPendingInvoiceNo(); }} />
+        )}
+        {duplicateInvoice && (
+          <InvoiceModal duplicateFrom={duplicateInvoice} onClose={() => setDuplicateInvoice(null)} />
+        )}
+      </Suspense>
     </div>
   );
 }

@@ -1,10 +1,10 @@
-import { useState } from 'react';
+import { useState, lazy, Suspense } from 'react';
 import { ArrowLeft, Edit, RefreshCw, Truck, PackageCheck, FileText, MessageCircle, Eye, Phone, User } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
 import { DATA_CONFIG, detectCountry, getWhatsAppLink, getTelLink, stripHtmlTags, getLocalYmd, getEffectiveLeadDeliveryStatus } from '../utils/dataConfig';
 import { safeOpenExternalUrl } from '../utils/security';
-import InvoiceModal from './InvoiceModal';
+const InvoiceModal = lazy(() => import('./InvoiceModal'));
 import ProductPicker from './ProductPicker';
 import LeadModal from './LeadModal';
 import ClientPricingCard from './ClientPricingCard';
@@ -351,8 +351,10 @@ export default function LeadDetails({ leadId, onBack, onEdit }) {
       </div>
 
       {pickerOpen && <ProductPicker lead={lead} onConfirm={(items) => { setInvoiceItems(items); setPickerOpen(false); setShowInvoice(true); }} onClose={() => setPickerOpen(false)} />}
-      {showInvoice && <InvoiceModal leadId={leadId} initialItems={invoiceItems} onClose={() => { setShowInvoice(false); setInvoiceItems(null); }} />}
-      {viewInvoice && <InvoiceModal invoice={invoiceHistory.find(i => i.invoiceNumber === viewInvoice.invoiceNumber) || viewInvoice} onClose={() => setViewInvoice(null)} />}
+      <Suspense fallback={null}>
+        {showInvoice && <InvoiceModal leadId={leadId} initialItems={invoiceItems} onClose={() => { setShowInvoice(false); setInvoiceItems(null); }} />}
+        {viewInvoice && <InvoiceModal invoice={invoiceHistory.find(i => i.invoiceNumber === viewInvoice.invoiceNumber) || viewInvoice} onClose={() => setViewInvoice(null)} />}
+      </Suspense>
       {localEditOpen && <LeadModal leadId={leadId} onClose={() => setLocalEditOpen(false)} />}
     </div>
   );

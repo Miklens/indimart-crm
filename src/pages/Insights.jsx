@@ -4,6 +4,7 @@ import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
 import { DATA_CONFIG, parseLocation } from '../utils/dataConfig';
 import { buildCustomerDirectory } from '../utils/customerProfiles';
+import { useEscapeClose } from '../hooks/useModalBackHistory';
 
 export default function Insights() {
   const {
@@ -22,6 +23,7 @@ export default function Insights() {
   const [visibleCount, setVisibleCount] = useState(30);
   const [syncingRates, setSyncingRates] = useState(false);
   const [newOpen, setNewOpen] = useState(false);
+  useEscapeClose(newOpen, () => setNewOpen(false));
   const [newForm, setNewForm] = useState({
     customerName: '', companyName: '', contact: '', email: '', gst: '', city: '', state: '', address: '', notes: '',
   });

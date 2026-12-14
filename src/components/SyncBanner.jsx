@@ -7,6 +7,20 @@ export default function SyncBanner() {
   return (
     <div className={`sync-banner ${syncBanner.type}`} role="status">
       <span style={{ flex: 1, minWidth: 0 }}>{syncBanner.msg}</span>
+      {syncBanner.actionLabel && syncBanner.onAction && (
+        <button
+          type="button"
+          className="btn btn-primary"
+          onClick={() => {
+            const fn = syncBanner.onAction;
+            clearBanner();
+            fn();
+          }}
+          style={{ padding: '0.3rem 0.7rem', fontSize: '0.75rem', flexShrink: 0 }}
+        >
+          {syncBanner.actionLabel}
+        </button>
+      )}
       <button
         type="button"
         onClick={clearBanner}

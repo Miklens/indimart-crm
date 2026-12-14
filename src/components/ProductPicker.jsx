@@ -2,10 +2,12 @@ import { useState } from 'react';
 import { X, Plus, Trash2 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { resolveClientProductPrice } from '../utils/customerPricing';
+import { useEscapeClose } from '../hooks/useModalBackHistory';
 
 const EMPTY_NEW = { name: '', qty: 1, price: 0, gst: '5', hsn: '' };
 
 export default function ProductPicker({ lead, onConfirm, onClose }) {
+  useEscapeClose(true, onClose);
   const { products, customers, leads, invoiceHistory } = useApp();
 
   const rawBaseItems = lead?.productList?.length

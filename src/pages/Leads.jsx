@@ -1,16 +1,16 @@
-import { useState, useRef, useEffect, useMemo } from 'react';
+import { useState, useRef, useEffect, useMemo, lazy, Suspense } from 'react';
 import { Plus, Search, Eye, FileText, Edit3, Trash2, MessageCircle, Filter, Upload, FolderPlus, Link, X, LayoutGrid, List, Phone, ShieldAlert } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
-import { DATA_CONFIG, normalizeDisplayDate, getWhatsAppLink, getTelLink, normalizeContact, PRODUCT_CATEGORIES, stripHtmlTags, getLocalYmd, getEffectiveLeadDeliveryStatus, normalizeDeliveryStatus } from '../utils/dataConfig';
+import { DATA_CONFIG, normalizeDisplayDate, getWhatsAppLink, getTelLink, normalizeContact, PRODUCT_CATEGORIES, stripHtmlTags, getEffectiveLeadDeliveryStatus, normalizeDeliveryStatus } from '../utils/dataConfig';
 import { mergeProductPrices } from '../utils/customerPricing';
-import { findDuplicateLeadInList } from '../utils/deduplication';
+import { importLeadsFromCsvFile } from '../utils/csvImport';
 import { safeOpenExternalUrl } from '../utils/security';
-import { useModalBackHistory } from '../hooks/useModalBackHistory';
+import { useModalBackHistory, useEscapeClose } from '../hooks/useModalBackHistory';
 import LeadModal from '../components/LeadModal';
 import LeadDetails from '../components/LeadDetails';
 import ProductPicker from '../components/ProductPicker';
-import InvoiceModal from '../components/InvoiceModal';
+const InvoiceModal = lazy(() => import('../components/InvoiceModal'));
 import LeadRepairModal from '../components/LeadRepairModal';
 
 export default function Leads() {
@@ -152,89 +152,14 @@ export default function Leads() {
     setPickerLead(null);
   };
 
-  /**
-   * Quoted-field-aware CSV line parser.
-   * Handles fields like "Smith, John" and mixed quoting.
-   */
-  const parseCSVLine = (line) => {
-    const result = [];
-    let cur = '';
-    let inQ = false;
-    for (let i = 0; i < line.length; i++) {
-      if (line[i] === '"') {
-        // Handle escaped double-quotes ("") inside quoted fields
-        if (inQ && line[i + 1] === '"') { cur += '"'; i++; }
-        else { inQ = !inQ; }
-      } else if (line[i] === ',' && !inQ) {
-        result.push(cur.trim());
-        cur = '';
-      } else {
-        cur += line[i];
-      }
-    }
-    result.push(cur.trim());
-    return result;
-  };
-
   const handleImportCSV = (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    const inputEl = e.target;
-    const reader = new FileReader();
-    reader.onerror = () => {
-      showBanner('❌ Failed to read CSV file.', 'error');
-      inputEl.value = '';
-    };
-    reader.onload = (ev) => {
-      try {
-        const lines = String(ev.target.result || '').split(/\r?\n/).filter(Boolean);
-        if (lines.length < 2) {
-          showBanner('⚠️ CSV file is empty or missing data rows.', 'warning');
-          return;
-        }
-        const headers = parseCSVLine(lines[0]).map(h => h.replace(/"/g, '').trim().toLowerCase());
-        let imported = 0;
-        let merged = 0;
-        const workingList = [...leads];
-        lines.slice(1).forEach(line => {
-          const vals = parseCSVLine(line);
-          const row = {};
-          headers.forEach((h, i) => row[h] = (vals[i] || '').replace(/^"|"$/g, '').trim());
-          if (!row.customername && !row['customer name']) return;
-          const candidate = {
-            customerName: row.customername || row['customer name'] || '',
-            contact: row.contact || row.mobile || row.phone || '',
-            product: row.product || '',
-            city: row.city || '', state: row.state || '',
-            date: row.date || getLocalYmd(),
-            status: row.status || 'New Enquiry',
-            source: row.source || 'Other',
-            orderValue: parseFloat(String(row.ordervalue || row['order value'] || row.value || 0).replace(/[^0-9.-]/g, '')) || 0,
-            remarks: row.remarks || row.notes || '',
-            followUpDate: row.followupdate || row['follow up date'] || '',
-            productList: [],
-            history: [{ status: 'New Enquiry', timestamp: Date.now() }],
-          };
-          const dupMatch = findDuplicateLeadInList(workingList, candidate);
-          addLead(candidate, { silentDupBanner: true });
-          if (dupMatch) {
-            merged++;
-          } else {
-            workingList.push(candidate);
-            imported++;
-          }
-        });
-        showBanner(
-          merged > 0
-            ? `✅ Imported ${imported} new lead(s) & merged ${merged} duplicate(s) from CSV`
-            : `✅ Imported ${imported} leads from CSV`,
-          'success'
-        );
-      } finally {
-        inputEl.value = '';
-      }
-    };
-    reader.readAsText(file);
+    importLeadsFromCsvFile({
+      file: e.target.files?.[0],
+      inputEl: e.target,
+      existingLeads: leads,
+      addLead,
+      showBanner,
+    });
   };
 
   // normC is imported as normalizeContact from dataConfig — no local duplicate needed
@@ -405,7 +330,7 @@ export default function Leads() {
             ))}
           </select>
         </div>
-        <select value={sourceFilter} onChange={e => { setSourceFilter(e.target.value); setVisibleCount(50); }} style={{ minWidth: 130, flex: '0 1 auto' }}>
+        <select value={sourceFilter} onChange={e => { setSourceFilter(e.target.value); setVisibleCount(50); }} style={{ width: 'auto', minWidth: 140, flex: '0 1 auto' }}>
           <option value="all">All Sources</option>
           {DATA_CONFIG.sources.map(s => <option key={s}>{s}</option>)}
         </select>
@@ -781,7 +706,7 @@ export default function Leads() {
                           <span style={{ fontWeight: 600, fontSize: '0.84rem' }}>{stripHtmlTags(lead.product)}</span>
                           {!lead.linkedProduct && !lead.productList?.length && lead.product && (
                             <div style={{ display: 'flex', gap: '0.2rem' }}>
-                              {!products.some(p => p.name === String(lead.product || '').trim()) && (
+                              {!products.some(p => String(p.name || '').trim().toLowerCase() === String(lead.product || '').trim().toLowerCase()) && (
                                 <button 
                                   type="button"
                                   className="btn-icon" 
@@ -1010,7 +935,9 @@ export default function Leads() {
         <ProductPicker lead={pickerLead} onClose={() => setPickerLead(null)} onConfirm={handlePickerConfirm} />
       )}
       {invoiceLead && (
-        <InvoiceModal lead={invoiceLead} initialProducts={invoiceItems} onClose={() => { setInvoiceLead(null); setInvoiceItems(null); }} />
+        <Suspense fallback={null}>
+          <InvoiceModal lead={invoiceLead} initialProducts={invoiceItems} onClose={() => { setInvoiceLead(null); setInvoiceItems(null); }} />
+        </Suspense>
       )}
       {quickAddProduct && (
         <QuickProductModal
@@ -1039,6 +966,7 @@ export default function Leads() {
 }
 
 function QuickProductModal({ productName, initialPrice, initialHsn, initialGst, onClose, onSave, companySettings }) {
+  useEscapeClose(true, onClose);
   const [form, setForm] = useState({
     name: productName || '',
     price: initialPrice || '',
@@ -1145,6 +1073,7 @@ function QuickProductModal({ productName, initialPrice, initialHsn, initialGst, 
 }
 
 function LinkProductModal({ context, products, onClose, onSave }) {
+  useEscapeClose(true, onClose);
   const [search, setSearch] = useState('');
   const filtered = products.filter(p =>
     p.name?.toLowerCase().includes(search.toLowerCase()) ||

@@ -4,6 +4,7 @@ import { useApp } from '../context/AppContext';
 import { DATA_CONFIG, getWhatsAppLink } from '../utils/dataConfig';
 import { normalizeDedupPhone, isGenericBuyerName, isGenericProductName } from '../utils/deduplication';
 import { safeOpenExternalUrl } from '../utils/security';
+import { useEscapeClose } from '../hooks/useModalBackHistory';
 
 const nowTimestamp = () => Date.now();
 
@@ -15,6 +16,7 @@ export default function BulkTools() {
   const [followUpDate, setFollowUpDate] = useState('');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [visibleCount, setVisibleCount] = useState(50);
   const [msgModal, setMsgModal] = useState(false);
   const [selectedTemplate, setSelectedTemplate] = useState('');
   const STATUS_FILTERS = DATA_CONFIG.getStatusFilterOptions();
@@ -23,6 +25,9 @@ export default function BulkTools() {
   const [waQueue, setWaQueue] = useState([]);
   const [waIndex, setWaIndex] = useState(0);
   const [showInvalidPreview, setShowInvalidPreview] = useState(false);
+
+  useEscapeClose(msgModal, () => setMsgModal(false));
+  useEscapeClose(waQueue.length > 0, () => setWaQueue([]));
 
   // 1-Click Merge All States
   const [isMergingAll, setIsMergingAll] = useState(false);
@@ -575,8 +580,8 @@ export default function BulkTools() {
 
       {/* Filters + quick select */}
       <div style={{ display: 'flex', gap: '0.75rem', marginBottom: '0.75rem', flexWrap: 'wrap' }}>
-        <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search..." style={{ flex: 1, minWidth: 150 }} />
-        <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)} style={{ minWidth: 160 }}>
+        <input value={search} onChange={e => { setSearch(e.target.value); setVisibleCount(50); }} placeholder="Search..." style={{ flex: 1, minWidth: 150 }} />
+        <select value={statusFilter} onChange={e => { setStatusFilter(e.target.value); setVisibleCount(50); }} style={{ minWidth: 160 }}>
           {STATUS_FILTERS.map(opt => (
             <option key={opt.id} value={opt.id}>{opt.label}</option>
           ))}
@@ -599,7 +604,7 @@ export default function BulkTools() {
             {filtered.length === 0 && (
               <tr><td colSpan={6} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-dim)' }}>No leads found</td></tr>
             )}
-            {filtered.map(l => (
+            {filtered.slice(0, visibleCount).map(l => (
               <tr key={l.id} style={{ background: selected.has(l.id) ? 'rgba(16,185,129,0.06)' : undefined }}>
                 <td><input type="checkbox" checked={selected.has(l.id)} onChange={() => toggleSelect(l.id)} style={{ accentColor: 'var(--primary)' }} /></td>
                 <td style={{ fontWeight: 700, color: 'var(--primary)' }}>{l.id}</td>
@@ -615,6 +620,14 @@ export default function BulkTools() {
           </tbody>
         </table>
       </div>
+
+      {filtered.length > visibleCount && (
+        <div style={{ display: 'flex', justifyContent: 'center', marginTop: '1rem' }}>
+          <button className="btn btn-secondary" onClick={() => setVisibleCount(c => c + 50)} style={{ padding: '0.55rem 1.25rem', fontSize: '0.82rem' }}>
+            Load More ({filtered.length - visibleCount} remaining)
+          </button>
+        </div>
+      )}
 
       {/* Bulk Message Modal */}
       {msgModal && (

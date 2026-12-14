@@ -3,8 +3,8 @@ import { LayoutDashboard, Users, Bell, FileText, Menu, Sun, Moon, Search, ArrowL
 import { AppProvider, useApp } from './context/AppContext';
 import Sidebar from './components/Sidebar';
 import SyncBanner from './components/SyncBanner';
-import GlobalSearch from './components/GlobalSearch';
-import Customer360 from './components/Customer360';
+const GlobalSearch = lazy(() => import('./components/GlobalSearch'));
+const Customer360 = lazy(() => import('./components/Customer360'));
 import PwaInstallPrompt from './components/PwaInstallPrompt';
 import ErrorBoundary from './components/ErrorBoundary';
 import LoginPage from './pages/LoginPage';
@@ -16,11 +16,11 @@ import { purgeAllSensitiveBrowserCaches } from './utils/security';
 import { DATA_CONFIG, getLocalYmd } from './utils/dataConfig';
 import { consumeIgnoredPop } from './hooks/useModalBackHistory';
 
-import Dashboard from './pages/Dashboard';
-import Leads from './pages/Leads';
-import FollowUps from './pages/FollowUps';
-import Invoices from './pages/Invoices';
-import Settings from './pages/Settings';
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const Leads = lazy(() => import('./pages/Leads'));
+const FollowUps = lazy(() => import('./pages/FollowUps'));
+const Invoices = lazy(() => import('./pages/Invoices'));
+const Settings = lazy(() => import('./pages/Settings'));
 
 const Catalog = lazy(() => import('./pages/Catalog'));
 const ProductDemand = lazy(() => import('./pages/ProductDemand'));
@@ -308,7 +308,11 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut, onLock }) {
 
   useEffect(() => {
     const onSwUpdate = () => {
-      showBanner('🔄 App update ready — refresh the page to load the latest version.', 'info');
+      showBanner('🔄 App update ready — reload to get the latest version.', 'info', {
+        actionLabel: 'Reload App',
+        onAction: () => window.location.reload(),
+        sticky: true,
+      });
     };
     window.addEventListener('app:sw-update', onSwUpdate);
     return () => window.removeEventListener('app:sw-update', onSwUpdate);
@@ -502,25 +506,29 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut, onLock }) {
 
       {/* Global search overlay */}
       {searchOpen && (
-        <GlobalSearch
-          onClose={() => openSearchWithHistory(false)}
-          onOpenCustomer360={(c) => {
-            setSearchOpen(false);
-            if (c) {
-              if (window.history.state?.overlay === 'search') {
-                window.history.replaceState({ overlay: 'customer360', section: currentSection }, '');
-              } else {
-                window.history.pushState({ overlay: 'customer360', section: currentSection }, '');
+        <Suspense fallback={null}>
+          <GlobalSearch
+            onClose={() => openSearchWithHistory(false)}
+            onOpenCustomer360={(c) => {
+              setSearchOpen(false);
+              if (c) {
+                if (window.history.state?.overlay === 'search') {
+                  window.history.replaceState({ overlay: 'customer360', section: currentSection }, '');
+                } else {
+                  window.history.pushState({ overlay: 'customer360', section: currentSection }, '');
+                }
+                setCustomer360(c);
               }
-              setCustomer360(c);
-            }
-          }}
-        />
+            }}
+          />
+        </Suspense>
       )}
 
       {/* Customer 360 modal */}
       {customer360 && (
-        <Customer360 customer={customer360} onClose={() => openCustomer360WithHistory(null)} />
+        <Suspense fallback={null}>
+          <Customer360 customer={customer360} onClose={() => openCustomer360WithHistory(null)} />
+        </Suspense>
       )}
     </div>
     </AppUIContext.Provider>

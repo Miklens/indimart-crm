@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Calendar, AlertCircle, MessageCircle, CheckCircle, ChevronLeft, ChevronRight, Phone } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { useAppUI } from '../context/AppUIContext';
 import { DATA_CONFIG, normalizeDisplayDate, getWhatsAppLink, getTelLink, getLocalYmd } from '../utils/dataConfig';
 import { safeOpenExternalUrl } from '../utils/security';
 import LeadModal from '../components/LeadModal';
@@ -14,6 +15,7 @@ const getNext7DaysString = () => {
 
 export default function FollowUps() {
   const { leads, updateLeadStatus, updateLead, showBanner } = useApp();
+  const { openCustomer360 } = useAppUI() || {};
   const STATUS_OPTIONS = DATA_CONFIG.getSimpleStatusOptions();
   const [filter, setFilter] = useState('all');
   const [editId, setEditId] = useState(null);
@@ -203,7 +205,11 @@ export default function FollowUps() {
                           {normalizeDisplayDate(task.followUpDate)}
                         </span>
                       </div>
-                      <div style={{ fontWeight: 800, fontSize: '0.98rem', color: 'var(--text-main)', marginTop: 4 }}>
+                      <div
+                        style={{ fontWeight: 800, fontSize: '0.98rem', color: 'var(--text-main)', marginTop: 4, cursor: openCustomer360 ? 'pointer' : 'default' }}
+                        onClick={() => openCustomer360?.({ name: task.customerName, contact: task.contact, city: task.city })}
+                        title={openCustomer360 ? 'Open Customer 360°' : undefined}
+                      >
                         {task.customerName}
                       </div>
                       <div style={{ fontSize: '0.75rem', color: 'var(--text-dim)', marginTop: 2 }}>
@@ -344,7 +350,13 @@ export default function FollowUps() {
                           <span style={{ fontSize: '0.7rem', fontWeight: 800, fontFamily: 'monospace', color: 'var(--primary)', background: 'rgba(16,185,129,0.12)', padding: '1px 5px', borderRadius: 4 }}>
                             {task.id}
                           </span>
-                          <span style={{ fontWeight: 600 }}>{task.customerName}</span>
+                          <span
+                            style={{ fontWeight: 600, cursor: openCustomer360 ? 'pointer' : 'default' }}
+                            onClick={() => openCustomer360?.({ name: task.customerName, contact: task.contact, city: task.city })}
+                            title={openCustomer360 ? 'Open Customer 360°' : undefined}
+                          >
+                            {task.customerName}
+                          </span>
                         </div>
                         <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)' }}>{task.contact}</div>
                         <div style={{ fontSize: '0.68rem', color: 'var(--text-dim)' }}>{task.city || ''}</div>

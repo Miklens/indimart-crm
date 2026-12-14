@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, lazy, Suspense } from 'react';
 import {
   X, Phone, MapPin, TrendingUp, FileText, Clock, MessageCircle,
   ChevronDown, ChevronUp, ExternalLink, Edit3, Check, Plus,
@@ -23,7 +23,8 @@ import {
 } from '../utils/dataConfig';
 import { findCustomerProfile, compareInvoicesChronological, getCustomerProfileId } from '../utils/customerPricing';
 import { parseFlexibleDateMs, summarizeCustomerFinancials, getNotesForCustomer } from '../utils/customerProfiles';
-import InvoiceModal from './InvoiceModal';
+import { useEscapeClose } from '../hooks/useModalBackHistory';
+const InvoiceModal = lazy(() => import('./InvoiceModal'));
 import ClientPricingCard from './ClientPricingCard';
 import CustomerNotepadCard from './CustomerNotepadCard';
 
@@ -46,6 +47,7 @@ const PAY_COLOR = { Paid: '#10b981', Partial: '#f59e0b', Pending: '#ef4444' };
 
 export default function Customer360({ customer, onClose }) {
   const { leads, customers, customerNotes, invoiceHistory, saveCustomerProfile, addLead, showBanner } = useApp();
+  useEscapeClose(true, onClose);
   const { openLead } = useAppUI() || {};
   const [expandedLead, setExpandedLead] = useState(null);
   const [viewInvoice, setViewInvoice] = useState(null);
@@ -366,8 +368,8 @@ export default function Customer360({ customer, onClose }) {
                 <input value={form.address} onChange={e => setForm(f => ({ ...f, address: e.target.value }))} placeholder="Full street / pincode address" />
               </div>
               <div>
-                <label style={{ fontSize: '0.7rem' }}>Customer Notes</label>
-                <input value={form.notes} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))} placeholder="Preferred transport, payment terms, etc." />
+                <label style={{ fontSize: '0.7rem' }}>Quick Profile Summary (header)</label>
+                <input value={form.notes} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))} placeholder="Short header summary (preferred transport, terms...)" />
               </div>
             </div>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.75rem' }}>
@@ -610,35 +612,37 @@ export default function Customer360({ customer, onClose }) {
         </div>
 
         {/* Invoice View / Create / Duplicate Modals */}
-        {viewInvoice && (
-          <InvoiceModal
-            invoice={invoiceHistory.find(i => i.invoiceNumber === viewInvoice.invoiceNumber) || viewInvoice}
-            autoSharePdf={Boolean(viewInvoice.autoSharePdf)}
-            onClose={() => setViewInvoice(null)}
-          />
-        )}
-        {createInvoiceOpen && (
-          <InvoiceModal
-            lead={{
-              id: latestLead?.id || '',
-              customerName: displayName,
-              contact: displayContact,
-              city: displayCity,
-              state: displayState,
-              gst: displayGst,
-              productList: latestLead?.productList || [],
-              product: latestLead?.product || '',
-            }}
-            onClose={() => setCreateInvoiceOpen(false)}
-          />
-        )}
-        {duplicateInvoice && (
-          <InvoiceModal
-            duplicateFrom={duplicateInvoice}
-            isDuplicate
-            onClose={() => setDuplicateInvoice(null)}
-          />
-        )}
+        <Suspense fallback={null}>
+          {viewInvoice && (
+            <InvoiceModal
+              invoice={invoiceHistory.find(i => i.invoiceNumber === viewInvoice.invoiceNumber) || viewInvoice}
+              autoSharePdf={Boolean(viewInvoice.autoSharePdf)}
+              onClose={() => setViewInvoice(null)}
+            />
+          )}
+          {createInvoiceOpen && (
+            <InvoiceModal
+              lead={{
+                id: latestLead?.id || '',
+                customerName: displayName,
+                contact: displayContact,
+                city: displayCity,
+                state: displayState,
+                gst: displayGst,
+                productList: latestLead?.productList || [],
+                product: latestLead?.product || '',
+              }}
+              onClose={() => setCreateInvoiceOpen(false)}
+            />
+          )}
+          {duplicateInvoice && (
+            <InvoiceModal
+              duplicateFrom={duplicateInvoice}
+              isDuplicate
+              onClose={() => setDuplicateInvoice(null)}
+            />
+          )}
+        </Suspense>
       </div>
     </div>
   );

@@ -3,11 +3,13 @@ import { Plus, Edit3, Trash2, X, MessageCircle, Copy } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { getWhatsAppLink } from '../utils/dataConfig';
 import { safeOpenExternalUrl } from '../utils/security';
+import { useEscapeClose } from '../hooks/useModalBackHistory';
 
 const CATEGORIES = ['Follow-up', 'Quotation', 'Reminder', 'Thank You', 'Other'];
 const CAT_COLORS = { 'Follow-up': '#3b82f6', 'Quotation': '#f59e0b', 'Reminder': '#8b5cf6', 'Thank You': '#10b981', 'Other': '#94a3b8' };
 
 function TemplateModal({ tpl, onClose, onSave }) {
+  useEscapeClose(true, onClose);
   const [form, setForm] = useState({ name: tpl?.name || '', content: tpl?.content || tpl?.message || '', category: tpl?.category || 'Follow-up' });
   const handle = (e) => { e.preventDefault(); onSave({ ...form, id: tpl?.id }); onClose(); };
   return (
@@ -59,6 +61,7 @@ export default function Templates() {
   const [showNew, setShowNew] = useState(false);
   const [sendModal, setSendModal] = useState(null);
   const [selectedLead, setSelectedLead] = useState('');
+  useEscapeClose(!!sendModal, () => setSendModal(null));
 
   const tplContent = sendModal ? (sendModal.tpl.content || sendModal.tpl.message || '') : '';
   const preview = sendModal && selectedLead

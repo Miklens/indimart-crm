@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Database, ArrowRight, CheckCircle, XCircle, FileText, Users, Package, MessageSquare, Settings, Flame, X, NotebookPen } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { useModalBackHistory } from '../hooks/useModalBackHistory';
+import { useModalBackHistory, useEscapeClose } from '../hooks/useModalBackHistory';
 import { fsMigrateAll } from '../services/firestoreService';
 import { gsPullAll } from '../services/gsBackupService';
 
@@ -39,6 +39,7 @@ export default function MigrationWizard({ onClose }) {
   const [progress, setProgress] = useState({ done: 0, total: 0, label: '' });
   const [errorMsg, setErrorMsg] = useState('');
   useModalBackHistory(true, onClose);
+  useEscapeClose(step !== STEPS.MIGRATING, onClose);
   const [result, setResult] = useState(null);
 
   const localData = {

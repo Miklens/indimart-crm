@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { X, ShieldAlert, CheckCircle2, AlertTriangle, Wrench, Split, Link2Off, Tag, Users } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { useModalBackHistory } from '../hooks/useModalBackHistory';
+import { useModalBackHistory, useEscapeClose } from '../hooks/useModalBackHistory';
 import { auditLeadIntegrity, buildRepairPlan } from '../utils/leadIntegrityRepair';
 
 const CATEGORY_LABELS = {
@@ -31,6 +31,9 @@ export default function LeadRepairModal({ onClose }) {
   );
   const [filterCat, setFilterCat] = useState('all');
   const [applying, setApplying] = useState(false);
+  useEscapeClose(true, () => {
+    if (!applying) onClose();
+  });
   const [resultSummary, setResultSummary] = useState(null);
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);

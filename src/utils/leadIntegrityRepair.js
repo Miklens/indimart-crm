@@ -397,29 +397,37 @@ export function auditLeadIntegrity({
         if (getInvoicePaymentStatus(inv) === 'Paid') paidInvSum += tot;
       }
       const expectedValue = paidInvSum > 0 ? paidInvSum : latestTotal;
-      const leadProdKey = normalizeProductKey(lead.product || '');
+      const latestInv = verifiedInvs[verifiedInvs.length - 1];
+      const summaryProd = getInvoiceProductSummary(latestInv);
+      const stripMoreSuffix = (s) => String(s || '').replace(/\s*\(\+\d+\s+more\)$/i, '').trim();
+      const leadProdKey = normalizeProductKey(stripMoreSuffix(lead.product || ''));
+      const fullLeadProdKey = normalizeProductKey(lead.product || '');
+      const summaryProdKey = normalizeProductKey(summaryProd || '');
       const remarksLower = stripHtmlTags(lead.remarks || '').toLowerCase();
       const productInRemarks = leadProdKey && remarksLower.includes(leadProdKey);
       const productInInvoices = leadProdKey && invItemsKeys.has(leadProdKey);
 
-      if (leadProdKey && !isGenericProductName(lead.product) && !productInInvoices && !productInRemarks) {
-        const latestInv = verifiedInvs[verifiedInvs.length - 1];
-        const summaryProd = getInvoiceProductSummary(latestInv);
-        if (summaryProd) {
-          leadPatch.product = summaryProd;
-          const latestMeta = getLatestInvoiceMeta(latestInv);
-          if (Array.isArray(latestMeta.items) && latestMeta.items.length > 0) {
-            leadPatch.productList = latestMeta.items.map(it => ({
-              name: it.name || '',
-              qty: parseFloat(it.qty) || 1,
-              price: parseFloat(it.rate) || 0,
-              gst: String(it.gst ?? '5'),
-              hsn: it.hsn || '',
-              per: it.per || 'Pcs',
-            }));
-          }
-          reasons.push(`Repaired overwritten product "${lead.product}" -> "${summaryProd}" (from verified ${latestInv.invoiceNumber})`);
+      if (
+        leadProdKey &&
+        summaryProd &&
+        fullLeadProdKey !== summaryProdKey &&
+        !isGenericProductName(lead.product) &&
+        !productInInvoices &&
+        !productInRemarks
+      ) {
+        leadPatch.product = summaryProd;
+        const latestMeta = getLatestInvoiceMeta(latestInv);
+        if (Array.isArray(latestMeta.items) && latestMeta.items.length > 0) {
+          leadPatch.productList = latestMeta.items.map(it => ({
+            name: it.name || '',
+            qty: parseFloat(it.qty) || 1,
+            price: parseFloat(it.rate) || 0,
+            gst: String(it.gst ?? '5'),
+            hsn: it.hsn || '',
+            per: it.per || 'Pcs',
+          }));
         }
+        reasons.push(`Repaired overwritten product "${lead.product}" -> "${summaryProd}" (from verified ${latestInv.invoiceNumber})`);
       }
 
       const curVal = parseFloat(lead.orderValue) || 0;

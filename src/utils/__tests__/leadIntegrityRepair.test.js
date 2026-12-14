@@ -178,4 +178,39 @@ describe('leadIntegrityRepair & merge prevention', () => {
     expect(split.splitLeads[0].product).toBe('Goweed');
     expect(split.splitLeads[0].city).toBe('Pune');
   });
+
+  it('does not falsely flag multi-item (+N more) lead products matching their verified invoice', () => {
+    const leads = [
+      {
+        id: 'IM567',
+        customerName: 'K Sambandam gurukkal',
+        contact: '9443322110',
+        product: 'Mikderma - Trichoderma (+1 more)',
+        orderValue: 3500,
+        paymentStatus: 'Paid',
+        productPrices: [
+          { productName: 'Mikderma - Trichoderma', price: 150, gst: 5, hsn: '31010099', unit: 'Ltr', invoiceNumber: 'PI/26-27/IN152' },
+          { productName: 'Cosmo', price: 750, gst: 5, hsn: '31010099', unit: 'Ltr', invoiceNumber: 'PI/26-27/IN152' },
+        ],
+      },
+    ];
+    const invoiceHistory = [
+      {
+        invoiceNumber: 'PI/26-27/IN152',
+        leadId: 'IM567',
+        customerName: 'K Sambandam gurukkal',
+        customerContact: '9443322110',
+        invoiceDate: '13-12-2026',
+        totalAmount: 3500,
+        paymentStatus: 'Paid',
+        items: [
+          { name: 'Mikderma - Trichoderma', qty: 10, rate: 150, gst: 5, hsn: '31010099', per: 'Ltr' },
+          { name: 'Cosmo', qty: 2, rate: 750, gst: 5, hsn: '31010099', per: 'Ltr' },
+        ],
+      },
+    ];
+
+    const audit = auditLeadIntegrity({ leads, invoiceHistory, customers: [] });
+    expect(audit.issues).toHaveLength(0);
+  });
 });

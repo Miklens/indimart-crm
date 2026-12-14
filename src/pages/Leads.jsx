@@ -720,17 +720,15 @@ export default function Leads() {
                   <th style={{ width: 90 }}>Date</th>
                   <th>Customer</th>
                   <th>Product Enquiry</th>
-                  <th>Dispatch</th>
                   <th>Status</th>
                   <th>Value</th>
-                  <th>Follow-up</th>
                   <th>Remarks</th>
                   <th style={{ textAlign: 'center' }}>Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {filtered.length === 0 && (
-                  <tr><td colSpan={10} style={{ textAlign: 'center', padding: '3rem', color: 'var(--text-dim)' }}>No leads matching your filters</td></tr>
+                  <tr><td colSpan={8} style={{ textAlign: 'center', padding: '3rem', color: 'var(--text-dim)' }}>No leads matching your filters</td></tr>
                 )}
                 {filtered.slice(0, visibleCount).map(lead => (
                   <tr key={lead.id}>
@@ -840,22 +838,6 @@ export default function Leads() {
                       </div>
                     </td>
                     <td>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 96 }}>
-                        <input className="table-inline-input"
-                          key={lead.id + '-dm-' + lead.dispatchMethod}
-                          defaultValue={lead.dispatchMethod || ''} placeholder="Courier"
-                          onBlur={e => { if (e.target.value !== (lead.dispatchMethod || '')) updateLead(lead.id, { dispatchMethod: e.target.value }); }} />
-                        <input className="table-inline-input"
-                          key={lead.id + '-tid-' + lead.trackingId}
-                          defaultValue={lead.trackingId || ''} placeholder="AWB #" style={{ fontFamily: 'monospace' }}
-                          onBlur={e => { if (e.target.value !== (lead.trackingId || '')) updateLead(lead.id, { trackingId: e.target.value }); }} />
-                        <input type="date" className="table-inline-input"
-                          key={lead.id + '-dd-' + lead.dispatchDate}
-                          defaultValue={lead.dispatchDate || ''} title="Dispatch Date" style={{ fontSize: '0.68rem' }}
-                          onChange={e => updateLead(lead.id, { dispatchDate: e.target.value })} />
-                      </div>
-                    </td>
-                    <td>
                       <div style={{ minWidth: 122 }}>
                         {(() => {
                           const simpleStatus = DATA_CONFIG.getSimpleStatusLabel(lead.status);
@@ -919,12 +901,7 @@ export default function Leads() {
                           style={{ border: 'none', padding: '0.35rem 0', background: 'transparent', fontWeight: 700, textAlign: 'right' }} />
                       </div>
                     </td>
-                    <td style={{ minWidth: 110 }}>
-                      <input type="date" className="table-inline-input" value={lead.followUpDate || ''}
-                        onChange={e => updateLead(lead.id, { followUpDate: e.target.value })}
-                        style={{ fontSize: '0.75rem', color: lead.followUpDate && lead.followUpDate < getLocalYmd() ? '#ef4444' : undefined, fontWeight: 600 }} />
-                    </td>
-                    <td style={{ minWidth: 110, maxWidth: 175 }}>
+                    <td style={{ minWidth: 130, maxWidth: 220 }}>
                       <input className="table-inline-input"
                         key={lead.id + '-rem-' + (lead.remarks || '').slice(0,10)}
                         defaultValue={stripHtmlTags(lead.remarks) || ''}

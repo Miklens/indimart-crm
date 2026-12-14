@@ -17,9 +17,9 @@ import {
   fsSetCustomer, fsDeleteCustomer, fsListenCustomers,
   fsSetCustomerNote, fsDeleteCustomerNote, fsListenCustomerNotes,
   fsSetInvoice, fsBatchSetInvoices, fsDeleteInvoice, fsListenInvoices,
-  fsSetProduct, fsDeleteProduct, fsGetProducts,
-  fsSetTemplate, fsDeleteTemplate, fsGetTemplates,
-  fsGetSettings, fsSetSettings, fsGetMaxInvoiceNumber,
+  fsSetProduct, fsDeleteProduct, fsListenProducts,
+  fsSetTemplate, fsDeleteTemplate, fsListenTemplates,
+  fsSetSettings, fsListenSettings, fsGetMaxInvoiceNumber,
   fsSetMeta, fsListenMeta, fsMigrateAll,
 } from '../services/firestoreService';
 import { scheduleGsBackup, flushGsBackupNow, gsTestConnection, gsSyncAll, gsSyncFirebaseConfig, gsTriggerGmailSync } from '../services/gsBackupService';
@@ -232,9 +232,15 @@ export function AppProvider({ children, authUser }) {
   const unsubCustomerNotesRef = useRef(null);
   const unsubInvoicesRef = useRef(null);
   const unsubMetaRef = useRef(null);
+  const unsubProductsRef = useRef(null);
+  const unsubTemplatesRef = useRef(null);
+  const unsubSettingsRef = useRef(null);
+  const metaLastInvoiceNumRef = useRef(0);
   const gmailSyncInFlightRef = useRef(false);
   const gmailSyncPromiseRef = useRef(null);
-  const lastGmailAttemptRef = useRef(0);
+  const lastGmailAttemptRef = useRef((() => {
+    try { return Number(sessionStorage.getItem('indimart_last_gmail_sync_ts')) || 0; } catch { return 0; }
+  })());
   const bannerTimerRef = useRef(null);
   const gsUrlRef = useRef(gsUrl);
   const gsApiSecretRef = useRef(gsApiSecret);
@@ -380,6 +386,9 @@ export function AppProvider({ children, authUser }) {
 
     // Meta listener (keeps Google Apps Script URL, API secret & auto-sync preferences synced via Firebase across all devices)
     unsubMetaRef.current = fsListenMeta((meta) => {
+      if (meta && Number.isFinite(Number(meta.lastInvoiceNumber))) {
+        metaLastInvoiceNumRef.current = Math.max(metaLastInvoiceNumRef.current, Number(meta.lastInvoiceNumber));
+      }
       if (meta && typeof meta.gsUrl === 'string' && isValidAppsScriptUrl(meta.gsUrl)) {
         if (meta.gsUrl !== gsUrlRef.current) {
           setGsUrl(meta.gsUrl);
@@ -395,13 +404,37 @@ export function AppProvider({ children, authUser }) {
       }
     });
 
-    // One-time fetch for products, templates, settings
-    Promise.all([fsGetProducts(), fsGetTemplates(), fsGetSettings()]).then(([prods, tmpls, sett]) => {
-      if (prods?.length) setProducts(prods);
-      if (tmpls?.length) setMessageTemplates(tmpls);
-      if (sett) setCompanySettings(s => ({ ...s, ...sett }));
-    }).catch(e => console.warn('Firebase initial fetch:', e))
-      .finally(() => setCatalogLoaded(true));
+    // Cached real-time listeners for products, templates & settings (avoids eager getDocs reads on every reload/unlock)
+    let gotProds = false;
+    let gotTmpls = false;
+    let gotSett = false;
+    const checkCatalogReady = () => {
+      if (gotProds && gotTmpls && gotSett) setCatalogLoaded(true);
+    };
+    unsubProductsRef.current = fsListenProducts(
+      (prods) => {
+        if (prods?.length) setProducts(prods);
+        gotProds = true;
+        checkCatalogReady();
+      },
+      () => { gotProds = true; checkCatalogReady(); }
+    );
+    unsubTemplatesRef.current = fsListenTemplates(
+      (tmpls) => {
+        if (tmpls?.length) setMessageTemplates(tmpls);
+        gotTmpls = true;
+        checkCatalogReady();
+      },
+      () => { gotTmpls = true; checkCatalogReady(); }
+    );
+    unsubSettingsRef.current = fsListenSettings(
+      (sett) => {
+        if (sett) setCompanySettings(s => ({ ...s, ...sett }));
+        gotSett = true;
+        checkCatalogReady();
+      },
+      () => { gotSett = true; checkCatalogReady(); }
+    );
 
     return () => {
       unsubLeadsRef.current?.();
@@ -409,6 +442,9 @@ export function AppProvider({ children, authUser }) {
       unsubCustomerNotesRef.current?.();
       unsubInvoicesRef.current?.();
       unsubMetaRef.current?.();
+      unsubProductsRef.current?.();
+      unsubTemplatesRef.current?.();
+      unsubSettingsRef.current?.();
     };
   }, [fbEnabled, authUser]); // eslint-disable-line
 
@@ -1633,6 +1669,7 @@ export function AppProvider({ children, authUser }) {
 
     gmailSyncInFlightRef.current = true;
     lastGmailAttemptRef.current = now;
+    try { sessionStorage.setItem('indimart_last_gmail_sync_ts', String(now)); } catch { /* ignore */ }
     setGmailSyncing(true);
     if (force && !silent) {
       showBanner('📧 Checking Gmail for new leads...', 'info');
@@ -1731,9 +1768,17 @@ export function AppProvider({ children, authUser }) {
       }
       return `IN${nextNumber}`;
     };
+    const localMax = (invoiceHistory || []).reduce((acc, inv) => {
+      const m = String(inv?.invoiceNumber || '').match(/(\d+)$/);
+      const n = m ? parseInt(m[1], 10) : 0;
+      return n > acc ? n : acc;
+    }, 100);
     if (fbEnabled) {
+      if (metaLastInvoiceNumRef.current > 100) {
+        return buildNumber(Math.max(metaLastInvoiceNumRef.current, localMax));
+      }
       try {
-        const maxNum = await fsGetMaxInvoiceNumber();
+        const maxNum = await fsGetMaxInvoiceNumber(localMax);
         return buildNumber(maxNum);
       } catch (e) {
         console.warn('fsGetMaxInvoiceNumber failed, falling back to local state:', e);
@@ -1908,23 +1953,27 @@ export function AppProvider({ children, authUser }) {
       .catch(() => {});
   }, [gsUrl, gsApiSecret, fbEnabled, companySettings.mobile]);
 
-  // ── Auto-sync Gmail leads on app open, tab focus/resume & 3-min interval ──
+  // ── Auto-sync Gmail leads on app open (cooldown-gated), tab focus & 10-min interval ──
   useEffect(() => {
     if (!gsUrl || !fbEnabled || !authUser) return;
 
-    // Immediate check on app open / once gsUrl arrives from Firebase
+    const GMAIL_AUTO_COOLDOWN_MS = 5 * 60 * 1000;
+    const GMAIL_POLL_INTERVAL_MS = 10 * 60 * 1000;
+
+    // Only run boot sync if not synced in the last 5 minutes (prevents F5/unlock read bursts)
     const bootTimer = setTimeout(() => {
-      syncGmailLeadsNow({ silent: true });
-    }, 1200);
+      if (Date.now() - lastGmailAttemptRef.current >= GMAIL_AUTO_COOLDOWN_MS) {
+        syncGmailLeadsNow({ silent: true });
+      }
+    }, 1500);
 
     // Check when returning to tab, resuming mobile PWA, or regaining network connectivity
     let resumeTimer = null;
     const handleVisibilityOrFocus = () => {
       if (document.visibilityState === 'visible') {
         if (resumeTimer) clearTimeout(resumeTimer);
-        // Short 700ms settle delay gives mobile radios/DNS time to wake up after app resume
         resumeTimer = setTimeout(() => {
-          if (Date.now() - lastGmailAttemptRef.current >= 90000) {
+          if (Date.now() - lastGmailAttemptRef.current >= GMAIL_AUTO_COOLDOWN_MS) {
             syncGmailLeadsNow({ silent: true });
           }
         }, 700);
@@ -1933,19 +1982,21 @@ export function AppProvider({ children, authUser }) {
     const handleOnline = () => {
       if (resumeTimer) clearTimeout(resumeTimer);
       resumeTimer = setTimeout(() => {
-        syncGmailLeadsNow({ silent: true });
+        if (Date.now() - lastGmailAttemptRef.current >= GMAIL_AUTO_COOLDOWN_MS) {
+          syncGmailLeadsNow({ silent: true });
+        }
       }, 1000);
     };
     document.addEventListener('visibilitychange', handleVisibilityOrFocus);
     window.addEventListener('focus', handleVisibilityOrFocus);
     window.addEventListener('online', handleOnline);
 
-    // Keep fresh every 3 minutes while app stays open & visible
+    // Background foreground poll every 10 minutes while visible (Apps Script trigger handles 5-min server-side checks)
     const pollInterval = setInterval(() => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible' && Date.now() - lastGmailAttemptRef.current >= GMAIL_AUTO_COOLDOWN_MS) {
         syncGmailLeadsNow({ silent: true });
       }
-    }, 3 * 60 * 1000);
+    }, GMAIL_POLL_INTERVAL_MS);
 
     return () => {
       clearTimeout(bootTimer);

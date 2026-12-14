@@ -1,5 +1,8 @@
 import { initializeApp, getApps, deleteApp } from 'firebase/app';
-import { initializeFirestore, getFirestore, memoryLocalCache } from 'firebase/firestore';
+import {
+  initializeFirestore, getFirestore, persistentLocalCache,
+  persistentMultipleTabManager, memoryLocalCache,
+} from 'firebase/firestore';
 import {
   getAuth, initializeAuth, indexedDBLocalPersistence, browserLocalPersistence,
   signInWithEmailAndPassword, signOut as fbSignOut,
@@ -72,12 +75,23 @@ let _app = null;
 let _db = null;
 let _auth = null;
 
-function initFirestoreMemoryOnly(app) {
+function initFirestoreWithCache(app) {
+  // Multi-tab persistent IndexedDB cache shares Watch streams across tabs and resumes deltas
+  // across reloads without re-reading unchanged collections (cleared explicitly on Sign Out).
   try {
-    // Explicitly enforce memoryLocalCache() so NO Firestore documents are ever cached in IndexedDB on disk
-    return initializeFirestore(app, { localCache: memoryLocalCache() });
+    return initializeFirestore(app, {
+      localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+    });
   } catch {
-    return getFirestore(app);
+    try {
+      return initializeFirestore(app, { localCache: persistentLocalCache() });
+    } catch {
+      try {
+        return initializeFirestore(app, { localCache: memoryLocalCache() });
+      } catch {
+        return getFirestore(app);
+      }
+    }
   }
 }
 
@@ -106,7 +120,7 @@ export function getDb() {
   if (_db) return _db;
   const app = getFirebaseApp();
   if (!app) return null;
-  _db = initFirestoreMemoryOnly(app);
+  _db = initFirestoreWithCache(app);
   return _db;
 }
 
@@ -123,7 +137,7 @@ export async function reinitFirebase(config) {
   saveFirebaseConfig(config);
   _app = initializeApp(config);
   _auth = initSessionAuth(_app);
-  _db = initFirestoreMemoryOnly(_app);
+  _db = initFirestoreWithCache(_app);
   return _db;
 }
 

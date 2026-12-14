@@ -1210,8 +1210,8 @@ function handleBookmarkletSyncLeads_(body) {
 
   const results = [];
   try {
-    // Load live Firestore + Sheet leads so stale bookmarklets NEVER create duplicates (e.g. IM568 + IM569)
-    const existingState = loadExistingLeadsState_(ss, cfg, authHeaders);
+    // Load live recent/matching Firestore + Sheet leads so stale bookmarklets NEVER create duplicates (e.g. IM568 + IM569)
+    const existingState = loadExistingLeadsState_(ss, cfg, authHeaders, items);
     const existingLeads = existingState.leads || [];
     const existingById = {};
     existingLeads.forEach(ex => { if (ex && ex.id) existingById[ex.id] = ex; });
@@ -1924,23 +1924,25 @@ function syncIndiaMartGmailLeads(fallbackIdToken) {
     }
 
     const catalogProducts = getSheetData(ss, SHEET_NAMES.PRODUCTS);
-    const existingState = loadExistingLeadsState_(ss, cfg, authHeaders);
-    const existingLeads = existingState.leads;
-    let nextIdNum = existingState.nextIdNum;
 
     let scanned = 0;
     let synced = 0;
     let enriched = 0;
     let skipped = 0;
     let errors = 0;
-    let firstError = existingState.firestoreError || '';
+    let firstError = '';
     const details = [];
+
+    // Phase 1: Parse ONLY unprocessed messages first (0 Firestore reads if 0 new emails)
+    const candidateEntries = [];
+    const threadStates = [];
 
     for (let t = 0; t < threads.length; t++) {
       const thread = threads[t];
       const messages = thread.getMessages();
-      let threadHasWriteError = false;
       const alreadyLabeled = thread.getLabels().some(l => l.getName() === GMAIL_SYNC_LABEL);
+      const tState = { thread: thread, alreadyLabeled: alreadyLabeled, hasWriteError: false };
+      threadStates.push(tState);
 
       for (let m = 0; m < messages.length; m++) {
         const message = messages[m];
@@ -1969,75 +1971,138 @@ function syncIndiaMartGmailLeads(fallbackIdToken) {
           continue;
         }
 
-        const dupLead = findDuplicateLead_(existingLeads, parsed.lead);
-        if (dupLead) {
-          // Enrich placeholder fields if Gmail email has real buyer details missing on existing lead
-          const enrichRes = enrichExistingLeadOnDup_(cfg, dupLead, parsed.lead, authHeaders);
-          if (enrichRes) {
-            enriched++;
-          } else {
-            skipped++;
-          }
-          if (!processedState.set[msgId]) {
-            processedState.set[msgId] = true;
-            processedState.list.push(msgId);
-            processedListChanged = true;
-          }
-          logAction(enrichRes ? 'ENRICHED' : 'SKIPPED', dupLead.id || 'duplicate', '', (enrichRes ? 'Enriched & repaired ' : 'Duplicate lead ') + '(' + parsed.lead.contact + ' / ' + parsed.lead.product + ')');
-          details.push({ status: enrichRes ? 'ENRICHED' : 'SKIPPED', reason: (enrichRes ? 'Repaired ' : 'Duplicate of ') + (dupLead.id || 'existing lead'), contact: parsed.lead.contact });
-          continue;
-        }
-
-        let docId = 'IM' + String(nextIdNum++).padStart(3, '0');
-        let leadPayload = Object.assign({}, parsed.lead, { id: docId });
-
-        let fsRes = pushLeadToFirestore_(cfg, leadPayload, authHeaders, null, true);
-        let retries = 0;
-        while (!fsRes.ok && (fsRes.code === 400 || fsRes.code === 409 || fsRes.code === 412) && retries < 15) {
-          retries++;
-          docId = 'IM' + String(nextIdNum++).padStart(3, '0');
-          leadPayload = Object.assign({}, parsed.lead, { id: docId });
-          fsRes = pushLeadToFirestore_(cfg, leadPayload, authHeaders, null, true);
-        }
-        if (!fsRes.ok) {
-          errors++;
-          threadHasWriteError = true;
-          const errDetail = (fsRes.code === 401 || fsRes.code === 403)
-            ? 'Firestore HTTP ' + fsRes.code + ' (Permission denied — run configureFirestoreAuthUser in Apps Script)'
-            : 'Firestore HTTP ' + fsRes.code;
-          if (!firstError) firstError = errDetail;
-          logAction('ERROR', docId, '', 'Firestore PATCH failed (' + fsRes.code + '): ' + fsRes.body);
-          details.push({ status: 'ERROR', docId: docId, error: errDetail });
-          continue;
-        }
-
-        appendLeadToSheet_(ss, leadPayload);
-        existingLeads.push({
-          id: leadPayload.id,
-          customerName: leadPayload.customerName,
-          date: leadPayload.date,
-          contact: normalizeContactAny_(leadPayload.contact) || leadPayload.contact,
-          product: leadPayload.product,
-          status: leadPayload.status,
-          city: leadPayload.city,
-          state: leadPayload.state,
-          orderValue: leadPayload.orderValue,
-          remarks: leadPayload.remarks,
-          timestamp: leadPayload.timestamp
+        candidateEntries.push({
+          tState: tState,
+          msgId: msgId,
+          parsed: parsed
         });
+      }
+    }
 
-        processedState.set[msgId] = true;
-        processedState.list.push(msgId);
-        processedListChanged = true;
+    // Early zero-read exit: all recent threads were already processed or skipped
+    if (candidateEntries.length === 0) {
+      for (let tsIdx = 0; tsIdx < threadStates.length; tsIdx++) {
+        if (!threadStates[tsIdx].alreadyLabeled) {
+          threadStates[tsIdx].thread.addLabel(label);
+        }
+      }
+      if (processedListChanged) {
+        saveProcessedGmailMsgIds_(processedState.list);
+      }
+      if (parserUpgradeNeeded) {
+        props.setProperty('GMAIL_PARSER_VERSION', '4');
+      }
+      return {
+        success: true,
+        scanned: scanned,
+        synced: 0,
+        enriched: 0,
+        skipped: skipped,
+        errors: 0,
+        details: details
+      };
+    }
 
-        synced++;
-        logAction('GMAIL_SYNC', docId, '', 'Synced ' + leadPayload.customerName + ' (' + leadPayload.contact + ') - ' + leadPayload.product);
-        details.push({ status: 'SYNCED', docId: docId, customerName: leadPayload.customerName, contact: leadPayload.contact, product: leadPayload.product });
+    // Phase 2: Only hit Firestore when 1+ genuinely new lead emails need deduplication/saving
+    const existingState = loadExistingLeadsState_(
+      ss,
+      cfg,
+      authHeaders,
+      candidateEntries.map(c => c.parsed.lead)
+    );
+    const existingLeads = existingState.leads;
+    let nextIdNum = existingState.nextIdNum;
+    let highestCreatedNum = 0;
+    firstError = existingState.firestoreError || '';
+
+    for (let cIdx = 0; cIdx < candidateEntries.length; cIdx++) {
+      const entry = candidateEntries[cIdx];
+      const tState = entry.tState;
+      const msgId = entry.msgId;
+      const parsed = entry.parsed;
+
+      const dupLead = findDuplicateLead_(existingLeads, parsed.lead);
+      if (dupLead) {
+        // Enrich placeholder fields if Gmail email has real buyer details missing on existing lead
+        const enrichRes = enrichExistingLeadOnDup_(cfg, dupLead, parsed.lead, authHeaders);
+        if (enrichRes) {
+          enriched++;
+        } else {
+          skipped++;
+        }
+        if (!processedState.set[msgId]) {
+          processedState.set[msgId] = true;
+          processedState.list.push(msgId);
+          processedListChanged = true;
+        }
+        logAction(enrichRes ? 'ENRICHED' : 'SKIPPED', dupLead.id || 'duplicate', '', (enrichRes ? 'Enriched & repaired ' : 'Duplicate lead ') + '(' + parsed.lead.contact + ' / ' + parsed.lead.product + ')');
+        details.push({ status: enrichRes ? 'ENRICHED' : 'SKIPPED', reason: (enrichRes ? 'Repaired ' : 'Duplicate of ') + (dupLead.id || 'existing lead'), contact: parsed.lead.contact });
+        continue;
       }
 
-      // Only label the thread if all lead writes succeeded so failed writes retry automatically
-      if (!threadHasWriteError && !alreadyLabeled) {
-        thread.addLabel(label);
+      let allocatedNum = nextIdNum++;
+      let docId = 'IM' + String(allocatedNum).padStart(3, '0');
+      let leadPayload = Object.assign({}, parsed.lead, { id: docId });
+
+      let fsRes = pushLeadToFirestore_(cfg, leadPayload, authHeaders, null, true);
+      let retries = 0;
+      while (!fsRes.ok && (fsRes.code === 400 || fsRes.code === 409 || fsRes.code === 412) && retries < 15) {
+        retries++;
+        allocatedNum = nextIdNum++;
+        docId = 'IM' + String(allocatedNum).padStart(3, '0');
+        leadPayload = Object.assign({}, parsed.lead, { id: docId });
+        fsRes = pushLeadToFirestore_(cfg, leadPayload, authHeaders, null, true);
+      }
+      if (!fsRes.ok) {
+        errors++;
+        tState.hasWriteError = true;
+        const errDetail = (fsRes.code === 401 || fsRes.code === 403)
+          ? 'Firestore HTTP ' + fsRes.code + ' (Permission denied — run configureFirestoreAuthUser in Apps Script)'
+          : 'Firestore HTTP ' + fsRes.code;
+        if (!firstError) firstError = errDetail;
+        logAction('ERROR', docId, '', 'Firestore PATCH failed (' + fsRes.code + '): ' + fsRes.body);
+        details.push({ status: 'ERROR', docId: docId, error: errDetail });
+        continue;
+      }
+
+      if (allocatedNum > highestCreatedNum) {
+        highestCreatedNum = allocatedNum;
+      }
+
+      appendLeadToSheet_(ss, leadPayload);
+      existingLeads.push({
+        id: leadPayload.id,
+        customerName: leadPayload.customerName,
+        date: leadPayload.date,
+        contact: normalizeContactAny_(leadPayload.contact) || leadPayload.contact,
+        product: leadPayload.product,
+        status: leadPayload.status,
+        city: leadPayload.city,
+        state: leadPayload.state,
+        orderValue: leadPayload.orderValue,
+        remarks: leadPayload.remarks,
+        timestamp: leadPayload.timestamp
+      });
+
+      processedState.set[msgId] = true;
+      processedState.list.push(msgId);
+      processedListChanged = true;
+
+      synced++;
+      logAction('GMAIL_SYNC', docId, '', 'Synced ' + leadPayload.customerName + ' (' + leadPayload.contact + ') - ' + leadPayload.product);
+      details.push({ status: 'SYNCED', docId: docId, customerName: leadPayload.customerName, contact: leadPayload.contact, product: leadPayload.product });
+    }
+
+    // Keep meta/app.lastLeadNumber synced so future runs know the exact counter in 1 read
+    if (highestCreatedNum > 0) {
+      updateMetaLastLeadNumber_(cfg, highestCreatedNum, authHeaders);
+    }
+
+    // Only label threads if all lead writes in that thread succeeded so failed writes retry automatically
+    for (let tsIdx = 0; tsIdx < threadStates.length; tsIdx++) {
+      const ts = threadStates[tsIdx];
+      if (!ts.hasWriteError && !ts.alreadyLabeled) {
+        ts.thread.addLabel(label);
       }
     }
 
@@ -2566,11 +2631,61 @@ function matchCatalogProduct_(productName, catalogProducts) {
   return matched;
 }
 
+function runFirestoreStructuredQuery_(cfg, headers, structuredQuery) {
+  let url = 'https://firestore.googleapis.com/v1/projects/' + encodeURIComponent(cfg.projectId) +
+    '/databases/(default)/documents:runQuery';
+  if (cfg.apiKey) url += '?key=' + encodeURIComponent(cfg.apiKey);
+
+  const res = UrlFetchApp.fetch(url, {
+    method: 'post',
+    contentType: 'application/json',
+    headers: headers,
+    payload: JSON.stringify({ structuredQuery: structuredQuery }),
+    muteHttpExceptions: true
+  });
+  const code = res.getResponseCode();
+  if (code < 200 || code >= 300) {
+    return { ok: false, code: code, docs: [] };
+  }
+  const rows = JSON.parse(res.getContentText() || '[]');
+  const docs = [];
+  if (Array.isArray(rows)) {
+    for (let i = 0; i < rows.length; i++) {
+      if (rows[i] && rows[i].document && rows[i].document.fields) {
+        docs.push(rows[i].document);
+      }
+    }
+  }
+  return { ok: true, code: code, docs: docs };
+}
+
+function updateMetaLastLeadNumber_(cfg, lastLeadNumber, authHeaders) {
+  try {
+    const headers = authHeaders || getFirestoreAuthHeaders_(cfg);
+    let url = 'https://firestore.googleapis.com/v1/projects/' + encodeURIComponent(cfg.projectId) +
+      '/databases/(default)/documents/meta/app?updateMask.fieldPaths=lastLeadNumber';
+    if (cfg.apiKey) url += '&key=' + encodeURIComponent(cfg.apiKey);
+    UrlFetchApp.fetch(url, {
+      method: 'patch',
+      contentType: 'application/json',
+      headers: headers,
+      payload: JSON.stringify({
+        name: 'projects/' + cfg.projectId + '/databases/(default)/documents/meta/app',
+        fields: { lastLeadNumber: { integerValue: String(lastLeadNumber) } }
+      }),
+      muteHttpExceptions: true
+    });
+  } catch (e) {
+    Logger.log('updateMetaLastLeadNumber_ skipped: ' + e.message);
+  }
+}
+
 /**
- * Load existing leads from Firestore REST API (primary) and Leads sheet (fallback/merge)
- * to support duplicate detection and collision-free IM<number> ID generation.
+ * Load existing leads from Leads sheet + targeted Firestore REST queries
+ * (meta/app counter + recent 35 days + exact phone lookups when incomingCandidates are passed)
+ * to support duplicate detection and collision-free IM<number> ID generation without full-collection scans.
  */
-function loadExistingLeadsState_(ss, cfg, authHeaders) {
+function loadExistingLeadsState_(ss, cfg, authHeaders, incomingCandidates) {
   const byId = {};
   let nextIdNum = 1;
   let firestoreError = '';
@@ -2598,7 +2713,27 @@ function loadExistingLeadsState_(ss, cfg, authHeaders) {
     return 0;
   };
 
-  // 1. Read from Leads sheet first
+  const mapFirestoreDoc = (doc) => {
+    const fields = doc.fields || {};
+    const docId = (fields.id && fields.id.stringValue) || doc.name.split('/').pop();
+    const docDate = (fields.date && fields.date.stringValue) || '';
+    trackId(docId);
+    byId[docId] = {
+      id: docId,
+      customerName: (fields.customerName && fields.customerName.stringValue) || '',
+      date: docDate,
+      contact: normalizeContactAny_(fields.contact && fields.contact.stringValue) || (fields.contact && fields.contact.stringValue) || '',
+      product: (fields.product && fields.product.stringValue) || '',
+      status: (fields.status && fields.status.stringValue) || 'New Enquiry',
+      city: (fields.city && fields.city.stringValue) || '',
+      state: (fields.state && fields.state.stringValue) || '',
+      orderValue: Number((fields.orderValue && (fields.orderValue.doubleValue !== undefined ? fields.orderValue.doubleValue : fields.orderValue.integerValue)) || 0),
+      remarks: (fields.remarks && fields.remarks.stringValue) || '',
+      timestamp: parseLeadTs(fields.timestamp && (fields.timestamp.doubleValue || fields.timestamp.integerValue), docDate)
+    };
+  };
+
+  // 1. Read from Leads sheet first (0 Firestore reads)
   const sheetLeads = getSheetData(ss, SHEET_NAMES.LEADS);
   sheetLeads.forEach(l => {
     if (!l || !l.id) return;
@@ -2618,7 +2753,91 @@ function loadExistingLeadsState_(ss, cfg, authHeaders) {
     };
   });
 
-  // 2. Read from Firestore REST API (source of truth)
+  // 2. Targeted low-read Firestore queries when candidates are provided
+  if (Array.isArray(incomingCandidates) && incomingCandidates.length > 0) {
+    try {
+      // 2a. Single read on meta/app for accurate lastLeadNumber sequence
+      let metaUrl = 'https://firestore.googleapis.com/v1/projects/' + encodeURIComponent(cfg.projectId) +
+        '/databases/(default)/documents/meta/app';
+      if (cfg.apiKey) metaUrl += '?key=' + encodeURIComponent(cfg.apiKey);
+      const metaRes = UrlFetchApp.fetch(metaUrl, { method: 'get', headers: headers, muteHttpExceptions: true });
+      const metaCode = metaRes.getResponseCode();
+      if (metaCode >= 200 && metaCode < 300) {
+        const metaJson = JSON.parse(metaRes.getContentText() || '{}');
+        const mf = metaJson.fields || {};
+        const lastNum = Number((mf.lastLeadNumber && (mf.lastLeadNumber.integerValue || mf.lastLeadNumber.doubleValue)) || 0);
+        if (lastNum >= nextIdNum) nextIdNum = lastNum + 1;
+      } else if (metaCode === 401 || metaCode === 403) {
+        firestoreError = 'Firestore read HTTP ' + metaCode + ' (Permission denied — run configureFirestoreAuthUser in Apps Script)';
+      }
+
+      if (!firestoreError) {
+        // 2b. Recent 35 days only (covers 72h / 14d / 30d dedup windows with ~15-50 reads instead of 500+)
+        const cutoffMs = Date.now() - (35 * 24 * 60 * 60 * 1000);
+        const recentRes = runFirestoreStructuredQuery_(cfg, headers, {
+          from: [{ collectionId: 'leads' }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath: 'timestamp' },
+              op: 'GREATER_THAN_OR_EQUAL',
+              value: { doubleValue: cutoffMs }
+            }
+          },
+          orderBy: [{ field: { fieldPath: 'timestamp' }, direction: 'DESCENDING' }],
+          limit: 80
+        });
+        if (recentRes.ok) {
+          recentRes.docs.forEach(mapFirestoreDoc);
+
+          // 2c. Exact contact lookup for any candidate phone not already present in recent docs
+          const seenContacts = {};
+          Object.keys(byId).forEach(k => {
+            const c = normalizeContactAny_(byId[k].contact);
+            if (c) seenContacts[c] = true;
+          });
+          const lookupPhones = [];
+          const lookupSet = {};
+          incomingCandidates.forEach(cand => {
+            const p = normalizeContactAny_(cand && cand.contact);
+            if (p && !seenContacts[p] && !lookupSet[p] && lookupPhones.length < 10) {
+              lookupSet[p] = true;
+              lookupPhones.push(p);
+            }
+          });
+          for (let li = 0; li < lookupPhones.length; li++) {
+            const qRes = runFirestoreStructuredQuery_(cfg, headers, {
+              from: [{ collectionId: 'leads' }],
+              where: {
+                fieldFilter: {
+                  field: { fieldPath: 'contact' },
+                  op: 'EQUAL',
+                  value: { stringValue: lookupPhones[li] }
+                }
+              },
+              limit: 5
+            });
+            if (qRes.ok) qRes.docs.forEach(mapFirestoreDoc);
+          }
+        } else {
+          firestoreError = (recentRes.code === 401 || recentRes.code === 403)
+            ? 'Firestore read HTTP ' + recentRes.code + ' (Permission denied — run configureFirestoreAuthUser in Apps Script)'
+            : 'Firestore read HTTP ' + recentRes.code;
+          Logger.log('loadExistingLeadsState_ query error: ' + firestoreError);
+        }
+      }
+    } catch (e) {
+      firestoreError = e.message;
+      Logger.log('Firestore targeted lead query fallback to sheet only: ' + e.message);
+    }
+
+    return {
+      leads: Object.keys(byId).map(k => byId[k]),
+      nextIdNum: nextIdNum,
+      firestoreError: firestoreError
+    };
+  }
+
+  // 3. Full collection scan only when explicitly called without candidate filtering
   try {
     let pageToken = '';
     let pages = 0;
@@ -2639,26 +2858,7 @@ function loadExistingLeadsState_(ss, cfg, authHeaders) {
       }
 
       const json = JSON.parse(res.getContentText() || '{}');
-      const docs = json.documents || [];
-      docs.forEach(doc => {
-        const fields = doc.fields || {};
-        const docId = (fields.id && fields.id.stringValue) || doc.name.split('/').pop();
-        const docDate = (fields.date && fields.date.stringValue) || '';
-        trackId(docId);
-        byId[docId] = {
-          id: docId,
-          customerName: (fields.customerName && fields.customerName.stringValue) || '',
-          date: docDate,
-          contact: normalizeContactAny_(fields.contact && fields.contact.stringValue) || (fields.contact && fields.contact.stringValue) || '',
-          product: (fields.product && fields.product.stringValue) || '',
-          status: (fields.status && fields.status.stringValue) || 'New Enquiry',
-          city: (fields.city && fields.city.stringValue) || '',
-          state: (fields.state && fields.state.stringValue) || '',
-          orderValue: Number((fields.orderValue && (fields.orderValue.doubleValue !== undefined ? fields.orderValue.doubleValue : fields.orderValue.integerValue)) || 0),
-          remarks: (fields.remarks && fields.remarks.stringValue) || '',
-          timestamp: parseLeadTs(fields.timestamp && (fields.timestamp.doubleValue || fields.timestamp.integerValue), docDate)
-        };
-      });
+      (json.documents || []).forEach(mapFirestoreDoc);
       pageToken = json.nextPageToken || '';
       pages++;
     } while (pageToken && pages < 50);

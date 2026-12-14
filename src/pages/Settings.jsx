@@ -9,6 +9,7 @@ import { isValidAppsScriptUrl } from '../utils/security';
 import { downloadBlobFile, exportExecutiveExcel } from '../utils/exportReports';
 import { getLocalYmd } from '../utils/dataConfig';
 import firestoreRulesRaw from '../../firestore.rules?raw';
+import appsScriptRaw from '../../google-apps-script.js?raw';
 
 export default function Settings() {
   const { companySettings, saveSettings, gsUrl, saveGsUrl, gsApiSecret, saveGsApiSecret, autoSyncEnabled, lastGsBackup, toggleAutoSync, testConnection, pushToSheets, clearLocalCache, isSyncing, showBanner, leads, customers, customerNotes, invoiceHistory, products, importCompleteData, messageTemplates, gmailSyncing, lastGmailSync, syncGmailLeadsNow } = useApp();
@@ -771,7 +772,7 @@ export default function Settings() {
             </button>
           </div>
           <p style={{ margin: '0 0 1rem', fontSize: '0.78rem', color: 'var(--text-dim)', lineHeight: 1.45 }}>
-            Automatically syncs IndiaMART Gmail alerts whenever you open/return to the app, every 3 minutes in foreground, via the quick <strong>Gmail Sync</strong> button near Theme Mode, and every 5 minutes in Google Apps Script background.
+            Automatically syncs IndiaMART Gmail alerts on app open (cooldown-gated), every 10 minutes in foreground, via the quick <strong>Gmail Sync</strong> button near Theme Mode, and every 5 minutes in Google Apps Script background (zero Firestore reads when no new emails arrive).
           </p>
 
           <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
@@ -816,7 +817,23 @@ export default function Settings() {
 
           {showGmailSetup && (
             <div style={{ marginTop: '1rem', background: 'rgba(0,0,0,0.18)', padding: '1rem', borderRadius: '0.5rem', border: '1px solid var(--glass-border)' }}>
-              <h4 style={{ margin: '0 0 0.5rem 0', fontSize: '0.82rem', color: '#10b981' }}>One-time Apps Script Setup:</h4>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.6rem' }}>
+                <h4 style={{ margin: 0, fontSize: '0.82rem', color: '#10b981' }}>One-time Apps Script Setup (Low-Read Optimized):</h4>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  style={{ fontSize: '0.73rem', padding: '0.28rem 0.7rem', minHeight: 28 }}
+                  onClick={() => {
+                    if (navigator.clipboard?.writeText) {
+                      navigator.clipboard.writeText(appsScriptRaw)
+                        .then(() => showBanner('📋 Latest google-apps-script.js copied — paste & Deploy new version in Apps Script!', 'success'))
+                        .catch(() => showBanner('⚠️ Copy failed — please copy google-apps-script.js from repo.', 'warning'));
+                    }
+                  }}
+                >
+                  Copy Updated Apps Script
+                </button>
+              </div>
               <ol style={{ fontSize: '0.76rem', color: 'var(--text-dim)', paddingLeft: '1.25rem', margin: 0, lineHeight: 1.65 }}>
                 <li>Open your Google Sheet → <strong>Extensions → Apps Script</strong>, paste the latest <code>google-apps-script.js</code>, and click <strong>Deploy → Manage deployments → Edit → New version → Deploy</strong>.</li>
                 <li>Run <code>setupSheets</code> once in Apps Script and copy <code>CRM_API_SECRET</code> from the Execution Log into the <strong>Apps Script API Secret</strong> field in the Google Sheets card above, then click <strong>Test &amp; Save</strong>.</li>

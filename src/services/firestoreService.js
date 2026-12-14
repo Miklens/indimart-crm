@@ -245,6 +245,17 @@ export async function fsGetProducts() {
   return snap.docs.map(d => ({ ...d.data(), _fsId: d.id }));
 }
 
+export function fsListenProducts(callback, onError = null) {
+  return onSnapshot(
+    col('products'),
+    snap => callback(snap.docs.map(d => ({ ...d.data(), _fsId: d.id }))),
+    err => {
+      console.warn('products listener:', err?.code || err?.message || err);
+      onError?.(err);
+    }
+  );
+}
+
 export async function fsSetProduct(product) {
   const id = product.id || product._fsId;
   if (!id) throw new Error('Product id required');
@@ -262,6 +273,17 @@ export async function fsGetTemplates() {
   return snap.docs.map(d => ({ ...d.data(), _fsId: d.id }));
 }
 
+export function fsListenTemplates(callback, onError = null) {
+  return onSnapshot(
+    col('templates'),
+    snap => callback(snap.docs.map(d => ({ ...d.data(), _fsId: d.id }))),
+    err => {
+      console.warn('templates listener:', err?.code || err?.message || err);
+      onError?.(err);
+    }
+  );
+}
+
 export async function fsSetTemplate(template) {
   const id = template.id || template._fsId;
   if (!id) throw new Error('Template id required');
@@ -277,6 +299,17 @@ export async function fsDeleteTemplate(id) {
 export async function fsGetSettings() {
   const snap = await getDoc(ref('settings', 'company'));
   return snap.exists() ? snap.data() : null;
+}
+
+export function fsListenSettings(callback, onError = null) {
+  return onSnapshot(
+    ref('settings', 'company'),
+    snap => callback(snap.exists() ? snap.data() : null),
+    err => {
+      console.warn('settings listener:', err?.code || err?.message || err);
+      onError?.(err);
+    }
+  );
 }
 
 export async function fsGetMeta() {
@@ -306,15 +339,18 @@ export async function fsAllocateNextLeadId(minFallbackNum = 1) {
   return 'IM' + String(nextNum).padStart(3, '0');
 }
 
-export async function fsGetMaxInvoiceNumber() {
-  let max = 100;
+export async function fsGetMaxInvoiceNumber(localFallbackMax = 100) {
+  let max = Number.isFinite(Number(localFallbackMax)) ? Math.max(100, Number(localFallbackMax)) : 100;
   try {
     const metaSnap = await getDoc(ref('meta', 'app'));
     const cachedNum = metaSnap.exists() ? Number(metaSnap.data()?.lastInvoiceNumber) : NaN;
     if (Number.isFinite(cachedNum) && cachedNum > max) {
-      max = cachedNum;
+      return cachedNum;
     }
-    // Check only the 25 newest invoices instead of downloading the entire collection
+    if (Number.isFinite(cachedNum) && cachedNum >= 100) {
+      return max;
+    }
+    // Only backfill from newest 25 invoices if meta/app doesn't have lastInvoiceNumber yet
     const recentSnap = await getDocs(query(col('invoices'), orderBy('createdAt', 'desc'), limit(25)));
     recentSnap.docs.forEach(d => {
       const match = d.id.match(/(\d+)$/);
@@ -323,20 +359,8 @@ export async function fsGetMaxInvoiceNumber() {
         if (n > max) max = n;
       }
     });
-    if (cachedNum && max <= cachedNum) return max;
   } catch {
-    // Fall back to full scan only if indexed recent query is unavailable
-  }
-
-  if (max === 100) {
-    const snap = await getDocs(col('invoices'));
-    snap.docs.forEach(d => {
-      const match = d.id.match(/(\d+)$/);
-      if (match) {
-        const n = parseInt(match[1], 10);
-        if (n > max) max = n;
-      }
-    });
+    // Fall back safely to local max without scanning the whole collection
   }
   if (max > 100) {
     fsSetMeta({ lastInvoiceNumber: max }).catch(() => {});

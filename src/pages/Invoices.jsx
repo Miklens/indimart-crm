@@ -14,6 +14,7 @@ export default function Invoices() {
   const { openCustomer360, pendingInvoiceNo, clearPendingInvoiceNo } = useAppUI();
   const [search, setSearch] = useState('');
   const [payFilter, setPayFilter] = useState('all');
+  const [deliveryFilter, setDeliveryFilter] = useState('all');
   const [viewInvoice, setViewInvoice] = useState(null);
   const [duplicateInvoice, setDuplicateInvoice] = useState(null);
   const [viewLeadId, setViewLeadId] = useState(null);
@@ -76,11 +77,21 @@ export default function Invoices() {
     return acc;
   }, { all: 0, Pending: 0, Partial: 0, Paid: 0 }), [invoiceHistory]);
 
+  const deliveryCounts = useMemo(() => invoiceHistory.reduce((acc, inv) => {
+    const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
+    const ds = normalizeDeliveryStatus(latest.deliveryStatus ?? inv.deliveryStatus);
+    acc.all++;
+    acc[ds] = (acc[ds] || 0) + 1;
+    return acc;
+  }, { all: 0, Pending: 0, 'Material Dispatched': 0, 'Material Reached': 0 }), [invoiceHistory]);
+
   const filtered = useMemo(() => invoiceHistory
     .filter(inv => {
       const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
       const ps = latest.paymentStatus || 'Pending';
+      const ds = normalizeDeliveryStatus(latest.deliveryStatus ?? inv.deliveryStatus);
       if (payFilter !== 'all' && ps !== payFilter) return false;
+      if (deliveryFilter !== 'all' && ds !== deliveryFilter) return false;
       if (!search) return true;
       const s = search.toLowerCase();
       const name = (inv.customerName || '').toLowerCase();
@@ -88,13 +99,13 @@ export default function Invoices() {
       const city = (inv.customerCity || inv.city || '').toLowerCase();
       const leadId = (inv.leadId || '').toLowerCase();
       const itemNames = (latest.items || []).map(it => it?.name || '').join(' ').toLowerCase();
-      return inv.invoiceNumber.toLowerCase().includes(s) || name.includes(s) || contact.includes(s) || city.includes(s) || ps.toLowerCase().includes(s) || leadId.includes(s) || itemNames.includes(s);
+      return inv.invoiceNumber.toLowerCase().includes(s) || name.includes(s) || contact.includes(s) || city.includes(s) || ps.toLowerCase().includes(s) || ds.toLowerCase().includes(s) || leadId.includes(s) || itemNames.includes(s);
     })
     .sort((a, b) => {
       const nd = getInvNum(b) - getInvNum(a);
       if (nd !== 0) return nd;
       return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
-    }), [invoiceHistory, payFilter, search]);
+    }), [invoiceHistory, payFilter, deliveryFilter, search]);
 
   const handlePaymentStatus = (invNo, val) => {
     const inv = invoiceHistory.find(i => i.invoiceNumber === invNo);
@@ -129,12 +140,12 @@ export default function Invoices() {
           <div style={{ fontSize: '0.78rem', color: 'var(--text-dim)', marginTop: 2 }}>{invoiceHistory.length} invoice{invoiceHistory.length !== 1 ? 's' : ''} total</div>
         </div>
         <div style={{ display: 'flex', gap: '0.5rem' }}>
-          <button className="btn btn-secondary" onClick={() => { setSearch(''); setPayFilter('all'); setVisibleCount(50); }}><RefreshCw size={14} /> Refresh</button>
+          <button className="btn btn-secondary" onClick={() => { setSearch(''); setPayFilter('all'); setDeliveryFilter('all'); setVisibleCount(50); }}><RefreshCw size={14} /> Refresh</button>
           <button className="btn btn-secondary" onClick={exportCSV}><Download size={14} /> Export CSV</button>
         </div>
       </div>
 
-      <div className="tabs" style={{ marginBottom: '0.85rem' }}>
+      <div className="tabs" style={{ marginBottom: '0.6rem' }}>
         {[
           { id: 'all', label: 'All' },
           { id: 'Pending', label: 'Pending' },
@@ -158,6 +169,36 @@ export default function Invoices() {
                 fontWeight: 800,
               }}>
                 {payCounts[t.id]}
+              </span>
+            )}
+          </button>
+        ))}
+      </div>
+
+      <div className="tabs" style={{ marginBottom: '0.85rem' }}>
+        {[
+          { id: 'all', label: 'All Deliveries' },
+          { id: 'Pending', label: 'Pending Dispatch' },
+          { id: 'Material Dispatched', label: 'In Transit' },
+          { id: 'Material Reached', label: 'Delivered' },
+        ].map(t => (
+          <button
+            key={t.id}
+            className={`tab-btn ${deliveryFilter === t.id ? 'active' : ''}`}
+            onClick={() => { setDeliveryFilter(t.id); setVisibleCount(50); }}
+          >
+            {t.label}
+            {deliveryCounts[t.id] > 0 && (
+              <span style={{
+                marginLeft: 6,
+                background: deliveryFilter === t.id ? 'rgba(255,255,255,0.25)' : 'rgba(56,189,248,0.14)',
+                color: deliveryFilter === t.id ? '#fff' : '#38bdf8',
+                borderRadius: 999,
+                padding: '1px 6px',
+                fontSize: '0.68rem',
+                fontWeight: 800,
+              }}>
+                {deliveryCounts[t.id]}
               </span>
             )}
           </button>
@@ -319,7 +360,7 @@ export default function Invoices() {
                   <div>
                     <label style={{ display: 'block', fontSize: '0.66rem', color: 'var(--text-dim)', marginBottom: 2, fontWeight: 700 }}>DELIVERY</label>
                     <select 
-                      value={normalizeDeliveryStatus(latest.deliveryStatus)}
+                      value={normalizeDeliveryStatus(latest.deliveryStatus ?? inv.deliveryStatus)}
                       onChange={e => {
                         updateInvoiceField(inv.invoiceNumber, 'deliveryStatus', e.target.value);
                         showBanner(`Delivery status → ${e.target.value}`, 'success');
@@ -328,9 +369,9 @@ export default function Invoices() {
                         fontSize: '0.82rem',
                         padding: '0.45rem 0.6rem',
                         minHeight: 36,
-                        color: normalizeDeliveryStatus(latest.deliveryStatus) === 'Material Reached'
+                        color: normalizeDeliveryStatus(latest.deliveryStatus ?? inv.deliveryStatus) === 'Material Reached'
                           ? '#10b981'
-                          : normalizeDeliveryStatus(latest.deliveryStatus) === 'Material Dispatched'
+                          : normalizeDeliveryStatus(latest.deliveryStatus ?? inv.deliveryStatus) === 'Material Dispatched'
                             ? '#38bdf8'
                             : undefined,
                         fontWeight: 700,
@@ -480,15 +521,15 @@ export default function Invoices() {
                       </select>
                     </td>
                     <td style={{ minWidth: 126 }}>
-                      <select className="table-inline-select" value={normalizeDeliveryStatus(latest.deliveryStatus)}
+                      <select className="table-inline-select" value={normalizeDeliveryStatus(latest.deliveryStatus ?? inv.deliveryStatus)}
                         onChange={e => { updateInvoiceField(inv.invoiceNumber, 'deliveryStatus', e.target.value); showBanner('Delivery status updated', 'success'); }}
                         style={{
                           minWidth: 114,
                           paddingRight: '1.25rem',
                           fontWeight: 700,
-                          color: normalizeDeliveryStatus(latest.deliveryStatus) === 'Material Reached'
+                          color: normalizeDeliveryStatus(latest.deliveryStatus ?? inv.deliveryStatus) === 'Material Reached'
                             ? '#10b981'
-                            : normalizeDeliveryStatus(latest.deliveryStatus) === 'Material Dispatched'
+                            : normalizeDeliveryStatus(latest.deliveryStatus ?? inv.deliveryStatus) === 'Material Dispatched'
                               ? '#38bdf8'
                               : undefined,
                         }}>

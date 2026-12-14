@@ -1,6 +1,6 @@
 /* eslint-disable react-hooks/set-state-in-effect, react-refresh/only-export-components */
 import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
-import { generateInvoiceNumber, DATA_CONFIG, normalizeContact, getLeadForInvoice, getLocalYmd, normalizeDeliveryStatus } from '../utils/dataConfig';
+import { generateInvoiceNumber, DATA_CONFIG, normalizeContact, getLeadForInvoice, getLocalYmd, normalizeDeliveryStatus, getEffectiveLeadDeliveryStatus } from '../utils/dataConfig';
 import { findDuplicateLeadInList, mergeLeadEnrichment, normalizeProductKey } from '../utils/deduplication';
 import {
   getCustomerProfileId,
@@ -383,18 +383,11 @@ export function AppProvider({ children, authUser }) {
   useEffect(() => {
     if (!invoicesLoaded || !leadsLoaded) return;
 
-    // Build a map of leadId -> invoices for efficient lookup, utilizing contact-matching validation
+    // Build a map of leadId -> invoices using validated phone/lead matching (getLeadForInvoice)
     const invoicesByLeadId = {};
     (invoiceHistory || []).forEach(inv => {
-      // 1. If explicit leadId is set on invoice, use it directly (highly robust for duplicates)
-      if (inv.leadId) {
-        if (!invoicesByLeadId[inv.leadId]) invoicesByLeadId[inv.leadId] = [];
-        invoicesByLeadId[inv.leadId].push(inv);
-        return;
-      }
-      // 2. Otherwise fall back to getLeadForInvoice contact matching
       const matchedLead = getLeadForInvoice(inv, leads);
-      if (!matchedLead) return;
+      if (!matchedLead?.id) return;
       if (!invoicesByLeadId[matchedLead.id]) invoicesByLeadId[matchedLead.id] = [];
       invoicesByLeadId[matchedLead.id].push(inv);
     });
@@ -475,9 +468,15 @@ export function AppProvider({ children, authUser }) {
       const paymentStatus = totalReceived >= totalValue && totalValue > 0 ? 'Paid' : totalReceived > 0 ? 'Partial' : 'Pending';
 
       const sortedLeadInvs = [...leadInvoices].sort(compareInvoicesChronological);
-      const newestInv = sortedLeadInvs[sortedLeadInvs.length - 1];
-      const newestInvVer = newestInv?.versions?.length ? newestInv.versions[newestInv.versions.length - 1] : newestInv;
-      const invDelivery = normalizeDeliveryStatus(newestInvVer?.deliveryStatus ?? newestInv?.deliveryStatus);
+      const invDeliveryStatuses = sortedLeadInvs.map(inv => {
+        const ver = inv?.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
+        return normalizeDeliveryStatus(ver?.deliveryStatus ?? inv?.deliveryStatus);
+      });
+      const invDelivery = invDeliveryStatuses.includes('Material Dispatched')
+        ? 'Material Dispatched'
+        : invDeliveryStatuses.includes('Material Reached')
+          ? 'Material Reached'
+          : 'Pending';
 
       let newStatus = l.status;
       if (totalReceived > 0) {
@@ -492,12 +491,12 @@ export function AppProvider({ children, authUser }) {
         }
       }
 
-      // Reconcile delivery status from latest linked invoice if lead doesn't have deliveryStatus yet
+      // Reconcile delivery status from linked invoices whenever lead has not recorded delivery yet
       let nextDeliveryStatus = l.deliveryStatus;
       let nextDispatchDate = l.dispatchDate;
       let nextReachedDate = l.materialReachedDate;
       const todayYmd = getLocalYmd();
-      if (!nextDeliveryStatus) {
+      if (normalizeDeliveryStatus(nextDeliveryStatus) === 'Pending') {
         if (invDelivery !== 'Pending') {
           nextDeliveryStatus = invDelivery;
           if (invDelivery === 'Material Reached') {
@@ -687,12 +686,36 @@ export function AppProvider({ children, authUser }) {
   const syncLeadDeliveryToInvoices = useCallback((leadId, nextDelivery) => {
     const curInv = invoiceHistoryRef.current;
     const prevLeads = leadsRef.current;
+    const matching = curInv
+      .filter(inv => getLeadForInvoice(inv, prevLeads)?.id === leadId)
+      .sort(compareInvoicesChronological);
+    if (matching.length === 0) return;
+
+    // For repeat customers with multiple invoices, never overwrite already-delivered historical invoices
+    // when updating a newer shipment to Pending/Dispatched — target only the active/newest non-Reached invoice.
+    const targetInvNums = new Set();
+    if (matching.length === 1) {
+      targetInvNums.add(matching[0].invoiceNumber);
+    } else if (nextDelivery === 'Material Reached') {
+      const unreached = matching.filter(inv => {
+        const ver = inv?.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
+        return normalizeDeliveryStatus(ver?.deliveryStatus ?? inv?.deliveryStatus) !== 'Material Reached';
+      });
+      const toMark = unreached.length > 0 ? unreached[unreached.length - 1] : matching[matching.length - 1];
+      if (toMark?.invoiceNumber) targetInvNums.add(toMark.invoiceNumber);
+    } else {
+      const nonReached = matching.filter(inv => {
+        const ver = inv?.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
+        return normalizeDeliveryStatus(ver?.deliveryStatus ?? inv?.deliveryStatus) !== 'Material Reached';
+      });
+      const candidate = nonReached.length > 0 ? nonReached[nonReached.length - 1] : null;
+      if (candidate?.invoiceNumber) targetInvNums.add(candidate.invoiceNumber);
+    }
+    if (targetInvNums.size === 0) return;
+
     const changedInv = [];
     const nextInv = curInv.map(inv => {
-      const belongs = inv.leadId
-        ? inv.leadId === leadId
-        : (getLeadForInvoice(inv, prevLeads)?.id === leadId);
-      if (!belongs) return inv;
+      if (!targetInvNums.has(inv.invoiceNumber)) return inv;
       const versions = [...(inv.versions || [])];
       if (versions.length > 0) {
         versions[versions.length - 1] = { ...versions[versions.length - 1], deliveryStatus: nextDelivery };
@@ -1265,9 +1288,7 @@ export function AppProvider({ children, authUser }) {
       };
       updated = prev.map(inv => (inv.invoiceNumber === invPayload.invoiceNumber ? upserted : inv));
     } else {
-      const initialDeliveryStatus = invPayload.deliveryStatus
-        || (matchedLead?.deliveryStatus && matchedLead.deliveryStatus !== 'Pending' ? matchedLead.deliveryStatus : '')
-        || ((matchedLead?.status === 'Material Dispatched' || matchedLead?.status === 'Material Reached') ? matchedLead.status : 'Pending');
+      const initialDeliveryStatus = normalizeDeliveryStatus(invPayload.deliveryStatus || 'Pending');
       upserted = {
         invoiceNumber: invPayload.invoiceNumber,
         customerName: invPayload.customerName,
@@ -1347,7 +1368,10 @@ export function AppProvider({ children, authUser }) {
     if (field === 'deliveryStatus' && upserted) {
       const matchedLead = getLeadForInvoice(upserted, leadsRef.current);
       if (matchedLead) {
-        const nextDelivery = normalizeDeliveryStatus(value);
+        const matchedInvoices = updated.filter(inv => getLeadForInvoice(inv, leadsRef.current)?.id === matchedLead.id);
+        const nextDelivery = matchedInvoices.length > 1
+          ? getEffectiveLeadDeliveryStatus({ ...matchedLead, deliveryStatus: '', status: '' }, matchedInvoices)
+          : normalizeDeliveryStatus(value);
         const todayYmd = getLocalYmd();
         let updatedLead = null;
         const nextLeads = leadsRef.current.map(l => {

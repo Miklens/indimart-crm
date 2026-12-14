@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { Users, TrendingUp, AlertCircle, Truck, DollarSign, Zap, FileDown, FileText, ListChecks, ArrowUpRight, ArrowRight } from 'lucide-react';
 import { Chart, registerables } from 'chart.js';
 import { useApp } from '../context/AppContext';
-import { DATA_CONFIG, getLocalYmd, isConfirmedOrderInvoice, getEffectiveLeadDeliveryStatus } from '../utils/dataConfig';
+import { DATA_CONFIG, getLocalYmd, isConfirmedOrderInvoice, getEffectiveLeadDeliveryStatus, normalizeDeliveryStatus } from '../utils/dataConfig';
 import { exportElementToPdf } from '../utils/exportReports';
 
 Chart.register(...registerables);
@@ -100,26 +100,45 @@ export default function Dashboard() {
   const projectedRevenue = leads
     .filter(l => !billedLeadIds.has(l.id) && !new Set([...DATA_CONFIG.getWonStatusLabels(), ...DATA_CONFIG.getLostStatusLabels()]).has(l.status))
     .reduce((sum, l) => sum + (l.orderValue || 0), 0);
-  const inTransitCount = useMemo(() => {
+  const deliverySummary = useMemo(() => {
     const byLead = {};
+    let dispatchedInvoices = 0;
+    let deliveredInvoices = 0;
+    const deliveredCustomerKeys = new Set();
+
     invoiceHistory.forEach(inv => {
       const matched = DATA_CONFIG.getLeadForInvoice(inv, leads);
       if (matched?.id) {
         if (!byLead[matched.id]) byLead[matched.id] = [];
         byLead[matched.id].push(inv);
       }
-    });
-    const inTransitLeadIds = new Set(
-      leads
-        .filter(l => getEffectiveLeadDeliveryStatus(l, byLead[l.id]) === 'Material Dispatched')
-        .map(l => l.id)
-    );
-    const unlinkedDispatchedInvoices = invoiceHistory.filter(inv => {
       const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
-      const matched = DATA_CONFIG.getLeadForInvoice(inv, leads);
-      return !matched && latest.deliveryStatus === 'Material Dispatched';
-    }).length;
-    return inTransitLeadIds.size + unlinkedDispatchedInvoices;
+      const ds = normalizeDeliveryStatus(latest.deliveryStatus ?? inv.deliveryStatus);
+      if (ds === 'Material Dispatched') dispatchedInvoices++;
+      if (ds === 'Material Reached') {
+        deliveredInvoices++;
+        const key = matched?.id || DATA_CONFIG.normalizeContact(inv.customerContact) || (inv.customerName || '').trim().toLowerCase() || inv.invoiceNumber;
+        if (key) deliveredCustomerKeys.add(key);
+      }
+    });
+
+    let unbilledDispatched = 0;
+    let unbilledDelivered = 0;
+    leads.forEach(l => {
+      if (byLead[l.id]?.length) return;
+      const ds = getEffectiveLeadDeliveryStatus(l, []);
+      if (ds === 'Material Dispatched') unbilledDispatched++;
+      if (ds === 'Material Reached') {
+        unbilledDelivered++;
+        deliveredCustomerKeys.add(l.id);
+      }
+    });
+
+    return {
+      inTransitCount: dispatchedInvoices + unbilledDispatched,
+      deliveredCount: deliveredInvoices + unbilledDelivered,
+      deliveredCustomers: deliveredCustomerKeys.size,
+    };
   }, [invoiceHistory, leads]);
   const validLeads = leads.filter(l => !DATA_CONFIG.getLostStatusLabels().includes(l.status)).length;
   const conversionRate = validLeads ? ((billedLeadIds.size / validLeads) * 100).toFixed(0) : 0;
@@ -131,7 +150,7 @@ export default function Dashboard() {
     { label: 'ACTUAL BILLED SALES', value: `₹${confirmedRevenue.toLocaleString()}`, sub: `From ${paidOrderCount} Orders`, color: '#10b981', icon: TrendingUp, bgGlow: 'rgba(16,185,129,0.12)' },
     { label: 'Outstanding Balance', value: `₹${Math.max(0, pendingPaymentTotal).toLocaleString()}`, sub: `Collected: ₹${totalReceived.toLocaleString()}`, color: pendingPaymentTotal > 0 ? '#ef4444' : '#10b981', icon: AlertCircle, onClick: () => setCurrentSection('invoices'), bgGlow: 'rgba(239,68,68,0.1)' },
     { label: 'Open Proforma Quotes', value: `₹${proformaTotal.toLocaleString()}`, sub: `${proformaInvoices.length} Unpaid Quote${proformaInvoices.length !== 1 ? 's' : ''}`, color: '#a855f7', icon: FileText, onClick: () => setCurrentSection('invoices'), bgGlow: 'rgba(168,85,247,0.1)' },
-    { label: 'In-Transit Shipments', value: inTransitCount, sub: 'Active Deliveries', color: '#6366f1', icon: Truck, onClick: () => setCurrentSection('invoices'), bgGlow: 'rgba(99,102,241,0.1)' },
+    { label: 'In-Transit / Delivered', value: `${deliverySummary.inTransitCount} / ${deliverySummary.deliveredCount}`, sub: `${deliverySummary.deliveredCustomers} Customers Delivered`, color: '#6366f1', icon: Truck, onClick: () => setCurrentSection('invoices'), bgGlow: 'rgba(99,102,241,0.1)' },
     { label: 'Projected Pipeline', value: `₹${projectedRevenue.toLocaleString()}`, sub: 'Unbilled Enquiries', color: '#f59e0b', icon: DollarSign, bgGlow: 'rgba(245,158,11,0.1)' },
     { label: 'Conversion Success', value: `${conversionRate}%`, sub: `${billedLeadIds.size} Billed / ${validLeads} Valid`, color: '#10b981', icon: Zap, bgGlow: 'rgba(16,185,129,0.12)' },
   ];

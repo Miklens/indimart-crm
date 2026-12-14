@@ -2,7 +2,7 @@ import { useState, useRef, useEffect, useMemo } from 'react';
 import { Plus, Search, Eye, FileText, Edit3, Trash2, MessageCircle, Filter, Upload, FolderPlus, Link, X, LayoutGrid, List, Phone, ShieldAlert } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
-import { DATA_CONFIG, normalizeDisplayDate, getWhatsAppLink, getTelLink, normalizeContact, PRODUCT_CATEGORIES, stripHtmlTags, getLocalYmd, getEffectiveLeadDeliveryStatus } from '../utils/dataConfig';
+import { DATA_CONFIG, normalizeDisplayDate, getWhatsAppLink, getTelLink, normalizeContact, PRODUCT_CATEGORIES, stripHtmlTags, getLocalYmd, getEffectiveLeadDeliveryStatus, normalizeDeliveryStatus } from '../utils/dataConfig';
 import { mergeProductPrices } from '../utils/customerPricing';
 import { findDuplicateLeadInList } from '../utils/deduplication';
 import { safeOpenExternalUrl } from '../utils/security';
@@ -875,24 +875,36 @@ export default function Leads() {
                           ● {lead.paymentStatus || 'Pending'}
                         </div>
                         {(() => {
-                          const effDeliv = getEffectiveLeadDeliveryStatus(lead, invoicesByLeadId[lead.id]);
+                          const leadInvs = invoicesByLeadId[lead.id] || [];
+                          const effDeliv = getEffectiveLeadDeliveryStatus(lead, leadInvs);
+                          const reachedInvCount = leadInvs.filter(inv => {
+                            const ver = inv?.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
+                            return normalizeDeliveryStatus(ver?.deliveryStatus ?? inv?.deliveryStatus) === 'Material Reached';
+                          }).length;
                           const delivColor = effDeliv === 'Material Reached' ? '#10b981' : effDeliv === 'Material Dispatched' ? '#38bdf8' : 'var(--text-dim)';
                           return (
-                            <select
-                              className="table-inline-select"
-                              value={effDeliv}
-                              onChange={e => {
-                                updateLeadDeliveryStatus(lead.id, e.target.value);
-                                const lbl = e.target.value === 'Material Reached' ? 'Delivered' : e.target.value === 'Material Dispatched' ? 'In Transit' : 'Pending';
-                                showBanner(`✅ ${lead.id} delivery → ${lbl}`, 'success');
-                              }}
-                              style={{ marginTop: 4, fontSize: '0.72rem', minHeight: 28, padding: '0.2rem 0.4rem', color: delivColor, fontWeight: 700 }}
-                              title="Delivery Status (synced with Invoices)"
-                            >
-                              <option value="Pending">Delivery: Pending</option>
-                              <option value="Material Dispatched">🚚 In Transit</option>
-                              <option value="Material Reached">📦 Delivered</option>
-                            </select>
+                            <>
+                              <select
+                                className="table-inline-select"
+                                value={effDeliv}
+                                onChange={e => {
+                                  updateLeadDeliveryStatus(lead.id, e.target.value);
+                                  const lbl = e.target.value === 'Material Reached' ? 'Delivered' : e.target.value === 'Material Dispatched' ? 'In Transit' : 'Pending';
+                                  showBanner(`✅ ${lead.id} delivery → ${lbl}`, 'success');
+                                }}
+                                style={{ marginTop: 4, fontSize: '0.72rem', minHeight: 28, padding: '0.2rem 0.4rem', color: delivColor, fontWeight: 700 }}
+                                title="Delivery Status (synced with Invoices)"
+                              >
+                                <option value="Pending">Delivery: Pending</option>
+                                <option value="Material Dispatched">🚚 In Transit</option>
+                                <option value="Material Reached">📦 Delivered</option>
+                              </select>
+                              {reachedInvCount > 1 && (
+                                <div style={{ fontSize: '0.65rem', color: '#10b981', marginTop: 2, fontWeight: 700 }}>
+                                  📦 {reachedInvCount} delivered invoices
+                                </div>
+                              )}
+                            </>
                           );
                         })()}
                       </div>

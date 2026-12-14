@@ -30,5 +30,17 @@ describe('deliveryStatus helpers', () => {
     expect(getEffectiveLeadDeliveryStatus({ id: 'IM500', deliveryStatus: 'Pending', status: 'Won' }, [
       { invoiceNumber: 'IN150', versions: [{ deliveryStatus: 'Pending' }] },
     ])).toBe('Pending');
+
+    // Repeat customer with delivered invoice + newer Pending quote still retains Delivered status
+    expect(getEffectiveLeadDeliveryStatus({ id: 'IM035', deliveryStatus: 'Pending', status: 'Won' }, [
+      { invoiceNumber: 'PI/26-27/IN147', createdAt: '2026-11-12T00:00:00Z', versions: [{ deliveryStatus: 'Material Reached' }] },
+      { invoiceNumber: 'PI/26-27/IN155', createdAt: '2026-12-14T00:00:00Z', versions: [{ deliveryStatus: 'Pending' }] },
+    ])).toBe('Material Reached');
+
+    // Repeat customer with a new active shipment prioritizes In Transit over older Delivered invoice
+    expect(getEffectiveLeadDeliveryStatus({ id: 'IM035', deliveryStatus: 'Pending', status: 'Won' }, [
+      { invoiceNumber: 'PI/26-27/IN147', createdAt: '2026-11-12T00:00:00Z', versions: [{ deliveryStatus: 'Material Reached' }] },
+      { invoiceNumber: 'PI/26-27/IN148', createdAt: '2026-11-28T00:00:00Z', versions: [{ deliveryStatus: 'Material Dispatched' }] },
+    ])).toBe('Material Dispatched');
   });
 });

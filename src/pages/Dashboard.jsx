@@ -33,18 +33,18 @@ const ChartCard = ({ title, subtitle, badge, badgeColor = 'var(--primary)', span
   <div className={`glass-card dash-bento-card ${spanClass}`}>
     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.6rem', marginBottom: '0.9rem' }}>
       <div style={{ minWidth: 0 }}>
-        <h4 style={{ fontSize: '0.84rem', color: 'var(--text-main)', fontWeight: 800, letterSpacing: '-0.01em' }}>
+        <h4 style={{ fontSize: '0.9rem', color: 'var(--text-main)', fontWeight: 800, letterSpacing: '-0.01em' }}>
           {title}
         </h4>
         {subtitle && (
-          <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)', marginTop: 2 }}>{subtitle}</div>
+          <div style={{ fontSize: '0.74rem', color: 'var(--text-dim)', marginTop: 2 }}>{subtitle}</div>
         )}
       </div>
       {badge && (
         <span style={{
-          fontSize: '0.69rem',
+          fontSize: '0.7rem',
           fontWeight: 700,
-          padding: '0.2rem 0.55rem',
+          padding: '0.22rem 0.6rem',
           borderRadius: 999,
           background: 'var(--bg-card2)',
           border: '1px solid var(--glass-border)',
@@ -56,11 +56,13 @@ const ChartCard = ({ title, subtitle, badge, badgeColor = 'var(--primary)', span
         </span>
       )}
     </div>
-    <div style={{ height, width: '100%', position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 1 }}>
+    <div className="dash-chart-box" style={{ height }}>
       {hasData ? (
         <canvas ref={canvasRef} />
       ) : (
-        <div style={{ color: 'var(--text-dim)', fontSize: '0.84rem', textAlign: 'center' }}>No data available yet</div>
+        <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-dim)', fontSize: '0.84rem', textAlign: 'center' }}>
+          No data available yet
+        </div>
       )}
     </div>
   </div>
@@ -696,6 +698,7 @@ export default function Dashboard() {
 
   return (
     <div className="page-section" ref={dashboardRef}>
+      <div className="dash-shell">
       {/* Live CRM Pulse Strip */}
       <div className="dash-pulse-bar">
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
@@ -906,10 +909,10 @@ export default function Dashboard() {
         <div className="glass-card dash-bento-card dash-span-4">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.6rem', marginBottom: '0.9rem' }}>
             <div>
-              <h4 style={{ fontSize: '0.84rem', color: 'var(--text-main)', fontWeight: 800 }}>
+              <h4 style={{ fontSize: '0.9rem', color: 'var(--text-main)', fontWeight: 800 }}>
                 Lead Status Distribution
               </h4>
-              <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)', marginTop: 2 }}>
+              <div style={{ fontSize: '0.74rem', color: 'var(--text-dim)', marginTop: 2 }}>
                 Live stage mix across pipeline
               </div>
             </div>
@@ -1001,6 +1004,7 @@ export default function Dashboard() {
           canvasRef={refCity}
           hasData={paidInvoices.length > 0}
         />
+      </div>
       </div>
     </div>
   );

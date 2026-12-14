@@ -338,7 +338,7 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut, onLock }) {
       clearPendingInvoiceNo,
     }}>
     <div
-      style={{ display: 'flex', flex: 1, height: '100dvh', overflow: 'hidden', position: 'relative' }}
+      style={{ display: 'flex', flex: 1, width: '100%', minWidth: 0, height: '100dvh', overflow: 'hidden', position: 'relative' }}
       onTouchStart={(e) => {
         if (drawerOpen && e.touches.length === 1) {
           drawerTouchStartXRef.current = e.touches[0].clientX;

@@ -456,12 +456,12 @@ export default function Invoices() {
       </div>
 
       {/* ── DESKTOP TABLE VIEW ── */}
-      <div className="desktop-only table-wrapper">
+      <div className="desktop-only table-wrapper compact-table">
         <table>
           <thead>
             <tr>
               <th>Invoice #</th><th>Date</th><th>Customer</th><th>Contact</th><th>City</th>
-              <th>Amount</th><th>Received</th><th style={{ minWidth: 108 }}>Payment</th><th style={{ minWidth: 126 }}>Delivery</th><th>Status</th><th>Actions</th>
+              <th>Amount</th><th>Received</th><th style={{ minWidth: 96 }}>Payment</th><th style={{ minWidth: 112 }}>Delivery</th><th>Status</th><th>Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -511,21 +511,21 @@ export default function Invoices() {
                     <td style={{ fontSize: '0.8rem', color: 'var(--text-dim)' }}>{inv.customerCity || '—'}</td>
                     <td style={{ fontWeight: 700 }}>₹{(latest.totalAmount || 0).toLocaleString()}</td>
                     <td style={{ fontWeight: 700, color: '#10b981' }}>₹{(latest.receivedAmount || 0).toLocaleString()}</td>
-                    <td style={{ minWidth: 108 }}>
+                    <td style={{ minWidth: 96 }}>
                       <select className="table-inline-select" value={latest.paymentStatus || 'Pending'}
                         onChange={e => handlePaymentStatus(inv.invoiceNumber, e.target.value)}
-                        style={{ color: payColor(latest.paymentStatus), fontWeight: 700, minWidth: 96, paddingRight: '1.25rem' }}>
+                        style={{ color: payColor(latest.paymentStatus), fontWeight: 700, minWidth: 88, paddingRight: '1rem' }}>
                         <option value="Pending">Pending</option>
                         <option value="Partial">Partial</option>
                         <option value="Paid">Paid</option>
                       </select>
                     </td>
-                    <td style={{ minWidth: 126 }}>
+                    <td style={{ minWidth: 112 }}>
                       <select className="table-inline-select" value={normalizeDeliveryStatus(latest.deliveryStatus ?? inv.deliveryStatus)}
                         onChange={e => { updateInvoiceField(inv.invoiceNumber, 'deliveryStatus', e.target.value); showBanner('Delivery status updated', 'success'); }}
                         style={{
-                          minWidth: 114,
-                          paddingRight: '1.25rem',
+                          minWidth: 104,
+                          paddingRight: '1rem',
                           fontWeight: 700,
                           color: normalizeDeliveryStatus(latest.deliveryStatus ?? inv.deliveryStatus) === 'Material Reached'
                             ? '#10b981'
@@ -540,22 +540,22 @@ export default function Invoices() {
                     </td>
                     <td><span className="badge" style={{ background: 'var(--bg-input)', color: 'var(--text-dim)' }}>{latest.status || 'Active'}</span></td>
                     <td>
-                      <div style={{ display: 'flex', gap: 3 }}>
-                        <button className="btn-icon" style={{ color: 'var(--primary)' }} title="View"
+                      <div style={{ display: 'flex', gap: 2 }}>
+                        <button className="btn-icon" style={{ color: 'var(--primary)', minWidth: 28, minHeight: 28 }} title="View"
                           onClick={() => setViewInvoice({ ...inv, _editMode: false, initialVersion: Math.max(0, (inv.versions?.length || 1) - 1) })}>
-                          <Eye size={15} />
+                          <Eye size={14} />
                         </button>
-                        <button className="btn-icon" style={{ color: '#25d366' }} title="Share Proforma Invoice PDF on WhatsApp"
+                        <button className="btn-icon" style={{ color: '#25d366', minWidth: 28, minHeight: 28 }} title="Share Proforma Invoice PDF on WhatsApp"
                           onClick={() => setViewInvoice({ ...inv, _editMode: false, initialVersion: Math.max(0, (inv.versions?.length || 1) - 1), autoSharePdf: true })}>
-                          <MessageCircle size={15} />
+                          <MessageCircle size={14} />
                         </button>
-                        <button className="btn-icon" style={{ color: '#38bdf8' }} title="Duplicate"
+                        <button className="btn-icon" style={{ color: '#38bdf8', minWidth: 28, minHeight: 28 }} title="Duplicate"
                           onClick={() => setDuplicateInvoice(inv)}>
-                          <Copy size={15} />
+                          <Copy size={14} />
                         </button>
-                        <button className="btn-icon" style={{ color: '#ef4444' }} title="Delete"
+                        <button className="btn-icon" style={{ color: '#ef4444', minWidth: 28, minHeight: 28 }} title="Delete"
                           onClick={() => { if (window.confirm(`Delete invoice ${inv.invoiceNumber}?`)) { deleteInvoice(inv.invoiceNumber); showBanner('Invoice deleted', 'info'); } }}>
-                          <Trash2 size={15} />
+                          <Trash2 size={14} />
                         </button>
                       </div>
                     </td>

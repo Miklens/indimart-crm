@@ -169,7 +169,7 @@ export default function ProductPicker({ lead, onConfirm, onClose }) {
                   <Trash2 size={13} />
                 </button>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 78px', gap: '0.45rem', paddingLeft: '1.65rem' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr) 78px', gap: '0.45rem', paddingLeft: '1.65rem' }}>
                 <div>
                   <label style={{ fontSize: '0.62rem', color: 'var(--text-dim)', display: 'block' }}>Qty</label>
                   <input

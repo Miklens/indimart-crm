@@ -412,7 +412,7 @@ export default function BulkTools() {
           </div>
 
           {showInvalidPreview && (
-            <div style={{ marginTop: '1rem', maxHeight: '180px', overflowY: 'auto', background: 'rgba(0,0,0,0.3)', borderRadius: '6px', padding: '8px', border: '1px solid rgba(255,255,255,0.08)' }}>
+            <div style={{ marginTop: '1rem', maxHeight: '180px', overflowY: 'auto', overflowX: 'auto', background: 'rgba(0,0,0,0.3)', borderRadius: '6px', padding: '8px', border: '1px solid rgba(255,255,255,0.08)' }}>
               <table style={{ width: '100%', fontSize: '0.78rem', borderCollapse: 'collapse' }}>
                 <thead>
                   <tr style={{ color: 'var(--text-dim)', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
@@ -507,7 +507,7 @@ export default function BulkTools() {
             {duplicateGroups.map(({ contact, group }) => {
               const currentMasterId = pickPreferredMaster(contact, group).id;
               return (
-                <div key={contact} style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid var(--glass-border)', borderRadius: '0.5rem', padding: '0.75rem' }}>
+                <div key={contact} style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid var(--glass-border)', borderRadius: '0.5rem', padding: '0.75rem', minWidth: 0 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem', flexWrap: 'wrap', gap: '0.5rem' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                       <span style={{ fontWeight: 700, color: 'var(--primary)', fontSize: '0.85rem' }}>📞 {contact}</span>

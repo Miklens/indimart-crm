@@ -120,7 +120,7 @@ export default function LeadDetails({ leadId, onBack, onEdit }) {
         {/* Inline status update */}
         <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap', borderTop: '1px solid var(--glass-border)', paddingTop: '0.75rem' }}>
           <label style={{ fontSize: '0.72rem', color: 'var(--text-dim)', whiteSpace: 'nowrap' }}>Update Status:</label>
-          <select value={currentSimpleStatus} onChange={e => {
+          <select value={currentSimpleStatus} style={{ width: 'auto', minWidth: 185, maxWidth: '100%' }} onChange={e => {
             const resolved = DATA_CONFIG.resolveStatusFromSimple(e.target.value);
             updateLeadStatus(leadId, resolved);
             showBanner(`✅ Updated status to ${e.target.value}`, 'success');
@@ -140,7 +140,7 @@ export default function LeadDetails({ leadId, onBack, onEdit }) {
       </div>
 
       {/* KPI cards */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: '1rem', marginBottom: '1.5rem' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(200px, 100%), 1fr))', gap: '1rem', marginBottom: '1.5rem' }}>
         <div className="kpi-card" style={{ borderLeft: '4px solid #10b981' }}>
           <div className="kpi-label">Payment Status</div>
           <div className="kpi-value" style={{ color: '#10b981', fontSize: '1.2rem' }}>₹{totalPaid.toLocaleString()} / ₹{totalInvoiceValue.toLocaleString()}</div>

@@ -8,14 +8,14 @@ import { exportElementToPdf } from '../utils/exportReports';
 Chart.register(...registerables);
 
 const ChartCard = ({ title, canvasRef, height = 220, hasData = true }) => (
-  <div className="glass-card" style={{ padding: '1.25rem' }}>
+  <div className="glass-card" style={{ padding: '1.25rem', minWidth: 0 }}>
     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
       <h4 style={{ fontSize: '0.82rem', color: 'var(--text-dim)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 700 }}>
         {title}
       </h4>
       <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--primary)' }} />
     </div>
-    <div style={{ height, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+    <div style={{ height, width: '100%', position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
       {hasData ? (
         <canvas ref={canvasRef} />
       ) : (
@@ -426,7 +426,7 @@ export default function Dashboard() {
       </div>
 
       {/* Groww-style KPI Metric Cards */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: '0.85rem', marginBottom: '1.25rem' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(155px, 100%), 1fr))', gap: '0.85rem', marginBottom: '1.25rem' }}>
         {kpis.map((kpi, i) => (
           <div 
             key={i} 
@@ -475,7 +475,7 @@ export default function Dashboard() {
             ))}
           </div>
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '0.85rem', alignItems: 'flex-end' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(160px, 100%), 1fr))', gap: '0.85rem', alignItems: 'flex-end' }}>
           <div>
             <label style={{ display: 'block', fontSize: '0.7rem', color: 'var(--text-dim)', marginBottom: 4, fontWeight: 700 }}>INDIA MART MONTHLY COST (₹)</label>
             <input type="number" value={monthlyCost} onChange={e => { const v = parseFloat(e.target.value) || 0; setMonthlyCostDraft(v); }} onBlur={e => persistMonthlyCost(parseFloat(e.target.value) || 0)}
@@ -506,7 +506,7 @@ export default function Dashboard() {
       </div>
 
       {/* Charts Grid */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '1rem' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(260px, 100%), 1fr))', gap: '1rem' }}>
         <ChartCard title="Lead Status Distribution" canvasRef={refDist} hasData={leads.length > 0} />
         <ChartCard title="Monthly Revenue & Pipeline Trend" canvasRef={refTrend} hasData={leads.some(l => l.date) || paidInvoices.length > 0} />
         <ChartCard title="Sales Funnel Conversion" canvasRef={refFunnel} hasData={leads.length > 0} />

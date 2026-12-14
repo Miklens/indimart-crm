@@ -141,7 +141,7 @@ export default function Insights() {
       </div>
 
       {/* KPI Cards */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(170px, 1fr))', gap: '0.85rem', marginBottom: '1.5rem' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(165px, 100%), 1fr))', gap: '0.85rem', marginBottom: '1.5rem' }}>
         <div className="segment-card"><h3>Total Profiles</h3><div className="value">{directory.length}</div><div className="desc">{billedCustomers.length} billed buyers</div></div>
         <div className="segment-card" style={{ borderColor: '#f59e0b' }}><h3>⭐ VIP Customers</h3><div className="value" style={{ color: '#f59e0b' }}>{vipCustomers.length}</div><div className="desc">₹50k+ or 3+ orders</div></div>
         <div className="segment-card" style={{ borderColor: '#3b82f6' }}><h3>🔁 Repeat Buyers</h3><div className="value" style={{ color: '#60a5fa' }}>{repeatCustomers.length}</div><div className="desc">Multiple enquiries/orders</div></div>
@@ -154,7 +154,7 @@ export default function Insights() {
           <h3 style={{ margin: 0, fontSize: '0.95rem', display: 'flex', alignItems: 'center', gap: 6 }}>
             <User size={16} color="var(--primary)" /> Customer Directory
           </h3>
-          <div style={{ position: 'relative', minWidth: 240, flex: '1 1 260px', maxWidth: 380 }}>
+          <div style={{ position: 'relative', minWidth: 'min(240px, 100%)', flex: '1 1 240px', maxWidth: 380 }}>
             <Search size={14} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-dim)' }} />
             <input
               value={search}
@@ -203,7 +203,7 @@ export default function Insights() {
             No matching customer profiles found.
           </div>
         ) : (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(285px, 1fr))', gap: '0.75rem' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(260px, 100%), 1fr))', gap: '0.75rem' }}>
             {filteredDirectory.slice(0, visibleCount).map(c => (
               <div
                 key={c.id}
@@ -266,7 +266,7 @@ export default function Insights() {
         )}
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '1.25rem' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(260px, 100%), 1fr))', gap: '1.25rem' }}>
         {/* City breakdown */}
         <div className="glass-card">
           <h3 style={{ marginBottom: '1rem', fontSize: '0.9rem' }}>📍 Leads by City</h3>
@@ -328,7 +328,7 @@ export default function Insights() {
               <button className="btn-icon" onClick={() => setNewOpen(false)}><X size={18} /></button>
             </div>
             <form onSubmit={handleCreateCustomer} style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.6rem' }}>
+              <div className="form-row" style={{ gap: '0.6rem' }}>
                 <div>
                   <label>Customer Name *</label>
                   <input required value={newForm.customerName} onChange={e => setNewForm(f => ({ ...f, customerName: e.target.value }))} />
@@ -338,7 +338,7 @@ export default function Insights() {
                   <input required value={newForm.contact} onChange={e => setNewForm(f => ({ ...f, contact: e.target.value }))} placeholder="10-digit mobile" />
                 </div>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.6rem' }}>
+              <div className="form-row" style={{ gap: '0.6rem' }}>
                 <div>
                   <label>Company / Farm Name</label>
                   <input value={newForm.companyName} onChange={e => setNewForm(f => ({ ...f, companyName: e.target.value }))} />
@@ -348,7 +348,7 @@ export default function Insights() {
                   <input value={newForm.gst} onChange={e => setNewForm(f => ({ ...f, gst: e.target.value.toUpperCase() }))} style={{ fontFamily: 'monospace' }} />
                 </div>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.6rem' }}>
+              <div className="form-row three" style={{ gap: '0.6rem' }}>
                 <div>
                   <label>Email</label>
                   <input type="email" value={newForm.email} onChange={e => setNewForm(f => ({ ...f, email: e.target.value }))} />

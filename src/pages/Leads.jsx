@@ -712,12 +712,12 @@ export default function Leads() {
       {/* ── DESKTOP VIEW (Shown on wide screens) ── */}
       <div className="desktop-only">
         {viewMode === 'list' ? (
-          <div className="table-wrapper">
+          <div className="table-wrapper compact-table">
             <table>
               <thead>
                 <tr>
-                  <th style={{ width: 80 }}>ID</th>
-                  <th style={{ width: 110 }}>Date</th>
+                  <th style={{ width: 68 }}>ID</th>
+                  <th style={{ width: 90 }}>Date</th>
                   <th>Customer</th>
                   <th>Product Enquiry</th>
                   <th>Dispatch</th>
@@ -738,7 +738,7 @@ export default function Leads() {
                     <td style={{ whiteSpace: 'nowrap', fontSize: '0.8rem', color: 'var(--text-dim)', fontWeight: 600 }}>
                       {normalizeDisplayDate(lead.date)}
                     </td>
-                    <td style={{ minWidth: 185 }}>
+                    <td style={{ minWidth: 150, maxWidth: 210 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
                         <div style={{
                           width: 32, height: 32, borderRadius: '50%',
@@ -777,7 +777,7 @@ export default function Leads() {
                         </div>
                       </div>
                     </td>
-                    <td style={{ minWidth: 165 }}>
+                    <td style={{ minWidth: 135, maxWidth: 200 }}>
                       <div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
                           <span style={{ fontWeight: 600, fontSize: '0.84rem' }}>{stripHtmlTags(lead.product)}</span>
@@ -840,7 +840,7 @@ export default function Leads() {
                       </div>
                     </td>
                     <td>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 110 }}>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 96 }}>
                         <input className="table-inline-input"
                           key={lead.id + '-dm-' + lead.dispatchMethod}
                           defaultValue={lead.dispatchMethod || ''} placeholder="Courier"
@@ -856,7 +856,7 @@ export default function Leads() {
                       </div>
                     </td>
                     <td>
-                      <div style={{ minWidth: 145 }}>
+                      <div style={{ minWidth: 122 }}>
                         {(() => {
                           const simpleStatus = DATA_CONFIG.getSimpleStatusLabel(lead.status);
                           return (
@@ -910,7 +910,7 @@ export default function Leads() {
                       </div>
                     </td>
                     <td>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 2, background: 'var(--bg-input)', border: '1px solid var(--glass-border)', borderRadius: '0.5rem', padding: '0 0.4rem', minWidth: 100 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 2, background: 'var(--bg-input)', border: '1px solid var(--glass-border)', borderRadius: '0.5rem', padding: '0 0.4rem', minWidth: 88 }}>
                         <span style={{ color: 'var(--text-dim)', fontSize: '0.8rem', fontWeight: 600 }}>₹</span>
                         <input type="number" className="table-inline-input"
                           key={lead.id + '-val-' + lead.orderValue}
@@ -919,12 +919,12 @@ export default function Leads() {
                           style={{ border: 'none', padding: '0.35rem 0', background: 'transparent', fontWeight: 700, textAlign: 'right' }} />
                       </div>
                     </td>
-                    <td style={{ minWidth: 120 }}>
+                    <td style={{ minWidth: 110 }}>
                       <input type="date" className="table-inline-input" value={lead.followUpDate || ''}
                         onChange={e => updateLead(lead.id, { followUpDate: e.target.value })}
                         style={{ fontSize: '0.75rem', color: lead.followUpDate && lead.followUpDate < getLocalYmd() ? '#ef4444' : undefined, fontWeight: 600 }} />
                     </td>
-                    <td style={{ minWidth: 165, maxWidth: 240 }}>
+                    <td style={{ minWidth: 110, maxWidth: 175 }}>
                       <input className="table-inline-input"
                         key={lead.id + '-rem-' + (lead.remarks || '').slice(0,10)}
                         defaultValue={stripHtmlTags(lead.remarks) || ''}
@@ -936,29 +936,29 @@ export default function Leads() {
                         }} />
                     </td>
                     <td>
-                      <div style={{ display: 'flex', gap: 3, justifyContent: 'center' }}>
+                      <div style={{ display: 'flex', gap: 2, justifyContent: 'center' }}>
                         <button
                           className="btn-icon"
-                          style={{ color: '#25d366', opacity: lead.contact ? 1 : 0.35 }}
+                          style={{ color: '#25d366', opacity: lead.contact ? 1 : 0.35, minWidth: 28, minHeight: 28 }}
                           title={lead.contact ? 'WhatsApp' : 'No contact number'}
                           onClick={() => {
                             if (!lead.contact) { showBanner('⚠️ No contact number on this lead.', 'warning'); return; }
                             safeOpenExternalUrl(getWhatsAppLink(lead.contact));
                           }}
                         >
-                          <MessageCircle size={15} />
+                          <MessageCircle size={14} />
                         </button>
-                        <button className="btn-icon" style={{ color: '#38bdf8' }} title="View Details" onClick={() => setDetailsLeadId(lead.id)}>
-                          <Eye size={15} />
+                        <button className="btn-icon" style={{ color: '#38bdf8', minWidth: 28, minHeight: 28 }} title="View Details" onClick={() => setDetailsLeadId(lead.id)}>
+                          <Eye size={14} />
                         </button>
-                        <button className="btn-icon" style={{ color: 'var(--primary)' }} title="Edit Lead" onClick={() => openEdit(lead.id)}>
-                          <Edit3 size={15} />
+                        <button className="btn-icon" style={{ color: 'var(--primary)', minWidth: 28, minHeight: 28 }} title="Edit Lead" onClick={() => openEdit(lead.id)}>
+                          <Edit3 size={14} />
                         </button>
-                        <button className="btn-icon" style={{ color: '#f59e0b' }} title="Create Invoice" onClick={() => handleInvoiceClick(lead)}>
-                          <FileText size={15} />
+                        <button className="btn-icon" style={{ color: '#f59e0b', minWidth: 28, minHeight: 28 }} title="Create Invoice" onClick={() => handleInvoiceClick(lead)}>
+                          <FileText size={14} />
                         </button>
-                        <button className="btn-icon" style={{ color: '#ef4444' }} title="Delete Lead" onClick={() => handleDelete(lead.id)}>
-                          <Trash2 size={15} />
+                        <button className="btn-icon" style={{ color: '#ef4444', minWidth: 28, minHeight: 28 }} title="Delete Lead" onClick={() => handleDelete(lead.id)}>
+                          <Trash2 size={14} />
                         </button>
                       </div>
                     </td>
@@ -969,7 +969,7 @@ export default function Leads() {
           </div>
         ) : (
           /* Kanban View */
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '1.25rem', marginTop: '1rem', alignItems: 'flex-start' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(240px, 100%), 1fr))', gap: '1.25rem', marginTop: '1rem', alignItems: 'flex-start' }}>
             {STATUS_OPTIONS.map(col => {
               const colLeads = filtered.filter(l => DATA_CONFIG.getSimpleStatusLabel(l.status) === col.value);
               return (

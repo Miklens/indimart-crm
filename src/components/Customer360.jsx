@@ -33,9 +33,9 @@ function isGenericName(name) {
 
 function StatPill({ label, value, sub, color = 'var(--primary)' }) {
   return (
-    <div style={{ textAlign: 'center', padding: '0.65rem 0.85rem', background: 'var(--bg-card2)', borderRadius: '0.75rem', border: '1px solid var(--glass-border)', minWidth: 102, flex: '1 1 110px' }}>
+    <div style={{ textAlign: 'center', padding: '0.6rem 0.75rem', background: 'var(--bg-card2)', borderRadius: '0.75rem', border: '1px solid var(--glass-border)', minWidth: 92, flex: '1 1 100px', minHeight: 0 }}>
       <div style={{ fontSize: '0.62rem', color: 'var(--text-dim)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 3, fontWeight: 700 }}>{label}</div>
-      <div style={{ fontSize: '1.15rem', fontWeight: 800, color }}>{value}</div>
+      <div style={{ fontSize: '1.1rem', fontWeight: 800, color, wordBreak: 'break-word' }}>{value}</div>
       {sub && <div style={{ fontSize: '0.62rem', color: 'var(--text-dim)', marginTop: 2 }}>{sub}</div>}
     </div>
   );
@@ -207,10 +207,10 @@ export default function Customer360({ customer, onClose }) {
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-box" style={{ maxWidth: 880, padding: 0 }} onClick={e => e.stopPropagation()}>
+      <div className="modal-box customer360-modal" style={{ padding: 0 }} onClick={e => e.stopPropagation()}>
 
         {/* Header */}
-        <div style={{ padding: '1.35rem 1.5rem 1rem', background: 'linear-gradient(135deg, var(--bg-card) 0%, var(--bg-sidebar) 100%)', borderBottom: '1px solid var(--glass-border)', position: 'sticky', top: 0, zIndex: 10, borderRadius: '0.75rem 0.75rem 0 0' }}>
+        <div className="customer360-header">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
             <div style={{ minWidth: 0, flex: 1 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.7rem' }}>
@@ -317,7 +317,7 @@ export default function Customer360({ customer, onClose }) {
                 <input value={form.state} onChange={e => setForm(f => ({ ...f, state: e.target.value }))} />
               </div>
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.6rem', marginTop: '0.6rem' }}>
+            <div className="form-row" style={{ gap: '0.6rem', marginTop: '0.6rem' }}>
               <div>
                 <label style={{ fontSize: '0.7rem' }}>Billing / Delivery Address</label>
                 <input value={form.address} onChange={e => setForm(f => ({ ...f, address: e.target.value }))} placeholder="Full street / pincode address" />
@@ -349,8 +349,8 @@ export default function Customer360({ customer, onClose }) {
         <div className="customer360-grid">
 
           {/* LEFT — Leads */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', minWidth: 0 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <h3 style={{ margin: 0, fontSize: '0.88rem', color: 'var(--primary)', display: 'flex', alignItems: 'center', gap: 6 }}>
                 <TrendingUp size={14} /> Lead History ({custLeads.length})
               </h3>
@@ -375,20 +375,20 @@ export default function Customer360({ customer, onClose }) {
               return (
                 <div key={lead.id} style={{ background: 'var(--bg-card2)', borderRadius: '0.6rem', border: '1px solid var(--glass-border)', overflow: 'hidden' }}>
                   <div
-                    style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', padding: '0.65rem 0.85rem', cursor: 'pointer' }}
+                    style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.65rem 0.85rem', cursor: 'pointer', flexWrap: 'wrap' }}
                     onClick={() => setExpandedLead(isExpanded ? null : lead.id)}
                   >
                     <div style={{ width: 8, height: 8, borderRadius: '50%', background: statusColor, flexShrink: 0 }} />
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <div style={{ flex: '1 1 150px', minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
                         <span style={{ fontSize: '0.68rem', fontWeight: 800, fontFamily: 'monospace', color: 'var(--primary)', background: 'rgba(16,185,129,0.14)', padding: '1px 5px', borderRadius: 4, flexShrink: 0 }}>
                           {lead.id}
                         </span>
-                        <div style={{ fontWeight: 600, fontSize: '0.82rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{stripHtmlTags(lead.product) || 'No product'}</div>
+                        <div style={{ fontWeight: 600, fontSize: '0.82rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>{stripHtmlTags(lead.product) || 'No product'}</div>
                       </div>
                       <div style={{ fontSize: '0.68rem', color: 'var(--text-dim)', marginTop: 2 }}>{normalizeDisplayDate(lead.date)} · ₹{(lead.orderValue || 0).toLocaleString()}</div>
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0, flexWrap: 'wrap' }}>
                       {effDeliv === 'Material Reached' && (
                         <span style={{ fontSize: '0.62rem', background: 'rgba(16,185,129,0.16)', color: '#10b981', padding: '2px 6px', borderRadius: 999, fontWeight: 700 }}>📦 Delivered</span>
                       )}
@@ -401,7 +401,7 @@ export default function Customer360({ customer, onClose }) {
                   </div>
 
                   {isExpanded && (
-                    <div style={{ padding: '0.6rem 0.85rem 0.85rem', borderTop: '1px solid var(--glass-border)', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.4rem 1rem', fontSize: '0.75rem' }}>
+                    <div style={{ padding: '0.6rem 0.85rem 0.85rem', borderTop: '1px solid var(--glass-border)', display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: '0.4rem 1rem', fontSize: '0.75rem' }}>
                       {[
                         ['Source', lead.source],
                         ['City', [lead.city, lead.state].filter(Boolean).join(', ')],
@@ -438,7 +438,7 @@ export default function Customer360({ customer, onClose }) {
           </div>
 
           {/* RIGHT — Invoices, Client Pricing & Activity */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', minWidth: 0 }}>
             <ClientPricingCard
               contact={displayContact}
               customerName={displayName}

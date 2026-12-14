@@ -366,7 +366,7 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut, onLock }) {
         onTouchStart={handleMainTouchStart}
         onTouchMove={handleMainTouchMove}
         onTouchEnd={handleMainTouchEnd}
-        style={{ flex: 1, overflow: 'auto', display: 'flex', flexDirection: 'column', minWidth: 0, height: '100dvh' }}
+        style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', minWidth: 0, height: '100dvh' }}
       >
         {/* Mobile Top App Bar with Native Back & Section Title */}
         <header className="mobile-top-bar">

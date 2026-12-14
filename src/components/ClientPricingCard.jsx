@@ -112,8 +112,8 @@ export default function ClientPricingCard({ lead = null, contact = '', customerN
     <div
       className={compact ? undefined : 'glass-card'}
       style={compact
-        ? { background: 'var(--bg-card2)', borderRadius: '0.65rem', border: '1px solid var(--glass-border)', padding: '0.85rem' }
-        : { marginTop: '1rem' }}
+        ? { background: 'var(--bg-card2)', borderRadius: '0.65rem', border: '1px solid var(--glass-border)', padding: '0.85rem', minWidth: 0 }
+        : { marginTop: '1rem', minWidth: 0 }}
     >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', marginBottom: '0.65rem', flexWrap: 'wrap' }}>
         <h4 style={{ margin: 0, fontSize: compact ? '0.84rem' : '0.9rem', color: 'var(--primary)', display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -140,7 +140,7 @@ export default function ClientPricingCard({ lead = null, contact = '', customerN
           <datalist id={datalistId}>
             {products.map(p => <option key={p.id} value={p.name} />)}
           </datalist>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 100px', gap: '0.45rem' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 96px', gap: '0.45rem' }}>
             <input
               list={datalistId}
               placeholder="Product name *"
@@ -148,7 +148,7 @@ export default function ClientPricingCard({ lead = null, contact = '', customerN
               onChange={e => handleProductNameChange(e.target.value)}
               required
               disabled={!editing.isNew}
-              style={{ fontSize: '0.8rem', opacity: editing.isNew ? 1 : 0.75 }}
+              style={{ fontSize: '0.8rem', opacity: editing.isNew ? 1 : 0.75, minWidth: 0 }}
             />
             <input
               type="number"
@@ -158,10 +158,10 @@ export default function ClientPricingCard({ lead = null, contact = '', customerN
               value={editing.price}
               onChange={e => setEditing(prev => ({ ...prev, price: e.target.value }))}
               required
-              style={{ fontSize: '0.8rem', fontWeight: 700 }}
+              style={{ fontSize: '0.8rem', fontWeight: 700, minWidth: 0 }}
             />
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 80px 1fr', gap: '0.45rem' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 82px minmax(0, 1fr)', gap: '0.45rem' }}>
             <input
               placeholder="Unit (Ltr/Kg)"
               value={editing.unit}
@@ -213,7 +213,7 @@ export default function ClientPricingCard({ lead = null, contact = '', customerN
                 border: '1px solid var(--glass-border)',
               }}
             >
-              <div style={{ minWidth: 0, flex: 1 }}>
+              <div style={{ minWidth: 0, flex: '1 1 140px' }}>
                 <div style={{ fontWeight: 700, fontSize: '0.82rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {entry.productName}
                 </div>

@@ -571,8 +571,8 @@ export default function Settings() {
               : '📋 Paste your Google Apps Script URL below to enable automatic Google Sheets backup & Gmail automation. Firebase remains your sole primary database.'}
           </p>
           <div style={{ display: 'flex', gap: '0.75rem', marginBottom: '0.75rem', flexWrap: 'wrap' }}>
-            <input value={localGsUrl} onChange={e => setLocalGsUrl(e.target.value)} placeholder="Paste Google Apps Script Web App URL (https://script.google.com/...)" style={{ flex: 2, minWidth: 220 }} />
-            <div style={{ display: 'flex', flex: 1, minWidth: 180 }}>
+            <input value={localGsUrl} onChange={e => setLocalGsUrl(e.target.value)} placeholder="Paste Google Apps Script Web App URL (https://script.google.com/...)" style={{ flex: 2, minWidth: 'min(220px, 100%)' }} />
+            <div style={{ display: 'flex', flex: 1, minWidth: 'min(180px, 100%)' }}>
               <input
                 type={showGsSecret ? 'text' : 'password'}
                 value={localGsSecret}
@@ -788,7 +788,7 @@ export default function Settings() {
           <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center' }}>
             <button className="btn btn-secondary" onClick={exportData}><Download size={14} /> Export Excel Report</button>
             
-            <span style={{ borderLeft: '1px solid var(--glass-border)', height: '24px', margin: '0 0.25rem' }} />
+            <span className="desktop-only" style={{ borderLeft: '1px solid var(--glass-border)', height: '24px', margin: '0 0.25rem' }} />
             
             <button className="btn btn-primary" onClick={exportBackup} style={{ background: 'linear-gradient(135deg,#10b981,#059669)', border: 'none' }}>
               📥 Export Complete Backup (JSON)
@@ -805,7 +805,7 @@ export default function Settings() {
               📤 Import Complete Backup (JSON)
             </button>
             
-            <span style={{ borderLeft: '1px solid var(--glass-border)', height: '24px', margin: '0 0.25rem' }} />
+            <span className="desktop-only" style={{ borderLeft: '1px solid var(--glass-border)', height: '24px', margin: '0 0.25rem' }} />
             
             <button className="btn btn-danger" onClick={clearLocalCache}><Trash2 size={14} /> Clear All Local Data</button>
           </div>

@@ -120,7 +120,7 @@ export default function FollowUps() {
       </div>
 
       {/* KPI row */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.75rem', marginBottom: '1.25rem' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '0.75rem', marginBottom: '1.25rem' }}>
         {[
           { label: 'Overdue', value: overdue, color: '#ef4444', tab: 'overdue' },
           { label: "Today's", value: todayCount, color: '#f59e0b', tab: 'today' },
@@ -144,13 +144,13 @@ export default function FollowUps() {
       </div>
 
       {/* Toggle & Filter View tabs */}
-      <div className="tabs" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1.25rem' }}>
+      <div className="tabs" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1.25rem', maxWidth: '100%' }}>
         <div style={{ display: 'flex', gap: '0.4rem', background: 'var(--bg-card2)', padding: '3px', borderRadius: '8px', border: '1px solid var(--glass-border)' }}>
           <button className={`tab-btn ${viewMode === 'list' ? 'active' : ''}`} onClick={() => setViewMode('list')} style={{ margin: 0, padding: '6px 14px', borderRadius: '6px' }}>List View</button>
           <button className={`tab-btn ${viewMode === 'calendar' ? 'active' : ''}`} onClick={() => setViewMode('calendar')} style={{ margin: 0, padding: '6px 14px', borderRadius: '6px' }}>Calendar View</button>
         </div>
         {viewMode === 'list' && (
-          <div style={{ display: 'flex', gap: '0.35rem', overflowX: 'auto' }}>
+          <div style={{ display: 'flex', gap: '0.35rem', overflowX: 'auto', maxWidth: '100%', minWidth: 0 }}>
             {[
               { id: 'all', label: 'All' }, 
               { id: 'overdue', label: '🔴 Overdue' }, 
@@ -290,7 +290,7 @@ export default function FollowUps() {
                         type="date"
                         value={task.followUpDate || ''}
                         onChange={e => { updateLead(task.id, { followUpDate: e.target.value }); showBanner('Follow-up rescheduled', 'success'); }}
-                        style={{ fontSize: '0.7rem', padding: '2px 6px', borderRadius: 4, minHeight: 24, width: 'auto', flex: 1 }}
+                        style={{ fontSize: '0.78rem', padding: '4px 8px', borderRadius: 4, minHeight: 28, width: 'auto', minWidth: 135, flex: '1 1 135px' }}
                       />
                     </div>
                   </div>

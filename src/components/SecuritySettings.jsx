@@ -1016,7 +1016,7 @@ export default function SecuritySettings() {
             value={alertEmail}
             onChange={e => setAlertEmail(e.target.value)}
             placeholder={userEmail || 'Security OTP & Alert Email'}
-            style={{ flex: 1, minWidth: 220, fontSize: '0.8rem' }}
+            style={{ flex: 1, minWidth: 'min(220px, 100%)', fontSize: '0.8rem' }}
           />
           <button type="button" className="btn btn-secondary" onClick={handleSaveAlertEmail} disabled={emailChangeBusy} style={{ fontSize: '0.75rem' }}>
             {emailChangeBusy ? 'Saving...' : 'Save & Lock Email'}
@@ -1096,7 +1096,7 @@ export default function SecuritySettings() {
             value={allowedEmailsInput}
             onChange={e => setAllowedEmailsInput(e.target.value)}
             placeholder={userEmail || 'owner@company.com'}
-            style={{ flex: 1, minWidth: 230, fontSize: '0.8rem' }}
+            style={{ flex: 1, minWidth: 'min(230px, 100%)', fontSize: '0.8rem' }}
           />
           <button type="button" className="btn btn-primary" onClick={handleSaveAllowedEmails} disabled={savingAllowlist} style={{ fontSize: '0.75rem' }}>
             {savingAllowlist ? 'Locking...' : 'Lock Owner Email(s)'}

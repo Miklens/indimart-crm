@@ -24,7 +24,7 @@ const NAV_ITEMS = [
 ];
 
 export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onThemeToggle, onSignOut, onLock }) {
-  const { currentSection, setCurrentSection, leads, addLead, showBanner, invoiceHistory, gsUrl, gmailSyncing, lastGmailSync, syncGmailLeadsNow, syncStatus } = useApp();
+  const { currentSection, setCurrentSection, leads, addLead, showBanner, invoiceHistory, products, companySettings, gsUrl, gmailSyncing, lastGmailSync, syncGmailLeadsNow, syncStatus } = useApp();
   const { navigateToSection } = useAppUI() || {};
   const goToSection = (sec) => (navigateToSection ? navigateToSection(sec) : setCurrentSection(sec));
   const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
@@ -90,6 +90,8 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onTh
       await exportExecutiveExcel({
         leads,
         invoiceHistory,
+        products,
+        companySettings,
         reportTitle: 'IndiaMART CRM — Executive Report',
         filename: `IndiaMART_Executive_Report_${getLocalYmd()}.xlsx`,
       });

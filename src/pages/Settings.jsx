@@ -191,6 +191,8 @@ export default function Settings() {
       await exportExecutiveExcel({
         leads,
         invoiceHistory,
+        products,
+        companySettings,
         reportTitle: 'IndiaMART CRM — Dashboard Report',
         filename: `indiamart_CRM_REPORT_${getLocalYmd()}.xlsx`,
       });

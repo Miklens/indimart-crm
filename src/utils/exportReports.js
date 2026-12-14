@@ -1,4 +1,14 @@
-import { DATA_CONFIG, normalizeDisplayDate, isConfirmedOrderInvoice, getLocalYmd, getEffectiveLeadDeliveryStatus } from './dataConfig';
+import {
+  DATA_CONFIG,
+  normalizeDisplayDate,
+  isConfirmedOrderInvoice,
+  getLocalYmd,
+  getEffectiveLeadDeliveryStatus,
+  normalizeDeliveryStatus,
+  normalizeContact,
+  isValidContactPhone,
+  stripHtmlTags,
+} from './dataConfig';
 import { sanitizeSpreadsheetCell } from './security';
 
 const INDIAN_STATES = [
@@ -98,9 +108,83 @@ function cleanCityName(rawCity, rawState) {
   return city.split(' ').map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ');
 }
 
+function parseSortableDateMs(raw, fallbackTs = 0) {
+  if (raw) {
+    const s = String(raw).trim();
+    if (/^\d{2}[-/]\d{2}[-/]\d{4}$/.test(s)) {
+      const [d, m, y] = s.split(/[-/]/);
+      const t = new Date(`${y}-${m}-${d}T12:00:00`).getTime();
+      if (Number.isFinite(t)) return t;
+    }
+    const parsed = new Date(s).getTime();
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  const ts = Number(fallbackTs) || 0;
+  return Number.isFinite(ts) ? ts : 0;
+}
+
+function getInvNum(inv) {
+  const m = String(inv?.invoiceNumber || '').match(/(\d+)$/);
+  return m ? parseInt(m[1], 10) : 0;
+}
+
+function getLeadNum(id) {
+  const m = String(id || '').match(/\d+/);
+  return m ? parseInt(m[0], 10) : 0;
+}
+
+function extractMonthKey(raw) {
+  const dateStr = String(raw || '').trim();
+  if (/^\d{4}-\d{2}/.test(dateStr)) return dateStr.substring(0, 7);
+  if (/^\d{2}-\d{2}-\d{4}/.test(dateStr)) {
+    const parts = dateStr.split('-');
+    return `${parts[2]}-${parts[1]}`;
+  }
+  if (/^\d{2}\/\d{2}\/\d{4}/.test(dateStr)) {
+    const parts = dateStr.split('/');
+    return `${parts[2]}-${parts[1]}`;
+  }
+  return '';
+}
+
+function styleTableHeader(row, argbFill = 'FF10B981') {
+  row.height = 28;
+  row.eachCell(cell => {
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: argbFill } };
+    cell.font = { color: { argb: 'FFFFFFFF' }, bold: true, size: 11 };
+    cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+    cell.border = {
+      top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+      left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+      bottom: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+      right: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+    };
+  });
+}
+
+function styleTotalsRow(row, currencyCols = []) {
+  row.height = 24;
+  row.eachCell((cell, colNumber) => {
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2E8F0' } };
+    cell.font = { bold: true, size: 11, color: { argb: 'FF0F172A' } };
+    cell.border = {
+      top: { style: 'medium', color: { argb: 'FF64748B' } },
+      bottom: { style: 'double', color: { argb: 'FF0F172A' } },
+    };
+    if (currencyCols.includes(colNumber)) {
+      cell.numFmt = '"₹"#,##0';
+      cell.alignment = { vertical: 'middle', horizontal: 'right' };
+    } else {
+      cell.alignment = { vertical: 'middle', horizontal: 'left' };
+    }
+  });
+}
+
 export async function exportExecutiveExcel({
   leads = [],
   invoiceHistory = [],
+  products = [],
+  companySettings = {},
   reportTitle = 'IndiaMART CRM — Executive Report',
   filename = `IndiaMART_Executive_Report_${getLocalYmd()}.xlsx`,
 }) {
@@ -108,25 +192,127 @@ export async function exportExecutiveExcel({
   const wb = new ExcelJS.Workbook();
   const safeLeads = Array.isArray(leads) ? leads : [];
   const safeInvoices = Array.isArray(invoiceHistory) ? invoiceHistory : [];
+  const safeProducts = Array.isArray(products) ? products : [];
 
-  // ── 1. Dashboard Sheet ──────────────────────────────────────────────────
+  // Exact sorted order matching Leads.jsx UI (Date desc -> Timestamp desc -> IM-num desc)
+  const sortedLeads = [...safeLeads].sort((a, b) => {
+    const dateDiff = parseSortableDateMs(b?.date) - parseSortableDateMs(a?.date);
+    if (dateDiff !== 0) return dateDiff;
+    const tsDiff = (Number(b?.timestamp) || 0) - (Number(a?.timestamp) || 0);
+    if (tsDiff !== 0) return tsDiff;
+    return getLeadNum(b?.id) - getLeadNum(a?.id);
+  });
+
+  // Exact sorted order matching Invoices.jsx UI (Invoice number desc -> createdAt desc)
+  const sortedInvoices = [...safeInvoices].sort((a, b) => {
+    const nd = getInvNum(b) - getInvNum(a);
+    if (nd !== 0) return nd;
+    const latestA = a?.versions?.length ? a.versions[a.versions.length - 1] : a;
+    const latestB = b?.versions?.length ? b.versions[b.versions.length - 1] : b;
+    return parseSortableDateMs(latestB?.invoiceDate, b?.createdAt) - parseSortableDateMs(latestA?.invoiceDate, a?.createdAt);
+  });
+
+  // ── Shared exact UI metrics (100% parity with Dashboard.jsx) ──────────────
+  const paidInvoices = sortedInvoices.filter(inv => isConfirmedOrderInvoice(inv));
+  const proformaInvoices = sortedInvoices.filter(inv => !isConfirmedOrderInvoice(inv));
+
+  const confirmedRevenue = paidInvoices.reduce((s, inv) => {
+    const v = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
+    return s + (parseFloat(v.totalAmount) || 0);
+  }, 0);
+  const totalReceived = paidInvoices.reduce((s, inv) => {
+    const v = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
+    return s + (parseFloat(v.receivedAmount) || 0);
+  }, 0);
+  const pendingPaymentTotal = paidInvoices.reduce((s, inv) => {
+    const v = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
+    const tot = parseFloat(v.totalAmount) || 0;
+    const rec = parseFloat(v.receivedAmount) || 0;
+    return s + Math.max(0, tot - rec);
+  }, 0);
+  const proformaTotal = proformaInvoices.reduce((s, inv) => {
+    const v = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
+    return s + (parseFloat(v.totalAmount) || 0);
+  }, 0);
+
+  const billedLeadIds = new Set(
+    paidInvoices
+      .map(inv => {
+        const lead = DATA_CONFIG.getLeadForInvoice(inv, safeLeads);
+        return lead ? lead.id : null;
+      })
+      .filter(Boolean)
+  );
+  const lostLabels = DATA_CONFIG.getLostStatusLabels();
+  const wonLabels = DATA_CONFIG.getWonStatusLabels();
+  const closedSet = new Set([...wonLabels, ...lostLabels]);
+
+  const validLeads = safeLeads.filter(l => !lostLabels.includes(l.status)).length;
+  const conversionRate = validLeads ? ((billedLeadIds.size / validLeads) * 100).toFixed(0) : '0';
+  const contacted = safeLeads.filter(l => DATA_CONFIG.getContactedStatusLabels().includes(l.status));
+  const contactRate = safeLeads.length ? ((contacted.length / safeLeads.length) * 100).toFixed(0) : '0';
+  const projectedRevenue = safeLeads
+    .filter(l => !billedLeadIds.has(l.id) && !closedSet.has(l.status))
+    .reduce((sum, l) => sum + (parseFloat(l.orderValue) || 0), 0);
+
+  const invoicesByLeadId = {};
+  let dispatchedInvoices = 0;
+  let deliveredInvoices = 0;
+  const deliveredCustomerKeys = new Set();
+
+  sortedInvoices.forEach(inv => {
+    const matched = DATA_CONFIG.getLeadForInvoice(inv, safeLeads);
+    if (matched?.id) {
+      if (!invoicesByLeadId[matched.id]) invoicesByLeadId[matched.id] = [];
+      invoicesByLeadId[matched.id].push(inv);
+    }
+    const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
+    const ds = normalizeDeliveryStatus(latest.deliveryStatus ?? inv.deliveryStatus);
+    if (ds === 'Material Dispatched') dispatchedInvoices++;
+    if (ds === 'Material Reached') {
+      deliveredInvoices++;
+      const key = matched?.id || normalizeContact(inv.customerContact) || (inv.customerName || '').trim().toLowerCase() || inv.invoiceNumber;
+      if (key) deliveredCustomerKeys.add(key);
+    }
+  });
+
+  let unbilledDispatched = 0;
+  let unbilledDelivered = 0;
+  safeLeads.forEach(l => {
+    if (invoicesByLeadId[l.id]?.length) return;
+    const ds = getEffectiveLeadDeliveryStatus(l, []);
+    if (ds === 'Material Dispatched') unbilledDispatched++;
+    if (ds === 'Material Reached') {
+      unbilledDelivered++;
+      deliveredCustomerKeys.add(l.id);
+    }
+  });
+
+  const inTransitCount = dispatchedInvoices + unbilledDispatched;
+  const deliveredCount = deliveredInvoices + unbilledDelivered;
+  const deliveredCustomersCount = deliveredCustomerKeys.size;
+
+  const monthlyCost = typeof companySettings?.monthlyCost === 'number' ? companySettings.monthlyCost : 50000;
+
+  // ── 1. Dashboard Sheet (Exact UI Match) ──────────────────────────────────
   const ds = wb.addWorksheet('Dashboard');
-  ds.getColumn(1).width = 32;
+  ds.getColumn(1).width = 34;
   ds.getColumn(2).width = 22;
-  ds.getColumn(3).width = 22;
-  ds.getColumn(4).width = 11;
-  ds.getColumn(5).width = 11;
+  ds.getColumn(3).width = 28;
+  ds.getColumn(4).width = 14;
+  ds.getColumn(5).width = 14;
 
   const dsCenter = { horizontal: 'center', vertical: 'middle', wrapText: true };
   const dsLeft = { horizontal: 'left', vertical: 'middle', wrapText: true };
-  const dsThin = { style: 'thin' };
+  const dsRight = { horizontal: 'right', vertical: 'middle', wrapText: true };
+  const dsThin = { style: 'thin', color: { argb: 'FFCBD5E1' } };
   const dsBord = { top: dsThin, left: dsThin, bottom: dsThin, right: dsThin };
   const greenFill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF10B981' } };
   const blueFill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF3B82F6' } };
   const purpleFill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF8B5CF6' } };
   const amberFill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF59E0B' } };
-  const redFill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEF4444' } };
-  const darkFill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E293B' } };
+  const indigoFill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF6366F1' } };
+  const darkFill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F172A' } };
   const whiteBold = { color: { argb: 'FFFFFFFF' }, bold: true, size: 11 };
 
   const dsSection = (label, fill) => {
@@ -136,24 +322,37 @@ export async function exportExecutiveExcel({
     r.getCell(1).font = whiteBold;
     r.getCell(1).alignment = dsCenter;
     r.getCell(1).border = dsBord;
-    r.height = 22;
+    r.height = 24;
   };
-  const dsColHead = (c1, c2, c3) => {
-    const r = ds.addRow([c1, c2, c3, '', '']);
-    ds.mergeCells(r.number, 4, r.number, 5);
-    [1, 2, 3].forEach(col => {
+  const dsColHead = (c1, c2, c3, c4 = '') => {
+    const has4 = Boolean(c4);
+    const r = ds.addRow([c1, c2, c3, c4, '']);
+    if (!has4) {
+      ds.mergeCells(r.number, 3, r.number, 5);
+    } else {
+      ds.mergeCells(r.number, 4, r.number, 5);
+    }
+    const cols = has4 ? [1, 2, 3, 4] : [1, 2, 3];
+    cols.forEach(col => {
       r.getCell(col).font = { bold: true, color: { argb: 'FFFFFFFF' } };
       r.getCell(col).fill = darkFill;
       r.getCell(col).alignment = dsCenter;
       r.getCell(col).border = dsBord;
     });
+    r.height = 22;
   };
-  const dsDataRow = (c1, c2, c3, extraFn) => {
-    const r = ds.addRow([c1, c2, c3, '', '']);
-    ds.mergeCells(r.number, 4, r.number, 5);
+  const dsDataRow = (c1, c2, c3, extraFn, c4 = null) => {
+    const has4 = c4 !== null;
+    const r = ds.addRow([c1, c2, c3, has4 ? c4 : '', '']);
+    if (!has4) {
+      ds.mergeCells(r.number, 3, r.number, 5);
+    } else {
+      ds.mergeCells(r.number, 4, r.number, 5);
+    }
     r.getCell(1).alignment = dsLeft;
-    r.getCell(2).alignment = dsCenter;
-    r.getCell(3).alignment = dsCenter;
+    r.getCell(2).alignment = dsRight;
+    r.getCell(3).alignment = has4 ? dsRight : dsCenter;
+    if (has4) r.getCell(4).alignment = dsCenter;
     r.eachCell(c => { c.border = dsBord; });
     if (extraFn) extraFn(r);
     return r;
@@ -165,383 +364,479 @@ export async function exportExecutiveExcel({
   titleR.getCell(1).font = { bold: true, size: 14, color: { argb: 'FFFFFFFF' } };
   titleR.getCell(1).fill = darkFill;
   titleR.getCell(1).alignment = dsCenter;
-  titleR.height = 28;
+  titleR.height = 30;
 
-  const dsPaidInv = safeInvoices.filter(inv => isConfirmedOrderInvoice(inv, safeLeads));
-  const dsConfirmedRev = dsPaidInv.reduce((s, inv) => {
-    const v = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
-    return s + (parseFloat(v.totalAmount) || 0);
-  }, 0);
-  const dsTotalReceived = dsPaidInv.reduce((s, inv) => {
-    const v = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
-    return s + (parseFloat(v.receivedAmount) || 0);
-  }, 0);
-  const dsPending = dsPaidInv.reduce((s, inv) => {
-    const v = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
-    return s + Math.max(0, (parseFloat(v.totalAmount) || 0) - (parseFloat(v.receivedAmount) || 0));
-  }, 0);
-  const dsBilledIds = new Set(
-    dsPaidInv.map(inv => {
-      const matched = DATA_CONFIG.getLeadForInvoice(inv, safeLeads);
-      return matched?.id || inv.leadId || null;
-    }).filter(Boolean)
-  );
-  const dsValidLeads = safeLeads.filter(l => !DATA_CONFIG.getLostStatusLabels().includes(l.status)).length;
-  const dsConvRate = dsValidLeads ? ((dsBilledIds.size / dsValidLeads) * 100).toFixed(1) : '0';
-  const dsContactedCount = safeLeads.filter(l => ['Contacted', 'Quoted', 'Won'].includes(DATA_CONFIG.getSimpleStatusLabel(l.status))).length;
-  const dsContactRate = safeLeads.length ? ((dsContactedCount / safeLeads.length) * 100).toFixed(1) : '0';
-  const dsInvsByLead = {};
-  safeInvoices.forEach(inv => {
-    const matched = DATA_CONFIG.getLeadForInvoice(inv, safeLeads);
-    if (matched?.id) {
-      if (!dsInvsByLead[matched.id]) dsInvsByLead[matched.id] = [];
-      dsInvsByLead[matched.id].push(inv);
-    }
-  });
-  const dsInTransit = safeLeads.filter(l => getEffectiveLeadDeliveryStatus(l, dsInvsByLead[l.id]) === 'Material Dispatched').length
-    + safeInvoices.filter(inv => {
-      const v = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
-      const matched = DATA_CONFIG.getLeadForInvoice(inv, safeLeads);
-      return !matched && v.deliveryStatus === 'Material Dispatched';
-    }).length;
-  const dsWonAll = DATA_CONFIG.getWonStatusLabels();
-  const dsProjectedRev = safeLeads
-    .filter(l => !dsBilledIds.has(l.id) && !['Lost', 'Not Responding', 'Not Interested', 'Won'].includes(DATA_CONFIG.getSimpleStatusLabel(l.status)))
-    .reduce((s, l) => s + (parseFloat(l.orderValue) || 0), 0);
-
-  dsSection('📊  KEY PERFORMANCE INDICATORS', greenFill);
-  dsColHead('KPI', 'Value', 'Notes');
+  dsSection('KEY PERFORMANCE INDICATORS (MATCHING APP DASHBOARD)', greenFill);
+  dsColHead('KPI', 'Value', 'Details / Breakdown');
   [
-    ['Pipeline Enquiries', safeLeads.length, `${dsContactRate}% Contacted`, false],
-    ['Actual Sales (Billed)', dsConfirmedRev, `From ${dsPaidInv.length} orders`, true],
-    ['Outstanding Payments', dsPending, `Collected: ₹${dsTotalReceived.toLocaleString('en-IN')}`, true],
-    ['In-Transit Orders', dsInTransit, 'Material Dispatched', false],
-    ['Projected Revenue', dsProjectedRev, 'Unbilled Enquiries', true],
-    ['Conversion Rate', `${dsConvRate}%`, `${dsBilledIds.size} Billed / ${dsValidLeads} Valid`, false],
+    ['Actual Billed Sales', confirmedRevenue, `From ${paidInvoices.length} Confirmed Order${paidInvoices.length !== 1 ? 's' : ''}`, true],
+    ['Payment Collected', totalReceived, 'Received on Confirmed Orders', true],
+    ['Outstanding Balance', Math.max(0, pendingPaymentTotal), `Billed ₹${confirmedRevenue.toLocaleString('en-IN')} - Collected ₹${totalReceived.toLocaleString('en-IN')}`, true],
+    ['Open Proforma Quotes', proformaTotal, `${proformaInvoices.length} Unpaid Quote${proformaInvoices.length !== 1 ? 's' : ''}`, true],
+    ['Projected Pipeline', projectedRevenue, 'Open Unbilled Enquiries', true],
+    ['Pipeline Leads', safeLeads.length, `${contactRate}% Contacted (${contacted.length})`, false],
+    ['Conversion Success', `${conversionRate}%`, `${billedLeadIds.size} Billed / ${validLeads} Valid`, false],
+    ['In-Transit / Delivered', `${inTransitCount} / ${deliveredCount}`, `${deliveredCustomersCount} Customers Delivered`, false],
   ].forEach(([kpi, val, note, isCurrency]) => {
     dsDataRow(kpi, val, note, r => {
       r.getCell(1).font = { bold: true };
-      r.getCell(2).font = { bold: true, size: 12, color: { argb: 'FF10B981' } };
-      r.getCell(3).font = { size: 10, color: { argb: 'FF64748B' } };
+      r.getCell(2).font = { bold: true, size: 12, color: { argb: 'FF059669' } };
+      r.getCell(2).alignment = isCurrency ? dsRight : dsCenter;
+      r.getCell(3).font = { size: 10, color: { argb: 'FF475569' } };
       if (isCurrency) r.getCell(2).numFmt = '"₹"#,##0';
     });
   });
   ds.addRow([]);
 
-  // Status Distribution
-  dsSection('🎯  LEAD STATUS DISTRIBUTION', blueFill);
-  dsColHead('Status', 'Count', '% of Total');
-  const dsStatusCounts = {};
-  safeLeads.forEach(l => {
-    const simple = DATA_CONFIG.getSimpleStatusLabel(l.status);
-    dsStatusCounts[simple] = (dsStatusCounts[simple] || 0) + 1;
-  });
-  const dsWonOnes = ['Won'];
-  const dsLostOnes = ['Lost', 'Not Responding', 'Not Interested'];
-  const orderedStatuses = ['New Enquiry', 'Contacted', 'Quoted', 'Not Responding', 'Won', 'Lost', 'Not Interested'];
-
-  orderedStatuses.forEach(status => {
-    const count = dsStatusCounts[status] || 0;
-    dsDataRow(status, count, safeLeads.length ? `${((count / safeLeads.length) * 100).toFixed(1)}%` : '0%', r => {
-      if (dsWonOnes.includes(status)) {
-        r.getCell(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD1FAE5' } };
-        r.getCell(1).font = { bold: true, color: { argb: 'FF065F46' } };
-      } else if (dsLostOnes.includes(status)) {
-        r.getCell(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEE2E2' } };
-        r.getCell(1).font = { color: { argb: 'FF991B1B' } };
-      }
-    });
-  });
-  ds.addRow([]);
-
-  // Top Products
-  dsSection('🏆  TOP PRODUCTS BY REVENUE', purpleFill);
-  dsColHead('Product', 'Revenue (₹)', 'Share %');
-  const dsProdRev = {};
-  if (dsPaidInv.length) {
-    dsPaidInv.forEach(inv => {
-      const v = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
-      (v.items || []).forEach(p => {
-        if (!p.name) return;
-        dsProdRev[p.name] = (dsProdRev[p.name] || 0) + ((parseFloat(p.price) || 0) * (parseFloat(p.qty) || 1));
-      });
-    });
-  } else {
-    safeLeads.filter(l => dsWonAll.includes(l.status)).forEach(l => {
-      (l.productList || [{ name: l.product, price: l.orderValue, qty: 1 }]).forEach(p => {
-        if (!p.name) return;
-        dsProdRev[p.name] = (dsProdRev[p.name] || 0) + ((parseFloat(p.price) || 0) * (parseFloat(p.qty) || 1));
-      });
-    });
-  }
-  const dsTopProds = Object.entries(dsProdRev).sort((a, b) => b[1] - a[1]).slice(0, 10);
-  const dsTotalProdRev = dsTopProds.reduce((s, [, v]) => s + v, 0);
-  dsTopProds.forEach(([name, rev], i) => {
-    dsDataRow(`${i + 1}. ${name}`, rev, dsTotalProdRev ? `${((rev / dsTotalProdRev) * 100).toFixed(1)}%` : '0%', r => {
-      r.getCell(2).numFmt = '"₹"#,##0';
-      if (i === 0) {
-        r.eachCell(c => {
-          c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF3C7' } };
-          c.font = { bold: true, color: { argb: 'FF92400E' } };
-        });
-      }
-    });
-  });
-  ds.addRow([]);
-
-  // City-wise Revenue
-  dsSection('🗺️  CITY-WISE REVENUE', amberFill);
-  dsColHead('City', 'Revenue (₹)', 'Share %');
-  const dsCityRev = {};
-  if (dsPaidInv.length) {
-    dsPaidInv.forEach(inv => {
-      const v = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
-      const city = cleanCityName(v.customerCity || inv.customerCity || inv.city, v.customerState || inv.customerState || inv.state);
-      dsCityRev[city] = (dsCityRev[city] || 0) + (parseFloat(v.totalAmount) || 0);
-    });
-  } else {
-    safeLeads.filter(l => dsWonAll.includes(l.status)).forEach(l => {
-      const city = cleanCityName(l.city, l.state);
-      dsCityRev[city] = (dsCityRev[city] || 0) + (parseFloat(l.orderValue) || 0);
-    });
-  }
-  const dsTopCities = Object.entries(dsCityRev).sort((a, b) => b[1] - a[1]).slice(0, 10);
-  const dsTotalCityRev = dsTopCities.reduce((s, [, v]) => s + v, 0);
-  dsTopCities.forEach(([city, rev]) => {
-    dsDataRow(sanitizeSpreadsheetCell(city), rev, dsTotalCityRev ? `${((rev / dsTotalCityRev) * 100).toFixed(1)}%` : '0%', r => {
-      r.getCell(2).numFmt = '"₹"#,##0';
-    });
-  });
-  ds.addRow([]);
-
-  // Sales Funnel
-  dsSection('🔽  SALES FUNNEL', redFill);
-  dsColHead('Stage', 'Count', 'Conversion %');
-  const dsQuotedSt = ['Quotation Sent', 'Negotiation', ...dsWonAll];
-  const pct100 = n => safeLeads.length ? `${((n / safeLeads.length) * 100).toFixed(1)}%` : '0%';
-  const quotedCount = safeLeads.filter(l => dsQuotedSt.includes(l.status)).length;
-  const wonCount = safeLeads.filter(l => dsWonAll.includes(l.status)).length;
+  // Marketing ROI section (matching App Dashboard)
+  const netReturn = confirmedRevenue - monthlyCost;
+  const roiPct = monthlyCost > 0 ? ((confirmedRevenue / monthlyCost) * 100).toFixed(0) : '0';
+  const costPerLead = safeLeads.length && monthlyCost ? Math.round(monthlyCost / safeLeads.length) : 0;
+  const costPerOrder = billedLeadIds.size && monthlyCost ? Math.round(monthlyCost / billedLeadIds.size) : 0;
+  dsSection('MARKETING ROI & ACQUISITION ECONOMICS', indigoFill);
+  dsColHead('Metric', 'Value', 'Notes');
   [
-    ['Total Leads', safeLeads.length, '100%'],
-    ['Contacted', dsContactedCount, pct100(dsContactedCount)],
-    ['Quoted / Negotiation', quotedCount, pct100(quotedCount)],
-    ['Converted / Billed', dsBilledIds.size, dsValidLeads ? `${((dsBilledIds.size / dsValidLeads) * 100).toFixed(1)}%` : '0%'],
-    ['Won (All Stages)', wonCount, pct100(wonCount)],
-  ].forEach(([stage, cnt, p]) => dsDataRow(stage, cnt, p));
+    ['Monthly Ad / Subscription Spend', monthlyCost, 'Configured IndiaMART monthly cost', true],
+    ['Net Return', netReturn, `${roiPct}% ROI`, true],
+    ['Cost Per Lead', costPerLead, `${safeLeads.length} total captured`, true],
+    ['Cost Per Paid Order', costPerOrder, `${billedLeadIds.size} billed conversions`, true],
+  ].forEach(([metric, val, note, isCurrency]) => {
+    dsDataRow(metric, val, note, r => {
+      r.getCell(1).font = { bold: true };
+      r.getCell(2).font = { bold: true, color: { argb: netReturn < 0 && metric === 'Net Return' ? 'FFDC2626' : 'FF0F172A' } };
+      r.getCell(3).font = { size: 10, color: { argb: 'FF475569' } };
+      if (isCurrency) r.getCell(2).numFmt = '"₹"#,##0';
+    });
+  });
   ds.addRow([]);
 
-  // Monthly Trend
-  dsSection('📈  MONTHLY REVENUE TREND', greenFill);
-  dsColHead('Month', 'Received (₹)', 'Leads Added');
+  // Lead Status Distribution (exact l.status grouping matching Dashboard Donut)
+  dsSection('LEAD STATUS DISTRIBUTION', blueFill);
+  dsColHead('Lead Status', 'Count', '% of Pipeline');
+  const rawStatusCounts = {};
+  safeLeads.forEach(l => {
+    const st = l.status || 'New Enquiry';
+    rawStatusCounts[st] = (rawStatusCounts[st] || 0) + 1;
+  });
+  Object.entries(rawStatusCounts)
+    .sort((a, b) => b[1] - a[1])
+    .forEach(([status, count]) => {
+      dsDataRow(status, count, safeLeads.length ? `${((count / safeLeads.length) * 100).toFixed(1)}%` : '0%', r => {
+        r.getCell(2).alignment = dsCenter;
+        if (wonLabels.includes(status)) {
+          r.getCell(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD1FAE5' } };
+          r.getCell(1).font = { bold: true, color: { argb: 'FF065F46' } };
+        } else if (lostLabels.includes(status)) {
+          r.getCell(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEE2E2' } };
+          r.getCell(1).font = { color: { argb: 'FF991B1B' } };
+        }
+      });
+    });
+  ds.addRow([]);
+
+  // Monthly Revenue & Pipeline Trend (exact Dashboard calculation)
+  dsSection('MONTHLY REVENUE & PIPELINE TREND', greenFill);
+  dsColHead('Month', 'Collected (₹)', 'Billed Sales (₹)', 'New Enquiries');
   const dsMonthly = {};
-  const extractMonthKey = (raw) => {
-    const dateStr = String(raw || '').trim();
-    if (/^\d{4}-\d{2}/.test(dateStr)) return dateStr.substring(0, 7);
-    if (/^\d{2}-\d{2}-\d{4}/.test(dateStr)) {
-      const parts = dateStr.split('-');
-      return `${parts[2]}-${parts[1]}`;
-    }
-    if (/^\d{2}\/\d{2}\/\d{4}/.test(dateStr)) {
-      const parts = dateStr.split('/');
-      return `${parts[2]}-${parts[1]}`;
-    }
-    return '';
-  };
   safeLeads.forEach(l => {
     const month = extractMonthKey(l.date);
     if (!month) return;
-    if (!dsMonthly[month]) dsMonthly[month] = { revenue: 0, count: 0 };
+    if (!dsMonthly[month]) dsMonthly[month] = { received: 0, billed: 0, count: 0 };
     dsMonthly[month].count++;
   });
-  dsPaidInv.forEach(inv => {
+  paidInvoices.forEach(inv => {
     const v = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
     const month = extractMonthKey(v.invoiceDate || inv.createdAt);
     if (!month) return;
-    if (!dsMonthly[month]) dsMonthly[month] = { revenue: 0, count: 0 };
-    dsMonthly[month].revenue += (parseFloat(v.receivedAmount) || 0);
+    if (!dsMonthly[month]) dsMonthly[month] = { received: 0, billed: 0, count: 0 };
+    dsMonthly[month].received += (parseFloat(v.receivedAmount) || 0);
+    dsMonthly[month].billed += (parseFloat(v.totalAmount) || 0);
   });
   Object.keys(dsMonthly).sort().forEach(month => {
-    dsDataRow(month, dsMonthly[month].revenue, dsMonthly[month].count, r => {
+    const row = dsMonthly[month];
+    dsDataRow(month, row.received, row.billed, r => {
+      r.getCell(2).numFmt = '"₹"#,##0';
+      r.getCell(3).numFmt = '"₹"#,##0';
+    }, row.count);
+  });
+  ds.addRow([]);
+
+  // Top Categories by Revenue (matching Dashboard.jsx catalog matching)
+  const categoryRevenue = {};
+  safeLeads.filter(l => wonLabels.includes(l.status)).forEach(l => {
+    (l.productList || [{ name: l.product, price: l.orderValue, qty: 1 }]).forEach(item => {
+      if (!item?.name) return;
+      const clean = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const resolvedName = item.linkedProduct || l.linkedProduct || item.name;
+      const matchedProduct = safeProducts.find(p => clean(p.name) === clean(resolvedName))
+        || safeProducts.find(p => clean(p.name) === clean(item.name));
+      const category = matchedProduct?.category || 'Other Products';
+      const amount = (parseFloat(item.price) || 0) * (parseFloat(item.qty) || 1);
+      categoryRevenue[category] = (categoryRevenue[category] || 0) + amount;
+    });
+  });
+  const totalCatRev = Object.values(categoryRevenue).reduce((s, v) => s + v, 0);
+  const topCategories = Object.entries(categoryRevenue).sort((a, b) => b[1] - a[1]);
+  if (topCategories.length > 0) {
+    dsSection('TOP CATEGORIES BY REVENUE', purpleFill);
+    dsColHead('Category', 'Revenue (₹)', 'Share %');
+    topCategories.forEach(([cat, rev], idx) => {
+      dsDataRow(`${idx + 1}. ${sanitizeSpreadsheetCell(cat)}`, rev, totalCatRev ? `${((rev / totalCatRev) * 100).toFixed(1)}%` : '0%', r => {
+        r.getCell(2).numFmt = '"₹"#,##0';
+      });
+    });
+    ds.addRow([]);
+  }
+
+  // City-wise Revenue (exact Dashboard.jsx paidInvoices calculation)
+  dsSection('CITY-WISE REVENUE PERFORMANCE', amberFill);
+  dsColHead('City', 'Revenue (₹)', 'Share %');
+  const dsCityRev = {};
+  paidInvoices.forEach(inv => {
+    const v = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
+    const city = cleanCityName(inv.customerCity || inv.city, inv.customerState || inv.state);
+    dsCityRev[city] = (dsCityRev[city] || 0) + (parseFloat(v.totalAmount) || 0);
+  });
+  const totalCityRev = Object.values(dsCityRev).reduce((s, v) => s + v, 0);
+  Object.entries(dsCityRev).sort((a, b) => b[1] - a[1]).slice(0, 15).forEach(([city, rev]) => {
+    dsDataRow(sanitizeSpreadsheetCell(city), rev, totalCityRev ? `${((rev / totalCityRev) * 100).toFixed(1)}%` : '0%', r => {
       r.getCell(2).numFmt = '"₹"#,##0';
     });
   });
 
-  // ── 2. Leads Sheet ──────────────────────────────────────────────────────
-  const ws = wb.addWorksheet('Leads');
-  ws.columns = [
-    { header: 'Date', width: 15 },
-    { header: 'Lead ID', width: 12 },
-    { header: 'Customer Name', width: 25 },
-    { header: 'Mobile Number', width: 18 },
-    { header: 'City', width: 15 },
-    { header: 'State', width: 15 },
-    { header: 'Source', width: 18 },
-    { header: 'GST No.', width: 18 },
-    { header: 'Product Name', width: 30 },
-    { header: 'Qty', width: 8 },
-    { header: 'Unit Price', width: 12 },
-    { header: 'Subtotal', width: 12 },
-    { header: 'Total Value', width: 15 },
-    { header: 'Current Status', width: 20 },
-    { header: 'Follow-up', width: 15 },
-    { header: 'Lost Reason', width: 20 },
-    { header: 'Remarks', width: 35 },
+  // ── 2. Order-Wise Sales Sheet (Confirmed Orders, newest first) ────────────
+  const os = wb.addWorksheet('Order-Wise Sales');
+  os.columns = [
+    { header: 'Order / Invoice No.', width: 20 },
+    { header: 'Order Date', width: 14 },
+    { header: 'Customer Name', width: 26 },
+    { header: 'Mobile Number', width: 16 },
+    { header: 'City', width: 18 },
+    { header: 'State', width: 16 },
+    { header: 'Products Ordered', width: 38 },
+    { header: 'Total Qty', width: 11 },
+    { header: 'Order Total (₹)', width: 16 },
+    { header: 'Received (₹)', width: 16 },
+    { header: 'Balance Due (₹)', width: 16 },
+    { header: 'Payment Status', width: 15 },
+    { header: 'Delivery Status', width: 18 },
+    { header: 'Lead ID', width: 11 },
   ];
+  styleTableHeader(os.getRow(1), 'FF10B981');
 
-  const headerRow = ws.getRow(1);
-  headerRow.height = 30;
-  headerRow.eachCell(cell => {
-    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF10B981' } };
-    cell.font = { color: { argb: 'FFFFFFFF' }, bold: true, size: 12 };
-    cell.alignment = { vertical: 'middle', horizontal: 'center' };
-    cell.border = {
-      top: { style: 'thin', color: { argb: 'FF059669' } },
-      left: { style: 'thin', color: { argb: 'FF059669' } },
-      bottom: { style: 'thin', color: { argb: 'FF059669' } },
-      right: { style: 'thin', color: { argb: 'FF059669' } },
-    };
+  let osTotalAmt = 0;
+  let osTotalRec = 0;
+  let osTotalDue = 0;
+  let osTotalQty = 0;
+
+  paidInvoices.forEach(inv => {
+    const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
+    const items = Array.isArray(latest.items) ? latest.items.filter(it => it?.name) : [];
+    const itemsSummary = items.map(it => `${it.name}${it.qty ? ` × ${it.qty} ${it.unit || ''}`.trimEnd() : ''}`).join(', ');
+    const qtySum = items.reduce((s, it) => s + (parseFloat(it.qty) || 0), 0);
+    const totalAmt = parseFloat(latest.totalAmount) || 0;
+    const receivedAmt = parseFloat(latest.receivedAmount) || 0;
+    const balanceDue = Math.max(0, totalAmt - receivedAmt);
+    const deliv = normalizeDeliveryStatus(latest.deliveryStatus ?? inv.deliveryStatus);
+
+    osTotalAmt += totalAmt;
+    osTotalRec += receivedAmt;
+    osTotalDue += balanceDue;
+    osTotalQty += qtySum;
+
+    const row = os.addRow([
+      sanitizeSpreadsheetCell(inv.invoiceNumber),
+      normalizeDisplayDate(latest.invoiceDate || ''),
+      sanitizeSpreadsheetCell(latest.customerName || inv.customerName || ''),
+      sanitizeSpreadsheetCell(latest.customerContact || inv.customerContact || ''),
+      sanitizeSpreadsheetCell(cleanCityName(latest.customerCity || inv.customerCity || inv.city, latest.customerState || inv.customerState || inv.state)),
+      sanitizeSpreadsheetCell(latest.customerState || inv.customerState || ''),
+      sanitizeSpreadsheetCell(itemsSummary || '-'),
+      qtySum,
+      totalAmt,
+      receivedAmt,
+      balanceDue,
+      sanitizeSpreadsheetCell(latest.paymentStatus || 'Pending'),
+      sanitizeSpreadsheetCell(deliv),
+      sanitizeSpreadsheetCell(inv.leadId || latest.leadId || ''),
+    ]);
+    row.getCell(8).alignment = { vertical: 'middle', horizontal: 'center' };
+    [9, 10, 11].forEach(c => {
+      row.getCell(c).numFmt = '"₹"#,##0';
+      row.getCell(c).alignment = { vertical: 'middle', horizontal: 'right' };
+    });
+    row.eachCell((cell, col) => {
+      if (![8, 9, 10, 11].includes(col)) {
+        cell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
+      }
+    });
   });
 
-  let currentRow = 2;
-  safeLeads.forEach(l => {
-    const productList = l.productList && l.productList.length
-      ? l.productList
-      : [{ name: l.product, qty: 1, price: l.orderValue }];
-    const rowCount = productList.length;
+  if (paidInvoices.length > 0) {
+    const totRow = os.addRow([
+      `TOTAL (${paidInvoices.length} Orders)`, '', '', '', '', '', '', osTotalQty,
+      osTotalAmt, osTotalRec, osTotalDue, '', '', '',
+    ]);
+    styleTotalsRow(totRow, [9, 10, 11]);
+    totRow.getCell(8).alignment = { vertical: 'middle', horizontal: 'center' };
+  }
+  os.autoFilter = { from: 'A1', to: `N${Math.max(1, paidInvoices.length + 1)}` };
+  os.views = [{ state: 'frozen', ySplit: 1 }];
 
-    productList.forEach((p, idx) => {
-      const rowData = [
-        idx === 0 ? normalizeDisplayDate(l.date) : '',
-        idx === 0 ? sanitizeSpreadsheetCell(l.id) : '',
-        idx === 0 ? sanitizeSpreadsheetCell(l.customerName) : '',
-        idx === 0 ? sanitizeSpreadsheetCell(l.contact) : '',
-        idx === 0 ? sanitizeSpreadsheetCell(cleanCityName(l.city, l.state)) : '',
-        idx === 0 ? sanitizeSpreadsheetCell(l.state) : '',
-        idx === 0 ? sanitizeSpreadsheetCell(l.source || '') : '',
-        idx === 0 ? sanitizeSpreadsheetCell(l.gst || '') : '',
-        sanitizeSpreadsheetCell(p.name || ''),
-        parseFloat(p.qty) || 0,
-        parseFloat(p.price) || 0,
-        (parseFloat(p.price) || 0) * (parseFloat(p.qty) || 0),
-        idx === 0 ? (parseFloat(l.orderValue) || 0) : '',
-        idx === 0 ? sanitizeSpreadsheetCell(DATA_CONFIG.getSimpleStatusLabel(l.status)) : '',
-        idx === 0 ? normalizeDisplayDate(l.followUpDate) : '',
-        idx === 0 ? sanitizeSpreadsheetCell(l.lostReason || '') : '',
-        idx === 0 ? sanitizeSpreadsheetCell(l.remarks || '') : '',
-      ];
-
-      const row = ws.addRow(rowData);
-      row.getCell(11).numFmt = '"₹"#,##0';
-      row.getCell(12).numFmt = '"₹"#,##0';
-      row.getCell(13).numFmt = '"₹"#,##0';
-
-      if (idx === 0) {
-        const statusCell = row.getCell(14);
-        const simple = DATA_CONFIG.getSimpleStatusLabel(l.status);
-        if (dsWonOnes.includes(simple)) {
-          statusCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD1FAE5' } };
-          statusCell.font = { color: { argb: 'FF065F46' }, bold: true };
-        } else if (dsLostOnes.includes(simple)) {
-          statusCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEE2E2' } };
-          statusCell.font = { color: { argb: 'FF991B1B' } };
-        }
-      }
-
-      row.eachCell(cell => {
-        cell.alignment = { vertical: 'top', wrapText: true };
+  // ── 3. Customer Summary Sheet (Matches Sales History UI, highest billed first) ─
+  const customerMap = new Map();
+  sortedInvoices.forEach(inv => {
+    const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
+    const rawC = inv.customerContact || inv.contact || '';
+    const phone = isValidContactPhone(rawC) ? normalizeContact(rawC) : '';
+    const name = stripHtmlTags(latest.customerName || inv.customerName || '').trim() || 'Customer';
+    const key = phone || name.toLowerCase() || inv.invoiceNumber;
+    if (!customerMap.has(key)) {
+      customerMap.set(key, {
+        name,
+        contact: phone,
+        city: cleanCityName(latest.customerCity || inv.customerCity || inv.city, latest.customerState || inv.customerState || inv.state),
+        state: latest.customerState || inv.customerState || '',
+        confirmedOrders: 0,
+        openQuotes: 0,
+        totalBilled: 0,
+        totalReceived: 0,
+        deliveredOrders: 0,
+      });
+    }
+    const entry = customerMap.get(key);
+    const totalAmt = parseFloat(latest.totalAmount) || 0;
+    const recAmt = parseFloat(latest.receivedAmount) || 0;
+    const deliv = normalizeDeliveryStatus(latest.deliveryStatus ?? inv.deliveryStatus);
+    if (deliv === 'Material Reached') entry.deliveredOrders++;
+    if (isConfirmedOrderInvoice(inv)) {
+      entry.confirmedOrders++;
+      entry.totalBilled += totalAmt;
+      entry.totalReceived += recAmt;
+    } else {
+      entry.openQuotes++;
+    }
+  });
+  const sortedCustomerRows = Array.from(customerMap.values()).sort((a, b) => b.totalBilled - a.totalBilled);
+  if (sortedCustomerRows.length > 0) {
+    const cs = wb.addWorksheet('Customer Summary');
+    cs.columns = [
+      { header: 'Customer Name', width: 28 },
+      { header: 'Mobile Number', width: 16 },
+      { header: 'City', width: 18 },
+      { header: 'State', width: 16 },
+      { header: 'Confirmed Orders', width: 16 },
+      { header: 'Open Quotes', width: 14 },
+      { header: 'Lifetime Billed (₹)', width: 18 },
+      { header: 'Collected (₹)', width: 16 },
+      { header: 'Balance Due (₹)', width: 16 },
+      { header: 'Delivered Orders', width: 16 },
+      { header: 'VIP Tier', width: 12 },
+    ];
+    styleTableHeader(cs.getRow(1), 'FF3B82F6');
+    let csBilled = 0;
+    let csRec = 0;
+    let csDue = 0;
+    sortedCustomerRows.forEach(c => {
+      const due = Math.max(0, c.totalBilled - c.totalReceived);
+      const isVip = c.totalBilled >= 50000 || c.confirmedOrders >= 3;
+      csBilled += c.totalBilled;
+      csRec += c.totalReceived;
+      csDue += due;
+      const r = cs.addRow([
+        sanitizeSpreadsheetCell(c.name),
+        sanitizeSpreadsheetCell(c.contact),
+        sanitizeSpreadsheetCell(c.city),
+        sanitizeSpreadsheetCell(c.state),
+        c.confirmedOrders,
+        c.openQuotes,
+        c.totalBilled,
+        c.totalReceived,
+        due,
+        c.deliveredOrders,
+        isVip ? 'VIP' : 'Standard',
+      ]);
+      [5, 6, 10, 11].forEach(col => { r.getCell(col).alignment = { vertical: 'middle', horizontal: 'center' }; });
+      [7, 8, 9].forEach(col => {
+        r.getCell(col).numFmt = '"₹"#,##0';
+        r.getCell(col).alignment = { vertical: 'middle', horizontal: 'right' };
       });
     });
+    const csTot = cs.addRow([
+      `TOTAL (${sortedCustomerRows.length} Customers)`, '', '', '',
+      sortedCustomerRows.reduce((s, c) => s + c.confirmedOrders, 0),
+      sortedCustomerRows.reduce((s, c) => s + c.openQuotes, 0),
+      csBilled, csRec, csDue,
+      sortedCustomerRows.reduce((s, c) => s + c.deliveredOrders, 0), '',
+    ]);
+    styleTotalsRow(csTot, [7, 8, 9]);
+    cs.autoFilter = { from: 'A1', to: `K${sortedCustomerRows.length + 1}` };
+    cs.views = [{ state: 'frozen', ySplit: 1 }];
+  }
 
-    if (rowCount > 1) {
-      const mergeCols = [1, 2, 3, 4, 5, 6, 7, 8, 13, 14, 15, 16, 17];
-      mergeCols.forEach(col => {
-        ws.mergeCells(currentRow, col, currentRow + rowCount - 1, col);
-      });
-    }
-    currentRow += rowCount;
-  });
-  ws.views = [{ state: 'frozen', ySplit: 1 }];
-
-  // ── 3. Summary Sheet ────────────────────────────────────────────────────
-  const ss = wb.addWorksheet('Summary');
-  const totalValue = safeLeads.reduce((s, l) => s + (parseFloat(l.orderValue) || 0), 0);
-  const convRate = parseFloat(dsConvRate) || 0;
-  const pendingValidCount = Math.max(0, dsValidLeads - dsBilledIds.size);
-  const pendingPct = dsValidLeads > 0 ? Math.max(0, 100 - convRate).toFixed(1) : '0.0';
-
-  ss.addRow(['Metric', 'Value', 'Percentage']);
-  ss.getRow(1).eachCell(cell => {
-    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF3B82F6' } };
-    cell.font = { color: { argb: 'FFFFFFFF' }, bold: true, size: 12 };
-    cell.alignment = { vertical: 'middle', horizontal: 'center' };
-  });
-  ss.addRow(['Total Leads', safeLeads.length, '100%']);
-  ss.addRow(['Total Value', totalValue, '-']);
-  ss.getRow(3).getCell(2).numFmt = '"₹"#,##0';
-  ss.addRow(['Converted / Billed', dsBilledIds.size, `${convRate.toFixed(1)}% of Valid`]);
-  ss.addRow(['Pending (Valid, Unbilled)', pendingValidCount, `${pendingPct}% of Valid`]);
-  ss.addRow([]);
-  ss.addRow(['Status Breakdown', 'Count', 'Percentage']);
-  ss.getRow(ss.lastRow.number).eachCell(cell => { cell.font = { bold: true }; });
-  orderedStatuses.forEach(status => {
-    const count = dsStatusCounts[status] || 0;
-    const pct = safeLeads.length ? ((count / safeLeads.length) * 100).toFixed(2) : '0.00';
-    ss.addRow([status, count, `${pct}%`]);
-  });
-  ss.getColumn(1).width = 25;
-  ss.getColumn(2).width = 18;
-  ss.getColumn(3).width = 18;
-  ss.eachRow((row, rowNum) => {
-    if (rowNum > 1) {
-      row.eachCell(cell => {
-        cell.alignment = { vertical: 'middle', horizontal: 'left' };
-        if (rowNum <= 5) cell.font = { ...cell.font, bold: true, size: 11 };
-      });
-    }
-  });
-
-  // ── 4. Invoices Sheet ───────────────────────────────────────────────────
-  if (safeInvoices.length) {
-    const is = wb.addWorksheet('Invoices');
+  // ── 4. Invoices & Quotes Sheet (All Invoices, sorted newest No. first) ────
+  if (sortedInvoices.length) {
+    const is = wb.addWorksheet('Invoices & Quotes');
     is.columns = [
       { header: 'Invoice No.', width: 20 },
-      { header: 'Date', width: 15 },
-      { header: 'Customer', width: 25 },
-      { header: 'Contact', width: 18 },
-      { header: 'City', width: 15 },
-      { header: 'State', width: 15 },
-      { header: 'Amount (₹)', width: 15 },
-      { header: 'Received (₹)', width: 15 },
+      { header: 'Type', width: 16 },
+      { header: 'Date', width: 14 },
+      { header: 'Customer', width: 26 },
+      { header: 'Contact', width: 16 },
+      { header: 'GSTIN', width: 18 },
+      { header: 'City', width: 16 },
+      { header: 'State', width: 16 },
+      { header: 'Amount (₹)', width: 16 },
+      { header: 'Received (₹)', width: 16 },
+      { header: 'Balance Due (₹)', width: 16 },
       { header: 'Payment Status', width: 15 },
       { header: 'Delivery Status', width: 18 },
+      { header: 'Items', width: 36 },
+      { header: 'Lead ID', width: 11 },
     ];
-    const invHeader = is.getRow(1);
-    invHeader.height = 30;
-    invHeader.eachCell(cell => {
-      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF8B5CF6' } };
-      cell.font = { color: { argb: 'FFFFFFFF' }, bold: true, size: 12 };
-      cell.alignment = { vertical: 'middle', horizontal: 'center' };
-    });
-    safeInvoices.forEach(inv => {
+    styleTableHeader(is.getRow(1), 'FF8B5CF6');
+
+    let isAmt = 0;
+    let isRec = 0;
+    let isDue = 0;
+    sortedInvoices.forEach(inv => {
       const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
+      const confirmed = isConfirmedOrderInvoice(inv);
+      const amt = parseFloat(latest.totalAmount) || 0;
+      const rec = parseFloat(latest.receivedAmount) || 0;
+      const due = Math.max(0, amt - rec);
+      const deliv = normalizeDeliveryStatus(latest.deliveryStatus ?? inv.deliveryStatus);
+      const itemsText = (Array.isArray(latest.items) ? latest.items : [])
+        .filter(it => it?.name)
+        .map(it => `${it.name}${it.qty ? ` × ${it.qty}` : ''}`)
+        .join(', ');
+
+      isAmt += amt;
+      isRec += rec;
+      isDue += due;
+
       const row = is.addRow([
         sanitizeSpreadsheetCell(inv.invoiceNumber),
-        sanitizeSpreadsheetCell(latest.invoiceDate),
-        sanitizeSpreadsheetCell(latest.customerName || inv.customerName),
-        sanitizeSpreadsheetCell(latest.customerContact || inv.customerContact),
+        confirmed ? 'Confirmed Order' : 'Proforma Quote',
+        normalizeDisplayDate(latest.invoiceDate || ''),
+        sanitizeSpreadsheetCell(latest.customerName || inv.customerName || ''),
+        sanitizeSpreadsheetCell(latest.customerContact || inv.customerContact || ''),
+        sanitizeSpreadsheetCell(latest.customerGst || inv.customerGst || ''),
         sanitizeSpreadsheetCell(cleanCityName(latest.customerCity || inv.customerCity || inv.city, latest.customerState || inv.customerState || inv.state)),
-        sanitizeSpreadsheetCell(latest.customerState || inv.customerState),
-        parseFloat(latest.totalAmount) || 0,
-        parseFloat(latest.receivedAmount) || 0,
+        sanitizeSpreadsheetCell(latest.customerState || inv.customerState || ''),
+        amt,
+        rec,
+        due,
         sanitizeSpreadsheetCell(latest.paymentStatus || 'Pending'),
-        sanitizeSpreadsheetCell(latest.deliveryStatus || '-'),
+        sanitizeSpreadsheetCell(deliv),
+        sanitizeSpreadsheetCell(itemsText || '-'),
+        sanitizeSpreadsheetCell(inv.leadId || latest.leadId || ''),
       ]);
-      row.getCell(7).numFmt = '"₹"#,##0';
-      row.getCell(8).numFmt = '"₹"#,##0';
-      row.eachCell(cell => { cell.alignment = { vertical: 'middle', horizontal: 'left' }; });
+      [9, 10, 11].forEach(c => {
+        row.getCell(c).numFmt = '"₹"#,##0';
+        row.getCell(c).alignment = { vertical: 'middle', horizontal: 'right' };
+      });
+      row.eachCell((cell, col) => {
+        if (![9, 10, 11].includes(col)) {
+          cell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
+        }
+      });
     });
+
+    const isTot = is.addRow([
+      `TOTAL (${sortedInvoices.length} Records)`, '', '', '', '', '', '', '',
+      isAmt, isRec, isDue, '', '', '', '',
+    ]);
+    styleTotalsRow(isTot, [9, 10, 11]);
+    is.autoFilter = { from: 'A1', to: `O${sortedInvoices.length + 1}` };
     is.views = [{ state: 'frozen', ySplit: 1 }];
   }
+
+  // ── 5. Leads Sheet (1 clean row per Lead, exact Leads.jsx sort order) ─────
+  const ws = wb.addWorksheet('Leads');
+  ws.columns = [
+    { header: 'Date', width: 14 },
+    { header: 'Lead ID', width: 11 },
+    { header: 'Customer Name', width: 26 },
+    { header: 'Mobile Number', width: 16 },
+    { header: 'City', width: 16 },
+    { header: 'State', width: 16 },
+    { header: 'Source', width: 18 },
+    { header: 'GST No.', width: 18 },
+    { header: 'Product(s)', width: 36 },
+    { header: 'Total Qty', width: 10 },
+    { header: 'Order Value (₹)', width: 16 },
+    { header: 'Status', width: 20 },
+    { header: 'Payment Status', width: 15 },
+    { header: 'Delivery Status', width: 18 },
+    { header: 'Lost Reason', width: 20 },
+    { header: 'Remarks', width: 34 },
+  ];
+  styleTableHeader(ws.getRow(1), 'FF10B981');
+
+  let totalLeadVal = 0;
+  sortedLeads.forEach(l => {
+    const productList = Array.isArray(l.productList) && l.productList.length > 0
+      ? l.productList
+      : (l.product ? [{ name: l.product, qty: 1, price: l.orderValue }] : []);
+    const productsSummary = productList
+      .filter(p => p?.name)
+      .map(p => `${p.name}${p.qty && Number(p.qty) !== 1 ? ` × ${p.qty}` : ''}`)
+      .join(', ');
+    const totalQty = productList.reduce((s, p) => s + (parseFloat(p?.qty) || 0), 0);
+    const val = parseFloat(l.orderValue) || 0;
+    totalLeadVal += val;
+
+    const effDelivery = getEffectiveLeadDeliveryStatus(l, invoicesByLeadId[l.id]);
+    const linkedInvs = invoicesByLeadId[l.id] || [];
+    const latestInv = linkedInvs.length ? linkedInvs[linkedInvs.length - 1] : null;
+    const latestInvVer = latestInv?.versions?.length ? latestInv.versions[latestInv.versions.length - 1] : latestInv;
+    const payStatus = latestInvVer?.paymentStatus || l.paymentStatus || 'Pending';
+
+    const row = ws.addRow([
+      normalizeDisplayDate(l.date),
+      sanitizeSpreadsheetCell(l.id),
+      sanitizeSpreadsheetCell(stripHtmlTags(l.customerName || '')),
+      sanitizeSpreadsheetCell(l.contact || ''),
+      sanitizeSpreadsheetCell(l.city || ''),
+      sanitizeSpreadsheetCell(l.state || ''),
+      sanitizeSpreadsheetCell(l.source || ''),
+      sanitizeSpreadsheetCell(l.gst || ''),
+      sanitizeSpreadsheetCell(productsSummary || l.product || ''),
+      totalQty || '',
+      val,
+      sanitizeSpreadsheetCell(l.status || 'New Enquiry'),
+      sanitizeSpreadsheetCell(payStatus),
+      sanitizeSpreadsheetCell(effDelivery),
+      sanitizeSpreadsheetCell(l.lostReason || ''),
+      sanitizeSpreadsheetCell(l.remarks || ''),
+    ]);
+    row.getCell(11).numFmt = '"₹"#,##0';
+    row.getCell(11).alignment = { vertical: 'middle', horizontal: 'right' };
+
+    const statusCell = row.getCell(12);
+    if (wonLabels.includes(l.status)) {
+      statusCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD1FAE5' } };
+      statusCell.font = { color: { argb: 'FF065F46' }, bold: true };
+    } else if (lostLabels.includes(l.status)) {
+      statusCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEE2E2' } };
+      statusCell.font = { color: { argb: 'FF991B1B' } };
+    }
+
+    row.eachCell((cell, col) => {
+      if (col !== 11) cell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
+    });
+  });
+
+  if (sortedLeads.length > 0) {
+    const lTot = ws.addRow([
+      `TOTAL (${sortedLeads.length} Leads)`, '', '', '', '', '', '', '', '', '',
+      totalLeadVal, '', '', '', '', '',
+    ]);
+    styleTotalsRow(lTot, [11]);
+  }
+  ws.autoFilter = { from: 'A1', to: `P${Math.max(1, sortedLeads.length + 1)}` };
+  ws.views = [{ state: 'frozen', ySplit: 1 }];
 
   const buf = await wb.xlsx.writeBuffer();
   const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });

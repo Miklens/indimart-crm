@@ -487,7 +487,40 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
       return { city: city, state: state };
     }
 
-    function extractPhoneNumber(card, lines) {
+    function getRightPaneHeaderText() {
+      var headerEls = Array.from(document.querySelectorAll('*')).filter(function(el) {
+        if (el.id && el.id.includes('indimart-sync')) return false;
+        if (el.closest && el.closest('#indimart-sync-panel')) return false;
+        var r = el.getBoundingClientRect();
+        return r.left >= 280 && r.top >= 40 && r.top <= 240 && r.width < 700;
+      });
+      return headerEls.map(function(el) { return (el.innerText || '').trim(); }).filter(Boolean).join(' ').slice(0, 300);
+    }
+
+    function extractPhoneNumber(card, lines, customerName, allowRightPane) {
+      for (var l = 0; l < lines.length; l++) {
+        var cardPhoneMatch = lines[l].match(/(?:\\+91|91|0)?([6-9]\\d{9})\\b/);
+        if (cardPhoneMatch && cardPhoneMatch[1] !== sellerMobileDigits) {
+          return cardPhoneMatch[1];
+        }
+      }
+
+      var cardLinks = Array.from((card && card.querySelectorAll) ? card.querySelectorAll('a[href^="tel:"], [data-mobile], [data-phone]') : []);
+      for (var ct = 0; ct < cardLinks.length; ct++) {
+        var cHref = cardLinks[ct].getAttribute('href') || cardLinks[ct].getAttribute('data-mobile') || cardLinks[ct].getAttribute('data-phone') || '';
+        var cDigits = cHref.replace(/[^0-9]/g, '');
+        if (cDigits.length >= 10) {
+          var cLast10 = cDigits.slice(-10);
+          if (cLast10[0] >= '6' && cLast10[0] <= '9' && cLast10 !== sellerMobileDigits) {
+            return cLast10;
+          }
+        }
+      }
+
+      if (!allowRightPane) {
+        return '0000000000';
+      }
+
       var headerElements = Array.from(document.querySelectorAll('*')).filter(function(el) {
         if (el.id && el.id.includes('indimart-sync')) return false;
         if (el.closest && el.closest('#indimart-sync-panel')) return false;
@@ -505,6 +538,9 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
 
       var telLinks = Array.from(document.querySelectorAll('a[href^="tel:"], [data-mobile], [data-phone]'));
       for (var t = 0; t < telLinks.length; t++) {
+        if (telLinks[t].closest && telLinks[t].closest('#indimart-sync-panel')) continue;
+        var rect = telLinks[t].getBoundingClientRect();
+        if (rect.left < 280) continue;
         var href = telLinks[t].getAttribute('href') || telLinks[t].getAttribute('data-mobile') || telLinks[t].getAttribute('data-phone') || '';
         var tDigits = href.replace(/[^0-9]/g, '');
         if (tDigits.length >= 10) {
@@ -512,13 +548,6 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
           if (last10[0] >= '6' && last10[0] <= '9' && last10 !== sellerMobileDigits) {
             return last10;
           }
-        }
-      }
-
-      for (var l = 0; l < lines.length; l++) {
-        var cardPhoneMatch = lines[l].match(/(?:\\+91|91|0)?([6-9]\\d{9})\\b/);
-        if (cardPhoneMatch && cardPhoneMatch[1] !== sellerMobileDigits) {
-          return cardPhoneMatch[1];
         }
       }
 
@@ -570,16 +599,18 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
         return;
       }
 
-      /* Live-refresh existingLeads from Firestore when an idToken is available so Gmail-synced leads never duplicate */
+      /* Live-refresh ALL existingLeads pages from Firestore when an idToken is available so Gmail-synced leads never duplicate or collide */
       if (config.projectId && config.idToken) {
         try {
-          var liveUrl = 'https://firestore.googleapis.com/v1/projects/' + encodeURIComponent(config.projectId) + '/databases/(default)/documents/leads?pageSize=500';
-          var liveRes = await fetch(liveUrl, { headers: { 'Authorization': 'Bearer ' + config.idToken } });
-          if (liveRes.ok) {
+          var freshMap = {};
+          existingLeads.forEach(function(l) { if (l && l.id) freshMap[l.id] = l; });
+          var pageToken = '';
+          for (var pgIdx = 0; pgIdx < 20; pgIdx++) {
+            var liveUrl = 'https://firestore.googleapis.com/v1/projects/' + encodeURIComponent(config.projectId) + '/databases/(default)/documents/leads?pageSize=500' + (pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : '');
+            var liveRes = await fetch(liveUrl, { headers: { 'Authorization': 'Bearer ' + config.idToken } });
+            if (!liveRes.ok) break;
             var liveJson = await liveRes.json();
-            if (Array.isArray(liveJson.documents) && liveJson.documents.length > 0) {
-              var freshMap = {};
-              existingLeads.forEach(function(l) { if (l && l.id) freshMap[l.id] = l; });
+            if (Array.isArray(liveJson.documents)) {
               liveJson.documents.forEach(function(d) {
                 var f = d.fields || {};
                 var lid = (f.id && f.id.stringValue) || d.name.split('/').pop();
@@ -593,17 +624,21 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
                   contact: (f.contact && f.contact.stringValue) || '',
                   date: (f.date && f.date.stringValue) || '',
                   customerName: (f.customerName && f.customerName.stringValue) || '',
+                  product: (f.product && f.product.stringValue) || '',
                   source: (f.source && f.source.stringValue) || '',
                   status: (f.status && f.status.stringValue) || '',
                   orderValue: Number((f.orderValue && (f.orderValue.doubleValue !== undefined ? f.orderValue.doubleValue : f.orderValue.integerValue)) || 0),
                   remarks: (f.remarks && f.remarks.stringValue) || '',
                   city: (f.city && f.city.stringValue) || '',
-                  state: (f.state && f.state.stringValue) || ''
+                  state: (f.state && f.state.stringValue) || '',
+                  timestamp: Number((f.timestamp && (f.timestamp.doubleValue !== undefined ? f.timestamp.doubleValue : f.timestamp.integerValue)) || 0)
                 };
               });
-              existingLeads = Object.keys(freshMap).map(function(k) { return freshMap[k]; });
             }
+            pageToken = liveJson.nextPageToken || '';
+            if (!pageToken) break;
           }
+          existingLeads = Object.keys(freshMap).map(function(k) { return freshMap[k]; });
         } catch (liveErr) { /* fallback to snapshot + server-side dedup */ }
       }
 
@@ -737,17 +772,31 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
 
           setStat('stat-found', processedUniqueKeys.size);
 
-          /* Click card to open conversation details */
+          /* Click card and verify right-pane actually updated to avoid previous-buyer phone bleed */
+          var prevHeaderText = getRightPaneHeaderText();
           card.click();
           card.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
           var innerEl = card.querySelector('div, p, span, h4, h5');
           if (innerEl) {
             innerEl.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
           }
-          await new Promise(function(r) { setTimeout(r, 600); });
+          var allowRightPane = false;
+          var nameFirstToken = (!isGenericName(customerName) ? String(customerName).trim().toLowerCase().split(/\\s+/)[0] : '');
+          for (var w = 0; w < 9; w++) {
+            await new Promise(function(r) { setTimeout(r, 200); });
+            var curHeaderText = getRightPaneHeaderText();
+            if (curHeaderText && curHeaderText !== prevHeaderText) {
+              allowRightPane = true;
+              break;
+            }
+            if (nameFirstToken && nameFirstToken.length >= 3 && curHeaderText.toLowerCase().indexOf(nameFirstToken) !== -1) {
+              allowRightPane = true;
+              break;
+            }
+          }
 
           /* 3. Phone Number Extraction */
-          var contact = extractPhoneNumber(card, lines);
+          var contact = extractPhoneNumber(card, lines, customerName, allowRightPane);
 
           var loc = parseLocation(lines);
           var city = loc.city;
@@ -815,43 +864,67 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
             syncStatus = 'New Enquiry';
           }
 
-          /* Strict lead matching: helpers hoisted above the card loop — using them here */
+          /* Strict lead matching: same phone within active enquiry window; never merge conflicting phones or distant dates */
           var incomingHasPhone = hasValidPhone(contact);
           var incomingPhoneNorm = normalizePhone(contact);
           var incomingNameNorm = String(customerName || '').trim().toLowerCase();
+          var incomingProdNorm = String(displayProduct || '').replace(/^\\[NEW\\]\\s*/i, '').trim().toLowerCase();
+          var incomingTs = leadDate.getTime();
+          var normYmdBm = function(rawD) {
+            var s = String(rawD || '').trim();
+            if (/^\\d{4}-\\d{2}-\\d{2}$/.test(s)) return s;
+            var mDmy = s.match(/^(\\d{2})[-/](\\d{2})[-/](\\d{4})$/);
+            return mDmy ? (mDmy[3] + '-' + mDmy[2] + '-' + mDmy[1]) : '';
+          };
+          var incomingYmd = normYmdBm(formattedDate);
 
           var existing = existingLeads.find(function(l) {
+            if (!l) return false;
             var existingHasPhone = hasValidPhone(l.contact);
-            if (incomingHasPhone && existingHasPhone) {
-              return normalizePhone(l.contact) === incomingPhoneNorm;
+            if (incomingHasPhone && existingHasPhone && normalizePhone(l.contact) !== incomingPhoneNorm) {
+              return false;
             }
-            if (!isGenericName(customerName) && l.customerName) {
-              return String(l.customerName).trim().toLowerCase() === incomingNameNorm;
+            var exYmd = normYmdBm(l.date);
+            var sameD = Boolean(incomingYmd && exYmd && incomingYmd === exYmd);
+            var exTs = Number(l.timestamp) || (exYmd ? new Date(exYmd + 'T12:00:00').getTime() : 0);
+            var diffMs = exTs > 0 ? Math.abs(incomingTs - exTs) : (sameD ? 0 : Number.MAX_SAFE_INTEGER);
+            if (incomingHasPhone && existingHasPhone) {
+              if (sameD || diffMs <= 72 * 60 * 60 * 1000) return true;
+              var exProdNorm = String(l.product || '').replace(/^\\[NEW\\]\\s*/i, '').trim().toLowerCase();
+              var exIsGen = !exProdNorm || exProdNorm === 'indiamart enquiry' || exProdNorm === 'general enquiry';
+              var inIsGen = !incomingProdNorm || incomingProdNorm === 'indiamart enquiry' || incomingProdNorm === 'general enquiry';
+              if ((exIsGen || inIsGen) && diffMs <= 14 * 24 * 60 * 60 * 1000 && ['New Enquiry', 'Contacted', 'Requirement Discussed'].indexOf(l.status || 'New Enquiry') !== -1) return true;
+              if (exProdNorm && incomingProdNorm && exProdNorm === incomingProdNorm && diffMs <= 30 * 24 * 60 * 60 * 1000) return true;
+              return false;
+            }
+            if (!incomingHasPhone && !existingHasPhone && !isGenericName(customerName) && l.customerName) {
+              return String(l.customerName).trim().toLowerCase() === incomingNameNorm && (sameD || diffMs <= 72 * 60 * 60 * 1000);
             }
             return false;
           });
           var docId = existing ? existing.id : 'IM' + String(nextIdNum++).padStart(3, '0');
 
-          /* IN-PLACE REWRITE: Preserve real buyer names/products & avoid overwriting existing data with Unknown Buyer */
+          /* Safe enrichment: preserve existing real date, name, product, and invoice data */
           var resolvedName = (existing && existing.customerName && !isGenericName(existing.customerName))
             ? existing.customerName
             : (!isGenericName(customerName) ? customerName : ((existing && existing.customerName) || customerName));
           var existingHasRealProduct = existing && existing.product && existing.product !== 'IndiaMART Enquiry' && existing.product !== '[NEW] IndiaMART Enquiry';
-          var resolvedProduct = (existingHasRealProduct && displayProduct === 'IndiaMART Enquiry') ? existing.product : displayProduct;
+          var resolvedProduct = existingHasRealProduct ? existing.product : displayProduct;
+          var resolvedDate = (existing && existing.date) ? existing.date : formattedDate;
           var leadPayload = { 
             id: docId, 
-            date: formattedDate, 
+            date: resolvedDate, 
             customerName: resolvedName, 
-            contact: (contact && contact !== '0000000000') ? contact : (existing ? existing.contact : contact), 
+            contact: (existing && hasValidPhone(existing.contact)) ? existing.contact : contact, 
             product: resolvedProduct, 
             status: (existing && existing.status) ? existing.status : syncStatus, 
             followUpDate: existing ? (existing.followUpDate || '') : '', 
             orderValue: (existing && existing.orderValue > 0) ? existing.orderValue : productPrice, 
             remarks: existing ? (existing.remarks || '') : '', 
-            state: state || (existing ? existing.state : '') || '', 
-            city: city || (existing ? existing.city : '') || '', 
+            state: (existing && existing.state) ? existing.state : (state || ''), 
+            city: (existing && existing.city) ? existing.city : (city || ''), 
             source: existing ? (existing.source || 'IndiaMART Direct') : 'IndiaMART Direct', 
-            timestamp: leadDate.getTime(), 
+            timestamp: (existing && existing.timestamp > 0) ? existing.timestamp : leadDate.getTime(), 
             productList: [{ name: resolvedProduct, qty: 1, price: productPrice, gst: productGst, hsn: productHsn }], 
             history: (existing && existing.history && existing.history.length) ? existing.history : [{ status: syncStatus, timestamp: Date.now() }] 
           };
@@ -918,40 +991,49 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
 
             if (!syncOk && config.idToken) {
               var maskList = existing
-                ? ['id', 'date', 'customerName', 'contact', 'city', 'state', 'source', 'timestamp']
+                ? ['customerName', 'contact', 'city', 'state']
                 : ['id', 'date', 'customerName', 'contact', 'product', 'status', 'remarks', 'state', 'city', 'source', 'timestamp', 'productList', 'history'];
               var maskQs = maskList.map(function(f) { return 'updateMask.fieldPaths=' + encodeURIComponent(f); }).join('&');
-              var patchUrl = 'https://firestore.googleapis.com/v1/projects/' + encodeURIComponent(config.projectId) + '/databases/(default)/documents/leads/' + encodeURIComponent(docId) + '?' + maskQs;
-              var patchDocName = 'projects/' + config.projectId + '/databases/(default)/documents/leads/' + docId;
-              var patchBody = existing
-                ? {
-                    name: patchDocName,
-                    fields: {
-                      id: firestoreFields.id,
-                      date: firestoreFields.date,
-                      customerName: firestoreFields.customerName,
-                      contact: firestoreFields.contact,
-                      city: firestoreFields.city,
-                      state: firestoreFields.state,
-                      source: firestoreFields.source,
-                      timestamp: firestoreFields.timestamp
+              var maxTries = existing ? 1 : 6;
+              for (var tryIdx = 0; tryIdx < maxTries; tryIdx++) {
+                var tryDocId = (tryIdx === 0) ? finalDocId : ('IM' + String(nextIdNum++).padStart(3, '0'));
+                if (tryIdx > 0) {
+                  firestoreFields.id = { stringValue: tryDocId };
+                }
+                var existCond = existing ? '' : '&currentDocument.exists=false';
+                var patchUrl = 'https://firestore.googleapis.com/v1/projects/' + encodeURIComponent(config.projectId) + '/databases/(default)/documents/leads/' + encodeURIComponent(tryDocId) + '?' + maskQs + existCond;
+                var patchDocName = 'projects/' + config.projectId + '/databases/(default)/documents/leads/' + tryDocId;
+                var patchBody = existing
+                  ? {
+                      name: patchDocName,
+                      fields: {
+                        customerName: firestoreFields.customerName,
+                        contact: firestoreFields.contact,
+                        city: firestoreFields.city,
+                        state: firestoreFields.state
+                      }
                     }
-                  }
-                : { name: patchDocName, fields: firestoreFields };
-              var response = await fetch(patchUrl, {
-                method: 'PATCH',
-                headers: {
-                  'Content-Type': 'application/json',
-                  'Authorization': 'Bearer ' + config.idToken
-                },
-                body: JSON.stringify(patchBody)
-              });
-              if (response.ok) {
-                syncOk = true;
-              } else {
+                  : { name: patchDocName, fields: firestoreFields };
+                var response = await fetch(patchUrl, {
+                  method: 'PATCH',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': 'Bearer ' + config.idToken
+                  },
+                  body: JSON.stringify(patchBody)
+                });
+                if (response.ok) {
+                  syncOk = true;
+                  finalDocId = tryDocId;
+                  break;
+                }
+                if (!existing && (response.status === 400 || response.status === 409 || response.status === 412)) {
+                  continue;
+                }
                 failReason = response.status === 401 || response.status === 403
                   ? 'Auth expired (403) — re-drag Sync to CRM from Settings'
                   : ('HTTP ' + response.status);
+                break;
               }
             } else if (!syncOk && !failReason) {
               failReason = 'Missing auth token — re-drag Sync to CRM from Settings & redeploy Apps Script';

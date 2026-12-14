@@ -37,6 +37,54 @@ function safeInvoiceId(invoiceNumber) {
 
 // ─── Leads ───────────────────────────────────────────────────────────────────
 
+export async function fsCreateLeadSafe(leadDataWithoutId, minFallbackNum = 1) {
+  const db = getDb();
+  if (!db) {
+    const id = 'IM' + String(minFallbackNum).padStart(3, '0');
+    return { ...leadDataWithoutId, id };
+  }
+  const metaRef = ref('meta', 'app');
+  return await runTransaction(db, async (tx) => {
+    const metaSnap = await tx.get(metaRef);
+    const cur = metaSnap.exists() ? (parseInt(metaSnap.data()?.lastLeadNumber, 10) || 0) : 0;
+    let candidateNum = Math.max(cur + 1, minFallbackNum);
+    let finalId = 'IM' + String(candidateNum).padStart(3, '0');
+    let leadRef = ref('leads', finalId);
+
+    // Verify slot is genuinely unused in Firestore before writing (prevents overwriting/merging into existing leads)
+    for (let attempt = 0; attempt < 25; attempt++) {
+      const existingSnap = await tx.get(leadRef);
+      if (!existingSnap.exists()) break;
+      candidateNum++;
+      finalId = 'IM' + String(candidateNum).padStart(3, '0');
+      leadRef = ref('leads', finalId);
+    }
+
+    const payload = { ...leadDataWithoutId, id: finalId };
+    tx.set(leadRef, clean({ ...payload, _updatedAt: serverTimestamp() }));
+    tx.set(metaRef, { lastLeadNumber: candidateNum, _updatedAt: serverTimestamp() }, { merge: true });
+    return payload;
+  });
+}
+
+export async function fsBatchSetInvoices(invoicesList) {
+  if (!Array.isArray(invoicesList) || invoicesList.length === 0) return;
+  const db = getDb();
+  if (!db) return;
+  const BATCH_SIZE = 400;
+  for (let i = 0; i < invoicesList.length; i += BATCH_SIZE) {
+    const chunk = invoicesList.slice(i, i + BATCH_SIZE);
+    const batch = writeBatch(db);
+    chunk.forEach((inv) => {
+      const id = safeInvoiceId(inv?.invoiceNumber);
+      if (!id) return;
+      const createdAt = inv.createdAt || (inv.versions?.length ? inv.versions[0].createdAt : null) || new Date().toISOString();
+      batch.set(doc(db, 'invoices', id), clean({ ...inv, createdAt, _updatedAt: serverTimestamp() }));
+    });
+    await batch.commit();
+  }
+}
+
 export async function fsSetLead(lead) {
   const id = lead.id || lead._fsId;
   if (!id) throw new Error('Lead id required');

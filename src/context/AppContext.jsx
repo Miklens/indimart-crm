@@ -13,9 +13,9 @@ import {
 } from '../utils/customerPricing';
 import { isFirebaseConfigured, initFirebaseIfConfigured, getFirebaseConfig, getCurrentUser } from '../firebase';
 import {
-  fsSetLead, fsUpdateLead, fsBatchUpdateLeads, fsDeleteLead, fsListenLeads,
+  fsSetLead, fsUpdateLead, fsBatchUpdateLeads, fsDeleteLead, fsListenLeads, fsCreateLeadSafe,
   fsSetCustomer, fsListenCustomers,
-  fsSetInvoice, fsDeleteInvoice, fsListenInvoices,
+  fsSetInvoice, fsBatchSetInvoices, fsDeleteInvoice, fsListenInvoices,
   fsSetProduct, fsDeleteProduct, fsGetProducts,
   fsSetTemplate, fsDeleteTemplate, fsGetTemplates,
   fsGetSettings, fsSetSettings, fsGetMaxInvoiceNumber,
@@ -245,6 +245,7 @@ export function AppProvider({ children, authUser }) {
   const [dataRevision, setDataRevision] = useState(0);
   const mirroredRevisionRef = useRef(0);
   const prevGsUrlForBackupRef = useRef('');
+  const createLeadQueueRef = useRef(Promise.resolve());
   useEffect(() => {
     gsUrlRef.current = gsUrl;
     gsApiSecretRef.current = gsApiSecret;
@@ -566,6 +567,7 @@ export function AppProvider({ children, authUser }) {
 
   // ── Lead operations ───────────────────────────────────────────────────────
   const addLead = useCallback((leadData, options = {}) => {
+    const currentLeads = leadsRef.current || leads;
     const candidate = {
       ...leadData,
       contact: normalizeContact(leadData.contact || '') || String(leadData.contact || '').trim(),
@@ -575,10 +577,11 @@ export function AppProvider({ children, authUser }) {
 
     const dup = options.allowDuplicate
       ? null
-      : findDuplicateLeadInList(leads, candidate, { allowReorder: !options.forceDedup });
+      : findDuplicateLeadInList(currentLeads, candidate, { allowReorder: !options.forceDedup });
 
     if (dup) {
       const enriched = mergeLeadEnrichment(dup, candidate);
+      leadsRef.current = currentLeads.map(l => (l.id === dup.id ? enriched : l));
       setLeads(prev => {
         const updated = prev.map(l => (l.id === dup.id ? enriched : l));
         persist('indimart_leads', updated);
@@ -591,29 +594,53 @@ export function AppProvider({ children, authUser }) {
       return { mergedLeadId: dup.id };
     }
 
-    const maxFromState = leads.filter(l => l.id?.startsWith('IM'))
+    const maxFromState = currentLeads.filter(l => l.id?.startsWith('IM'))
       .map(l => parseInt(l.id.replace('IM', ''))).filter(n => !isNaN(n)).sort((a, b) => b - a)[0] || 0;
     if (maxFromState + 1 > nextLeadNumRef.current) nextLeadNumRef.current = maxFromState + 1;
     const idNum = nextLeadNumRef.current++;
     const resolvedStatus = leadData.status || 'New Enquiry';
-    const newLead = {
+    const tempId = 'IM' + idNum.toString().padStart(3, '0');
+    const nowTs = Date.now();
+    const leadBase = {
       paymentStatus: 'Pending', paymentReceivedAmount: 0, transactionId: '',
       dispatchDate: '', dispatchMethod: '', trackingId: '', materialReachedDate: '',
       customerFeedback: '', customerRating: '',
       ...leadData,
       contact: normalizeContact(leadData.contact || ''),
-      id: 'IM' + idNum.toString().padStart(3, '0'),
       status: resolvedStatus,
       orderValue: parseFloat(leadData.orderValue) || 0,
-      timestamp: Date.now(),
-      history: leadData.history?.length ? leadData.history : [{ status: resolvedStatus, timestamp: Date.now(), note: 'Lead created' }],
+      timestamp: leadData.timestamp || nowTs,
+      history: leadData.history?.length ? leadData.history : [{ status: resolvedStatus, timestamp: nowTs, note: 'Lead created' }],
     };
+    const newLead = { ...leadBase, id: tempId };
+
+    leadsRef.current = [...currentLeads, newLead];
     setLeads(prev => {
       const updated = [...prev, newLead];
       persist('indimart_leads', updated);
       return updated;
     });
-    if (fbEnabled) fsSetLead(newLead).catch(console.error);
+
+    if (fbEnabled) {
+      createLeadQueueRef.current = createLeadQueueRef.current
+        .then(async () => {
+          const { id: assignedId, data: savedLead } = await fsCreateLeadSafe(leadBase, idNum);
+          const allocatedNum = parseInt(String(assignedId || '').replace(/^IM/i, ''), 10);
+          if (!isNaN(allocatedNum) && allocatedNum + 1 > nextLeadNumRef.current) {
+            nextLeadNumRef.current = allocatedNum + 1;
+          }
+          leadsRef.current = (leadsRef.current || []).map(l => (l.id === tempId ? savedLead : l));
+          setLeads(prev => {
+            const hasTemp = prev.some(l => l.id === tempId);
+            const updated = hasTemp
+              ? prev.map(l => (l.id === tempId ? savedLead : l))
+              : (prev.some(l => l.id === assignedId) ? prev : [...prev, savedLead]);
+            persist('indimart_leads', updated);
+            return updated;
+          });
+        })
+        .catch(console.error);
+    }
     return { mergedLeadId: null };
   }, [leads, persist, fbEnabled, showBanner]);
 
@@ -1857,6 +1884,107 @@ export function AppProvider({ children, authUser }) {
     };
   }, [gsUrl, fbEnabled, authUser, syncGmailLeadsNow]);
 
+  // ── Integrity Audit & Bulk Repair (Cross-Linked Invoices, Merged Leads, Split Enquiries) ──
+  const applyIntegrityRepairs = useCallback(async (plan = {}) => {
+    const {
+      leadUpdates = [],
+      invoiceUpdates = [],
+      customerUpdates = [],
+      splitNewLeads = [],
+      deletedLeadIds = [],
+    } = plan;
+
+    const deletedSet = new Set(deletedLeadIds);
+    const createdLeads = [];
+
+    if (fbEnabled) {
+      if (leadUpdates.length > 0) {
+        await fsBatchUpdateLeads(leadUpdates);
+      }
+      if (invoiceUpdates.length > 0) {
+        await fsBatchSetInvoices(invoiceUpdates);
+      }
+      if (customerUpdates.length > 0) {
+        await Promise.all(customerUpdates.map(c => fsSetCustomer(c)));
+      }
+      for (const rawSplit of splitNewLeads) {
+        const minNum = Math.max(nextLeadNumRef.current || 1, 1);
+        const { id: newId, data: savedLead } = await fsCreateLeadSafe(rawSplit, minNum);
+        const numVal = parseInt(String(newId || '').replace(/^IM/i, ''), 10);
+        if (!isNaN(numVal) && numVal + 1 > nextLeadNumRef.current) {
+          nextLeadNumRef.current = numVal + 1;
+        }
+        createdLeads.push(savedLead);
+      }
+      if (deletedLeadIds.length > 0) {
+        await Promise.all(deletedLeadIds.map(id => fsDeleteLead(id)));
+      }
+    } else {
+      let localMax = (leadsRef.current || []).filter(l => l.id?.startsWith('IM'))
+        .map(l => parseInt(l.id.replace('IM', ''), 10)).filter(n => !isNaN(n)).sort((a, b) => b - a)[0] || 0;
+      for (const rawSplit of splitNewLeads) {
+        localMax = Math.max(localMax + 1, nextLeadNumRef.current || 1);
+        nextLeadNumRef.current = localMax + 1;
+        createdLeads.push({
+          ...rawSplit,
+          id: 'IM' + String(localMax).padStart(3, '0'),
+        });
+      }
+    }
+
+    if (leadUpdates.length > 0 || createdLeads.length > 0 || deletedSet.size > 0) {
+      const leadUpdateMap = new Map(leadUpdates.map(l => [l.id, l]));
+      setLeads(prev => {
+        const base = prev
+          .filter(l => !deletedSet.has(l.id))
+          .map(l => leadUpdateMap.get(l.id) || l);
+        const existingIds = new Set(base.map(l => l.id));
+        const toAdd = createdLeads.filter(l => !existingIds.has(l.id));
+        const updated = [...base, ...toAdd];
+        leadsRef.current = updated;
+        persist('indimart_leads', updated);
+        return updated;
+      });
+    }
+
+    if (invoiceUpdates.length > 0) {
+      const invUpdateMap = new Map(invoiceUpdates.map(inv => [inv.invoiceNumber, inv]));
+      setInvoiceHistory(prev => {
+        const updated = prev.map(inv => invUpdateMap.get(inv.invoiceNumber) || inv);
+        invoiceHistoryRef.current = updated;
+        persist('indimart_invoices', updated);
+        return updated;
+      });
+    }
+
+    if (customerUpdates.length > 0) {
+      const custUpdateMap = new Map(customerUpdates.map(c => [c.id, c]));
+      setCustomers(prev => {
+        const base = prev.map(c => custUpdateMap.get(c.id) || c);
+        const existingIds = new Set(base.map(c => c.id));
+        const extra = customerUpdates.filter(c => !existingIds.has(c.id));
+        const updated = [...base, ...extra];
+        customersRef.current = updated;
+        persist('indimart_customers', updated);
+        return updated;
+      });
+    }
+
+    showBanner(
+      `✅ Applied repairs: ${leadUpdates.length} leads, ${invoiceUpdates.length} invoices, ${createdLeads.length} split leads` +
+      (deletedLeadIds.length ? `, ${deletedLeadIds.length} duplicate removed` : ''),
+      'success'
+    );
+
+    return {
+      updatedLeads: leadUpdates.length,
+      updatedInvoices: invoiceUpdates.length,
+      updatedCustomers: customerUpdates.length,
+      createdLeads,
+      deletedLeads: deletedLeadIds.length,
+    };
+  }, [fbEnabled, persist, showBanner]);
+
   const value = {
     leads, customers, products, invoiceHistory, companySettings, messageTemplates,
     gsUrl, gsApiSecret, autoSyncEnabled, lastGsBackup, syncStatus, syncBanner, isSyncing, currentSection,
@@ -1868,7 +1996,7 @@ export function AppProvider({ children, authUser }) {
     upsertClientProductPrice, removeClientProductPrice, syncPastInvoicePricesToProfiles,
     saveSettings, saveGsUrl, saveGsApiSecret, toggleAutoSync, getNextInvoiceNumber,
     testConnection, pushToSheets, clearLocalCache,
-    importCompleteData, syncGmailLeadsNow,
+    importCompleteData, syncGmailLeadsNow, applyIntegrityRepairs,
     showBanner, clearBanner,
   };
 

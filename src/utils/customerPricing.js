@@ -151,8 +151,8 @@ export function findCustomerProfile(customers = [], { contact = '', customerName
     if (byPhone) return byPhone;
   }
   const cleanName = String(customerName || lead?.customerName || '').trim().toLowerCase();
-  if (cleanName && !isGenericBuyerName(cleanName)) {
-    return customers.find(c => String(c?.customerName || '').trim().toLowerCase() === cleanName) || null;
+  if (!normPhone && cleanName && !isGenericBuyerName(cleanName)) {
+    return customers.find(c => !normalizeDedupPhone(c?.contact) && String(c?.customerName || '').trim().toLowerCase() === cleanName) || null;
   }
   return null;
 }
@@ -162,11 +162,15 @@ export function findCustomerProfile(customers = [], { contact = '', customerName
  */
 function invoiceMatchesClient(inv, { leadId = '', contact = '', customerName = '' } = {}) {
   if (!inv) return false;
-  if (leadId && inv.leadId === leadId) return true;
   const targetPhone = normalizeDedupPhone(contact);
   const invPhone = normalizeDedupPhone(inv.customerContact || inv.contact || '');
-  if (targetPhone && invPhone) {
-    return targetPhone === invPhone;
+  // Strict phone conflict rejection even if stale leadId exists
+  if (targetPhone && invPhone && targetPhone !== invPhone) {
+    return false;
+  }
+  if (leadId && inv.leadId === leadId) return true;
+  if (targetPhone && invPhone && targetPhone === invPhone) {
+    return true;
   }
   const targetName = String(customerName || '').trim().toLowerCase();
   const invName = String(inv.customerName || '').trim().toLowerCase();

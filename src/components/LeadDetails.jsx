@@ -31,7 +31,7 @@ export default function LeadDetails({ leadId, onBack, onEdit }) {
 
   const countryInfo = detectCountry(`${lead.city || ''} ${lead.state || ''} ${lead.country || ''}`, lead.contact);
 
-  const relatedInvoices = invoiceHistory.filter(inv => inv.leadId === leadId);
+  const relatedInvoices = invoiceHistory.filter(inv => DATA_CONFIG.getLeadForInvoice(inv, leads)?.id === leadId);
   const effectiveDelivery = getEffectiveLeadDeliveryStatus(lead, relatedInvoices);
   const totalInvoiceValue = relatedInvoices.reduce((sum, inv) => {
     const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;

@@ -249,15 +249,45 @@ export function normalizeContact(raw) {
   return digits.slice(-10);
 }
 
+export function isValidContactPhone(raw) {
+  const digits = normalizeContact(raw);
+  return Boolean(digits && digits.length >= 7 && !/^0+$/.test(digits));
+}
+
+function isGenericLeadName(name) {
+  const n = String(name || '').trim().toLowerCase();
+  return !n || n === 'unknown buyer' || n === 'indiamart buyer' || n === 'buyer' || n === 'customer';
+}
+
 export function getLeadForInvoice(inv, leadsList) {
   if (!inv || !leadsList) return null;
+  const invPhone = isValidContactPhone(inv.customerContact || inv.contact)
+    ? normalizeContact(inv.customerContact || inv.contact)
+    : '';
+  const invName = String(inv.customerName || '').trim().toLowerCase();
+
   if (inv.leadId) {
     const lead = leadsList.find(l => l.id === inv.leadId);
-    if (lead) return lead;
+    if (lead) {
+      const leadPhone = isValidContactPhone(lead.contact) ? normalizeContact(lead.contact) : '';
+      // Never link across conflicting valid phone numbers
+      const phoneConflict = Boolean(invPhone && leadPhone && invPhone !== leadPhone);
+      const leadName = String(lead.customerName || '').trim().toLowerCase();
+      const nameConflict = Boolean(
+        !invPhone && !leadPhone &&
+        !isGenericLeadName(invName) && !isGenericLeadName(leadName) &&
+        invName !== leadName
+      );
+      if (!phoneConflict && !nameConflict) {
+        return lead;
+      }
+    }
   }
-  const normInvContact = normalizeContact(inv.customerContact || inv.contact);
-  if (normInvContact) {
-    const matchingLeads = leadsList.filter(l => normalizeContact(l.contact) === normInvContact);
+
+  if (invPhone) {
+    const matchingLeads = leadsList.filter(
+      l => isValidContactPhone(l.contact) && normalizeContact(l.contact) === invPhone
+    );
     if (matchingLeads.length > 0) {
       return matchingLeads.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))[0];
     }

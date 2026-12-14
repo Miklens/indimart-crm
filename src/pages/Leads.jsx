@@ -1,8 +1,9 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
-import { Plus, Search, Eye, FileText, Edit3, Trash2, MessageCircle, Filter, Upload, FolderPlus, Link, X, LayoutGrid, List, Phone } from 'lucide-react';
+import { Plus, Search, Eye, FileText, Edit3, Trash2, MessageCircle, Filter, Upload, FolderPlus, Link, X, LayoutGrid, List, Phone, ShieldAlert } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
 import { DATA_CONFIG, normalizeDisplayDate, getWhatsAppLink, getTelLink, normalizeContact, PRODUCT_CATEGORIES, stripHtmlTags, getLocalYmd, getEffectiveLeadDeliveryStatus } from '../utils/dataConfig';
+import { mergeProductPrices } from '../utils/customerPricing';
 import { findDuplicateLeadInList } from '../utils/deduplication';
 import { safeOpenExternalUrl } from '../utils/security';
 import { useModalBackHistory } from '../hooks/useModalBackHistory';
@@ -10,6 +11,7 @@ import LeadModal from '../components/LeadModal';
 import LeadDetails from '../components/LeadDetails';
 import ProductPicker from '../components/ProductPicker';
 import InvoiceModal from '../components/InvoiceModal';
+import LeadRepairModal from '../components/LeadRepairModal';
 
 export default function Leads() {
   const { leads, invoiceHistory, updateLeadStatus, updateLeadDeliveryStatus, updateLead, deleteLead, addLead, showBanner, products, addProduct, companySettings, saveSettings } = useApp();
@@ -31,6 +33,7 @@ export default function Leads() {
   const [invoiceItems, setInvoiceItems] = useState(null);
   const [quickAddProduct, setQuickAddProduct] = useState(null);
   const [linkProductContext, setLinkProductContext] = useState(null);
+  const [repairOpen, setRepairOpen] = useState(false);
   const csvRef = useRef(null);
 
   const restoreModalHistory = useModalBackHistory(
@@ -344,6 +347,14 @@ export default function Leads() {
             </button>
           </div>
           <input ref={csvRef} type="file" accept=".csv" style={{ display: 'none' }} onChange={handleImportCSV} />
+          <button
+            className="btn btn-secondary"
+            onClick={() => setRepairOpen(true)}
+            style={{ fontSize: '0.82rem', borderColor: 'rgba(245,158,11,0.45)', color: '#fbbf24' }}
+            title="Audit & Fix merged leads, mismatched invoices, and split multi-enquiry records"
+          >
+            <ShieldAlert size={14} /> Fix Merged Leads
+          </button>
           <button className="btn btn-secondary desktop-only" onClick={() => csvRef.current?.click()} style={{ fontSize: '0.82rem' }}>
             <Upload size={14} /> Import CSV
           </button>
@@ -564,24 +575,27 @@ export default function Leads() {
                     </span>
                   </div>
                 )}
-                {lead.productPrices?.length > 0 && (
-                  <div style={{ marginTop: 4, display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                    {lead.productPrices.slice(0, 2).map(pp => (
-                      <span
-                        key={pp.productName}
-                        onClick={() => setDetailsLeadId(lead.id)}
-                        style={{ fontSize: '0.66rem', color: '#38bdf8', background: 'rgba(56,189,248,0.12)', border: '1px solid rgba(56,189,248,0.28)', padding: '1px 6px', borderRadius: 4, cursor: 'pointer', fontWeight: 700 }}
-                      >
-                        🏷️ {pp.productName}: ₹{Number(pp.price || 0).toLocaleString()}
-                      </span>
-                    ))}
-                    {lead.productPrices.length > 2 && (
-                      <span onClick={() => setDetailsLeadId(lead.id)} style={{ fontSize: '0.66rem', color: 'var(--text-dim)', cursor: 'pointer' }}>
-                        +{lead.productPrices.length - 2} more
-                      </span>
-                    )}
-                  </div>
-                )}
+                {lead.productPrices?.length > 0 && (() => {
+                  const uniqueRates = mergeProductPrices([], lead.productPrices);
+                  return (
+                    <div style={{ marginTop: 4, display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                      {uniqueRates.slice(0, 2).map(pp => (
+                        <span
+                          key={pp.productName}
+                          onClick={() => setDetailsLeadId(lead.id)}
+                          style={{ fontSize: '0.66rem', color: '#38bdf8', background: 'rgba(56,189,248,0.12)', border: '1px solid rgba(56,189,248,0.28)', padding: '1px 6px', borderRadius: 4, cursor: 'pointer', fontWeight: 700 }}
+                        >
+                          🏷️ {pp.productName}: ₹{Number(pp.price || 0).toLocaleString()}
+                        </span>
+                      ))}
+                      {uniqueRates.length > 2 && (
+                        <span onClick={() => setDetailsLeadId(lead.id)} style={{ fontSize: '0.66rem', color: 'var(--text-dim)', cursor: 'pointer' }}>
+                          +{uniqueRates.length - 2} more
+                        </span>
+                      )}
+                    </div>
+                  );
+                })()}
                 {stripHtmlTags(lead.remarks) && (
                   <div
                     onClick={() => setDetailsLeadId(lead.id)}
@@ -815,11 +829,14 @@ export default function Leads() {
                             </button>
                           </div>
                         )}
-                        {lead.productPrices?.length > 0 && (
-                          <div style={{ fontSize: '0.68rem', color: '#38bdf8', marginTop: 3, fontWeight: 700 }}>
-                            🏷️ {lead.productPrices.length} saved client rate{lead.productPrices.length > 1 ? 's' : ''}
-                          </div>
-                        )}
+                        {lead.productPrices?.length > 0 && (() => {
+                          const uniqueRateCount = mergeProductPrices([], lead.productPrices).length;
+                          return uniqueRateCount > 0 ? (
+                            <div style={{ fontSize: '0.68rem', color: '#38bdf8', marginTop: 3, fontWeight: 700 }}>
+                              🏷️ {uniqueRateCount} saved client rate{uniqueRateCount > 1 ? 's' : ''}
+                            </div>
+                          ) : null;
+                        })()}
                       </div>
                     </td>
                     <td>
@@ -1024,6 +1041,9 @@ export default function Leads() {
           onClose={() => setLinkProductContext(null)}
           onSave={handleLinkProductConfirm}
         />
+      )}
+      {repairOpen && (
+        <LeadRepairModal onClose={() => setRepairOpen(false)} />
       )}
     </div>
   );

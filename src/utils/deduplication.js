@@ -69,8 +69,10 @@ export function normalizeProductKey(product) {
 }
 
 export function extractQueryIdFromRemarks(remarks) {
-  const m = String(remarks || '').match(/Query ID:\s*([A-Z0-9-]+)/i);
-  return m ? m[1].toLowerCase() : '';
+  const m = String(remarks || '').match(/Query ID:\s*([A-Z0-9-]{6,32})/i);
+  if (!m) return '';
+  const token = m[1].toLowerCase();
+  return /\d/.test(token) ? token : '';
 }
 
 export function extractEmailFromRemarks(remarks) {
@@ -112,8 +114,15 @@ export function findDuplicateLeadInList(existingLeads, candidate, { allowReorder
     const ex = existingLeads[i];
     if (!ex) continue;
 
-    // 1. Exact IndiaMART Query ID match
-    if (candQueryId && ex.remarks && ex.remarks.toLowerCase().includes(candQueryId)) {
+    const exPhone = normalizeDedupPhone(ex.contact);
+    // Never merge two leads that have distinct valid phone numbers
+    if (candPhone && exPhone && candPhone !== exPhone) {
+      continue;
+    }
+
+    // 1. Exact IndiaMART Query ID match (never substring .includes())
+    const exQueryId = extractQueryIdFromRemarks(ex.remarks);
+    if (candQueryId && exQueryId && candQueryId === exQueryId) {
       return ex;
     }
 
@@ -123,7 +132,6 @@ export function findDuplicateLeadInList(existingLeads, candidate, { allowReorder
     const timeDiff = exTs > 0 ? Math.abs(candTs - exTs) : (sameDate ? 0 : Number.MAX_SAFE_INTEGER);
 
     // 2. Same normalized phone number
-    const exPhone = normalizeDedupPhone(ex.contact);
     if (candPhone && exPhone && candPhone === exPhone) {
       // Never create two leads for the same phone on the same date or within 72h
       if (sameDate || timeDiff <= DUPLICATE_WINDOW_MS) {

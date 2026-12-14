@@ -1230,9 +1230,19 @@ function handleBookmarkletSyncLeads_(body) {
         updatedAt: new Date().toISOString()
       };
 
-      const matchedExisting = (l.isExisting && existingById[requestedId])
-        ? existingById[requestedId]
-        : findDuplicateLead_(existingLeads, incomingCandidate);
+      let matchedExisting = null;
+      if (l.isExisting && existingById[requestedId]) {
+        const exById = existingById[requestedId];
+        const exPh = normalizeContactAny_(exById.contact) || normalizeIndianMobile_(exById.contact);
+        const inPh = normalizeContactAny_(incomingCandidate.contact) || normalizeIndianMobile_(incomingCandidate.contact);
+        // Never overwrite an existing doc via stale ID match if both have distinct valid phone numbers
+        if (!(exPh && inPh && exPh !== inPh)) {
+          matchedExisting = exById;
+        }
+      }
+      if (!matchedExisting) {
+        matchedExisting = findDuplicateLead_(existingLeads, incomingCandidate);
+      }
 
       if (matchedExisting) {
         const bestName = !isGenericName_(matchedExisting.customerName)
@@ -1240,21 +1250,38 @@ function handleBookmarkletSyncLeads_(body) {
           : (!isGenericName_(incomingCandidate.customerName) ? incomingCandidate.customerName : (matchedExisting.customerName || incomingCandidate.customerName));
         const bestCity = matchedExisting.city || incomingCandidate.city || '';
         const bestState = matchedExisting.state || incomingCandidate.state || '';
-        const mergedPayload = Object.assign({}, incomingCandidate, {
+        const existingPhone = normalizeContactAny_(matchedExisting.contact) || normalizeIndianMobile_(matchedExisting.contact);
+        const bestContact = existingPhone ? matchedExisting.contact : incomingCandidate.contact;
+        const bestDate = matchedExisting.date || incomingCandidate.date;
+        const bestTimestamp = Number(matchedExisting.timestamp) > 0 ? matchedExisting.timestamp : incomingCandidate.timestamp;
+        const bestProduct = !isGenericProduct_(matchedExisting.product)
+          ? matchedExisting.product
+          : (!isGenericProduct_(incomingCandidate.product) ? incomingCandidate.product : matchedExisting.product);
+
+        const mergedPayload = Object.assign({}, matchedExisting, {
           id: matchedExisting.id,
+          date: bestDate,
           customerName: bestName,
-          contact: normalizeContactAny_(matchedExisting.contact) ? matchedExisting.contact : incomingCandidate.contact,
+          contact: bestContact,
+          product: bestProduct,
           city: bestCity,
           state: bestState,
+          timestamp: bestTimestamp,
+          updatedAt: new Date().toISOString()
         });
-        const updateFields = ['id', 'date', 'customerName', 'contact', 'city', 'state', 'source', 'timestamp', 'updatedAt'];
+        const updateFields = ['id', 'customerName', 'contact', 'city', 'state', 'product', 'updatedAt'];
+        if (!matchedExisting.date && bestDate) updateFields.push('date');
+        if (!(Number(matchedExisting.timestamp) > 0) && bestTimestamp) updateFields.push('timestamp');
+
         const fsRes = pushLeadToFirestore_(cfg, mergedPayload, authHeaders, updateFields);
         if (fsRes.ok) {
           matchedExisting.customerName = bestName;
+          matchedExisting.contact = bestContact;
           matchedExisting.city = bestCity;
           matchedExisting.state = bestState;
-          matchedExisting.date = incomingCandidate.date || matchedExisting.date;
-          matchedExisting.timestamp = incomingCandidate.timestamp || matchedExisting.timestamp;
+          matchedExisting.product = bestProduct;
+          matchedExisting.date = bestDate;
+          matchedExisting.timestamp = bestTimestamp;
           results.push({ id: matchedExisting.id, ok: true, deduped: true });
         } else {
           results.push({ id: matchedExisting.id, ok: false, code: fsRes.code, error: 'Firestore HTTP ' + fsRes.code });
@@ -1262,8 +1289,8 @@ function handleBookmarkletSyncLeads_(body) {
         continue;
       }
 
-      // Truly new lead: ensure collision-free ID on server
-      const docId = existingById[requestedId]
+      // Truly new lead: ensure collision-free ID on server with currentDocument.exists=false retry
+      let docId = existingById[requestedId]
         ? ('IM' + String(nextIdNum++).padStart(3, '0'))
         : requestedId;
       const numMatch = docId.match(/^IM(\d+)$/);
@@ -1271,8 +1298,20 @@ function handleBookmarkletSyncLeads_(body) {
         const nVal = parseInt(numMatch[1], 10);
         if (!isNaN(nVal) && nVal >= nextIdNum) nextIdNum = nVal + 1;
       }
-      const payload = Object.assign({}, incomingCandidate, { id: docId });
-      const fsRes = pushLeadToFirestore_(cfg, payload, authHeaders, null);
+
+      let payload = Object.assign({}, incomingCandidate, { id: docId });
+      let fsRes = pushLeadToFirestore_(cfg, payload, authHeaders, null, true);
+      let retries = 0;
+      while (!fsRes.ok && (fsRes.code === 400 || fsRes.code === 409 || fsRes.code === 412) && retries < 15) {
+        retries++;
+        docId = 'IM' + String(nextIdNum++).padStart(3, '0');
+        while (existingById[docId]) {
+          docId = 'IM' + String(nextIdNum++).padStart(3, '0');
+        }
+        payload = Object.assign({}, incomingCandidate, { id: docId });
+        fsRes = pushLeadToFirestore_(cfg, payload, authHeaders, null, true);
+      }
+
       if (fsRes.ok) {
         appendLeadToSheet_(ss, payload);
         const tracked = {
@@ -1918,10 +1957,17 @@ function syncIndiaMartGmailLeads(fallbackIdToken) {
           continue;
         }
 
-        const docId = 'IM' + String(nextIdNum++).padStart(3, '0');
-        const leadPayload = Object.assign({}, parsed.lead, { id: docId });
+        let docId = 'IM' + String(nextIdNum++).padStart(3, '0');
+        let leadPayload = Object.assign({}, parsed.lead, { id: docId });
 
-        const fsRes = pushLeadToFirestore_(cfg, leadPayload, authHeaders);
+        let fsRes = pushLeadToFirestore_(cfg, leadPayload, authHeaders, null, true);
+        let retries = 0;
+        while (!fsRes.ok && (fsRes.code === 400 || fsRes.code === 409 || fsRes.code === 412) && retries < 15) {
+          retries++;
+          docId = 'IM' + String(nextIdNum++).padStart(3, '0');
+          leadPayload = Object.assign({}, parsed.lead, { id: docId });
+          fsRes = pushLeadToFirestore_(cfg, leadPayload, authHeaders, null, true);
+        }
         if (!fsRes.ok) {
           errors++;
           threadHasWriteError = true;
@@ -2189,22 +2235,25 @@ function normalizeIndianMobile_(raw) {
 
 function extractBuyerMobile_(text, sellerMobile) {
   if (!text) return '0000000000';
+  // Strip IndiaMART footer/helpline section so IndiaMART support numbers never match as buyer numbers
+  const bodyOnly = String(text).split(/(?:IndiaMART\s+InterMESH|Call\s+Us\s*:\s*\+?91|Need\s+Help\s*\?|Download\s+IndiaMART\s+App)/i)[0] || String(text);
   const sellerLast10 = normalizeIndianMobile_(sellerMobile);
+  const blockedNumbers = { '9696969696': true, '0000000000': true };
   // Match +91 / 91 / 0 prefixed or bare 10-digit Indian mobile numbers, allowing spaces or hyphens
   const regex = /(?:^|[^0-9])(?:\+?91[\s\-]?|0)?([6-9]\d{4}[\s\-]?\d{5}|[6-9]\d{2}[\s\-]?\d{3}[\s\-]?\d{4})\b/g;
   let match;
-  while ((match = regex.exec(text)) !== null) {
+  while ((match = regex.exec(bodyOnly)) !== null) {
     const candidate = normalizeIndianMobile_(match[1]);
-    if (candidate && candidate !== sellerLast10) {
+    if (candidate && candidate !== sellerLast10 && !blockedNumbers[candidate]) {
       return candidate;
     }
   }
   // Fallback for international buyer phone numbers (e.g. +1-555-123-4567, +971-50-1234567)
   const intlRegex = /\+[1-9]\d{0,2}[\s\-]?(?:\d[\s\-]?){7,13}\d/g;
   let intlMatch;
-  while ((intlMatch = intlRegex.exec(text)) !== null) {
+  while ((intlMatch = intlRegex.exec(bodyOnly)) !== null) {
     const digits = intlMatch[0].replace(/[^0-9]/g, '');
-    if (digits.length >= 8 && digits.length <= 15 && digits.slice(-10) !== sellerLast10) {
+    if (digits.length >= 8 && digits.length <= 15 && digits.slice(-10) !== sellerLast10 && !blockedNumbers[digits.slice(-10)]) {
       return '+' + digits;
     }
   }
@@ -2226,8 +2275,9 @@ function extractBuyerEmail_(text, sellerEmail) {
 
 function extractIndiaMartQueryId_(text) {
   if (!text) return '';
-  const m = text.match(/(?:Query\s*ID|Lead\s*ID|Enquiry\s*ID|Ref(?:erence)?\s*(?:No|ID)|IM\s*ID)\s*[:#\-]?\s*([A-Z0-9\-]{5,30})/i);
-  return m ? m[1].trim() : '';
+  const m = String(text).match(/(?:Query\s*ID|Lead\s*ID|Enquiry\s*ID|Ref(?:erence)?\s*(?:No|ID)|IM\s*ID)\s*[:#\-]?\s*([A-Z0-9\-]{6,30})/i);
+  const candidate = m ? m[1].trim() : '';
+  return (candidate && /\d/.test(candidate)) ? candidate : '';
 }
 
 function extractLabeledField_(lines, labelPatterns) {
@@ -2630,20 +2680,26 @@ function findDuplicateLead_(existingLeads, newLead) {
   const newProductNorm = String(newLead.product || '').replace(/^\[NEW\]\s*/i, '').trim().toLowerCase();
   const newDateYmd = normalizeDateYmd_(newLead.date);
   const newIsGenericProd = isGenericProduct_(newLead.product);
-  const queryIdMatch = String(newLead.remarks || '').match(/Query ID:\s*([A-Z0-9\-]+)/i);
-  const newQueryId = queryIdMatch ? queryIdMatch[1].toLowerCase() : '';
+  const newQueryId = extractIndiaMartQueryId_(newLead.remarks || '').toLowerCase();
   const emailMatch = String(newLead.remarks || '').match(/Email:\s*([a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,})/i);
   const newEmail = emailMatch ? emailMatch[1].toLowerCase() : '';
 
   for (let i = 0; i < existingLeads.length; i++) {
     const ex = existingLeads[i];
-    if (newQueryId && ex.remarks && ex.remarks.toLowerCase().indexOf(newQueryId) !== -1) {
+    const exContact = normalizeContactAny_(ex.contact);
+
+    // Never merge two leads that explicitly carry different valid phone numbers
+    if (newContact && exContact && exContact !== newContact) {
+      continue;
+    }
+
+    const exQueryId = extractIndiaMartQueryId_(ex.remarks || '').toLowerCase();
+    if (newQueryId && exQueryId && newQueryId === exQueryId) {
       return ex;
     }
     const exDateYmd = normalizeDateYmd_(ex.date);
     const sameDate = Boolean(exDateYmd && newDateYmd && exDateYmd === newDateYmd);
     const timeDiff = Math.abs((newLead.timestamp || 0) - (ex.timestamp || 0));
-    const exContact = normalizeContactAny_(ex.contact);
 
     if (newContact && exContact && exContact === newContact) {
       // Within 72 hours or same normalized date: never create a duplicate lead for the same buyer phone
@@ -2747,7 +2803,7 @@ function toFirestoreValue_(val) {
   return { stringValue: String(val === undefined || val === null ? '' : val) };
 }
 
-function pushLeadToFirestore_(cfg, leadPayload, authHeaders, fieldsOverride) {
+function pushLeadToFirestore_(cfg, leadPayload, authHeaders, fieldsOverride, createIfMissing) {
   const patchFieldsList = Array.isArray(fieldsOverride) && fieldsOverride.length
     ? fieldsOverride
     : [
@@ -2764,6 +2820,9 @@ function pushLeadToFirestore_(cfg, leadPayload, authHeaders, fieldsOverride) {
   const maskParams = patchFieldsList.map(f => 'updateMask.fieldPaths=' + encodeURIComponent(f)).join('&');
   let patchUrl = 'https://firestore.googleapis.com/v1/projects/' + encodeURIComponent(cfg.projectId) +
     '/databases/(default)/documents/leads/' + encodeURIComponent(leadPayload.id) + '?' + maskParams;
+  if (createIfMissing === true) {
+    patchUrl += '&currentDocument.exists=false';
+  }
   if (cfg.apiKey) {
     patchUrl += '&key=' + encodeURIComponent(cfg.apiKey);
   }

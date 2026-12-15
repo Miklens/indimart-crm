@@ -1,122 +1,577 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import {
+  TrendingUp, Package, FileText, Users, Sparkles, Search, Download,
+  Calendar, ArrowUpDown, LayoutGrid, List, Repeat, AlertCircle, MapPin,
+} from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { DATA_CONFIG } from '../utils/dataConfig';
+import { getLocalYmd } from '../utils/dataConfig';
+import { getAvailableInvoiceYears } from '../utils/salesTeam';
+import { computeProductDemandAnalytics } from '../utils/productDemand';
+import { sanitizeSpreadsheetCell } from '../utils/security';
+import { downloadBlobFile } from '../utils/exportReports';
+
+const STAGE_META = {
+  confirmed_sales: { label: 'Confirmed Sales', color: '#10b981', bg: 'rgba(16,185,129,0.14)', border: 'rgba(16,185,129,0.35)' },
+  quoted_pipeline: { label: 'Open Quotes', color: '#a855f7', bg: 'rgba(168,85,247,0.14)', border: 'rgba(168,85,247,0.35)' },
+  enquiry_only: { label: 'Leads Only (₹0 Sales)', color: '#f59e0b', bg: 'rgba(245,158,11,0.14)', border: 'rgba(245,158,11,0.35)' },
+};
 
 export default function ProductDemand() {
-  const { leads, products } = useApp();
-  const [activeMode, setActiveMode] = useState('products'); // 'products' or 'categories'
+  const { leads, invoiceHistory, products, showBanner } = useApp();
 
-  const productStats = {};
-  const categoryStats = {};
+  const [activeMode, setActiveMode] = useState('products'); // 'products' | 'categories'
+  const [stageFilter, setStageFilter] = useState('all'); // 'all' | 'sales' | 'quotes' | 'leads_only' | 'repeat'
+  const [categoryFilter, setCategoryFilter] = useState('all');
+  const [periodFilter, setPeriodFilter] = useState('all'); // 'all' | 'this_month' | 'last_month' | 'year:YYYY'
+  const [sortBy, setSortBy] = useState('sales_revenue');
+  const [search, setSearch] = useState('');
+  const [viewLayout, setViewLayout] = useState('cards'); // 'cards' | 'table'
 
-  const wonStatuses = new Set(DATA_CONFIG.getWonStatusLabels());
+  const availableYears = useMemo(() => {
+    const yrs = getAvailableInvoiceYears(invoiceHistory);
+    const curYr = String(new Date().getFullYear());
+    if (!yrs.includes(curYr)) yrs.unshift(curYr);
+    return yrs;
+  }, [invoiceHistory]);
 
-  leads.forEach(l => {
-    const isWon = wonStatuses.has(l.status);
-    const hasList = Array.isArray(l.productList) && l.productList.length > 0;
-    const items = hasList ? l.productList : [{ name: l.product, qty: l.qty || 1, price: l.orderValue, _isTotalOrderValue: true }];
-    items.forEach(item => {
-      if (!item?.name) return;
+  const dateRange = useMemo(() => {
+    if (periodFilter === 'this_month') {
+      const now = new Date();
+      return {
+        from: getLocalYmd(new Date(now.getFullYear(), now.getMonth(), 1)),
+        to: getLocalYmd(new Date(now.getFullYear(), now.getMonth() + 1, 0)),
+      };
+    }
+    if (periodFilter === 'last_month') {
+      const now = new Date();
+      return {
+        from: getLocalYmd(new Date(now.getFullYear(), now.getMonth() - 1, 1)),
+        to: getLocalYmd(new Date(now.getFullYear(), now.getMonth(), 0)),
+      };
+    }
+    if (periodFilter.startsWith('year:')) {
+      const yr = periodFilter.slice(5);
+      return { from: `${yr}-01-01`, to: `${yr}-12-31` };
+    }
+    return { from: '', to: '' };
+  }, [periodFilter]);
 
-      // Resolve linked product first, fallback to the item name
-      const resolvedName = String(item.linkedProduct || l.linkedProduct || item.name || '').trim();
-      if (!resolvedName) return;
+  const { productsList, categoriesList, summary } = useMemo(() => computeProductDemandAnalytics({
+    leads,
+    invoiceHistory,
+    products,
+    dateFrom: dateRange.from,
+    dateTo: dateRange.to,
+  }), [leads, invoiceHistory, products, dateRange.from, dateRange.to]);
 
-      // Case-insensitive & whitespace-insensitive catalog match
-      const catProduct = products.find(p => String(p.name || '').trim().toLowerCase() === resolvedName.toLowerCase());
-      if (!catProduct) {
-        return;
-      }
+  const baseDataset = activeMode === 'products' ? productsList : categoriesList;
 
-      const prodName = catProduct.name;
-      const itemQty = parseFloat(item.qty) || 1;
-      const itemRev = isWon
-        ? (item._isTotalOrderValue ? (parseFloat(item.price) || 0) : (parseFloat(item.price) || 0) * itemQty)
-        : 0;
+  const categoryChoices = useMemo(() => {
+    const set = new Set(productsList.map(p => p.category).filter(Boolean));
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [productsList]);
 
-      // Calculate product stats
-      if (!productStats[prodName]) productStats[prodName] = { name: prodName, enquiries: 0, totalQty: 0, revenue: 0, converted: 0, cities: new Set() };
-      const ps = productStats[prodName];
-      ps.enquiries++;
-      ps.totalQty += itemQty;
-      ps.revenue += itemRev;
-      if (isWon) ps.converted++;
-      if (l.city) ps.cities.add(l.city);
+  const lensCounts = useMemo(() => ({
+    all: baseDataset.length,
+    sales: baseDataset.filter(item => item.salesOrders > 0 && item.salesRevenue > 0).length,
+    quotes: baseDataset.filter(item => item.quoteCount > 0).length,
+    leads_only: baseDataset.filter(item => item.salesOrders === 0 && item.quoteCount === 0 && item.leadEnquiries > 0).length,
+    repeat: baseDataset.filter(item => item.repeatBuyers > 0 || item.salesOrders >= 2).length,
+  }), [baseDataset]);
 
-      // Category stats
-      const category = catProduct.category || 'Uncategorized';
-
-      if (!categoryStats[category]) categoryStats[category] = { name: category, enquiries: 0, totalQty: 0, revenue: 0, converted: 0, cities: new Set() };
-      const cs = categoryStats[category];
-      cs.enquiries++;
-      cs.totalQty += itemQty;
-      cs.revenue += itemRev;
-      if (isWon) cs.converted++;
-      if (l.city) cs.cities.add(l.city);
+  const filteredAndSorted = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const filtered = baseDataset.filter(item => {
+      if (stageFilter === 'sales' && !(item.salesOrders > 0 && item.salesRevenue > 0)) return false;
+      if (stageFilter === 'quotes' && !(item.quoteCount > 0)) return false;
+      if (stageFilter === 'leads_only' && !(item.salesOrders === 0 && item.quoteCount === 0 && item.leadEnquiries > 0)) return false;
+      if (stageFilter === 'repeat' && !(item.repeatBuyers > 0 || item.salesOrders >= 2)) return false;
+      if (activeMode === 'products' && categoryFilter !== 'all' && item.category !== categoryFilter) return false;
+      if (!q) return true;
+      return (
+        String(item.name || '').toLowerCase().includes(q)
+        || String(item.category || '').toLowerCase().includes(q)
+      );
     });
-  });
 
-  const sortedProducts = Object.values(productStats).sort((a, b) => b.enquiries - a.enquiries);
-  const sortedCategories = Object.values(categoryStats).sort((a, b) => b.enquiries - a.enquiries);
-  
-  const currentData = activeMode === 'products' ? sortedProducts : sortedCategories;
+    return [...filtered].sort((a, b) => {
+      switch (sortBy) {
+        case 'collected_revenue':
+          return (b.collectedRevenue - a.collectedRevenue) || (b.salesRevenue - a.salesRevenue);
+        case 'sold_qty':
+          return (b.soldQty - a.soldQty) || (b.salesRevenue - a.salesRevenue);
+        case 'sales_orders':
+          return (b.salesOrders - a.salesOrders) || (b.salesRevenue - a.salesRevenue);
+        case 'quote_value':
+          return (b.quoteValue - a.quoteValue) || (b.quoteCount - a.quoteCount);
+        case 'lead_enquiries':
+          return (b.leadEnquiries - a.leadEnquiries) || (b.salesRevenue - a.salesRevenue);
+        case 'conversion_rate':
+          return (b.conversionRate - a.conversionRate) || (b.salesRevenue - a.salesRevenue);
+        case 'demand_score':
+          return (b.demandScore - a.demandScore) || (b.salesRevenue - a.salesRevenue);
+        case 'city_reach':
+          return (b.cityCount - a.cityCount) || (b.salesRevenue - a.salesRevenue);
+        case 'repeat_buyers':
+          return (b.repeatBuyers - a.repeatBuyers) || (b.salesOrders - a.salesOrders);
+        case 'sales_revenue':
+        default:
+          return (b.salesRevenue - a.salesRevenue)
+            || (b.salesOrders - a.salesOrders)
+            || (b.quoteValue - a.quoteValue)
+            || (b.leadEnquiries - a.leadEnquiries);
+      }
+    });
+  }, [baseDataset, stageFilter, categoryFilter, activeMode, search, sortBy]);
+
+  const maxMetricForBar = useMemo(() => {
+    if (filteredAndSorted.length === 0) return 1;
+    if (sortBy === 'lead_enquiries') return Math.max(1, ...filteredAndSorted.map(x => x.leadEnquiries));
+    if (sortBy === 'quote_value') return Math.max(1, ...filteredAndSorted.map(x => x.quoteValue));
+    if (sortBy === 'sold_qty') return Math.max(1, ...filteredAndSorted.map(x => x.soldQty));
+    return Math.max(1, ...filteredAndSorted.map(x => x.salesRevenue || x.quoteValue || x.leadEnquiries));
+  }, [filteredAndSorted, sortBy]);
+
+  const exportCsv = () => {
+    const header = [
+      'Rank', activeMode === 'products' ? 'Product Name' : 'Category',
+      'Category', 'Demand Stage',
+      'Confirmed Sales Revenue (INR)', 'Collected Cash (INR)', 'Confirmed Orders', 'Units Sold', 'Avg Order Value (INR)',
+      'Open Quotes Value (INR)', 'Open Quotes Count', 'Quoted Qty',
+      'Lead Enquiries', 'Requested Qty', 'Open Lead Pipeline (INR)',
+      'Conversion Rate %', 'Unique Buyers', 'Repeat Buyers', 'Cities', 'Demand Score',
+    ];
+    const rows = filteredAndSorted.map((item, idx) => [
+      idx + 1,
+      item.name,
+      item.category,
+      STAGE_META[item.stage]?.label || item.stage,
+      item.salesRevenue,
+      item.collectedRevenue,
+      item.salesOrders,
+      item.soldQty,
+      item.avgOrderValue,
+      item.quoteValue,
+      item.quoteCount,
+      item.quotedQty,
+      item.leadEnquiries,
+      item.requestedQty,
+      item.openPipelineValue,
+      `${item.conversionRate}%`,
+      item.buyerCount,
+      item.repeatBuyers,
+      item.cityCount,
+      item.demandScore,
+    ]);
+    const csv = [header, ...rows]
+      .map(row => row.map(v => `"${String(sanitizeSpreadsheetCell(v)).replace(/"/g, '""')}"`).join(','))
+      .join('\n');
+    downloadBlobFile(
+      new Blob([csv], { type: 'text/csv;charset=utf-8;' }),
+      `product_demand_${activeMode}_${getLocalYmd()}.csv`
+    );
+    showBanner('📊 Product Demand CSV exported!', 'success');
+  };
+
+  const renderProgressPct = (item) => {
+    if (sortBy === 'lead_enquiries') return Math.round((item.leadEnquiries / maxMetricForBar) * 100);
+    if (sortBy === 'quote_value') return Math.round((item.quoteValue / maxMetricForBar) * 100);
+    if (sortBy === 'sold_qty') return Math.round((item.soldQty / maxMetricForBar) * 100);
+    if (item.salesRevenue > 0) return Math.round((item.salesRevenue / maxMetricForBar) * 100);
+    return Math.min(100, Math.round(((item.quoteValue || item.leadEnquiries) / maxMetricForBar) * 100));
+  };
 
   return (
     <div className="page-section">
-      <div className="section-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
-        <h2 className="section-title">Product Demand Analytics</h2>
-        
-        {/* Toggle Mode */}
-        <div style={{ display: 'flex', background: 'rgba(255,255,255,0.05)', padding: '4px', borderRadius: '8px', border: '1px solid var(--glass-border)' }}>
-          <button 
-            className={`btn ${activeMode === 'products' ? 'btn-primary' : ''}`}
-            onClick={() => setActiveMode('products')}
-            style={{ fontSize: '0.75rem', padding: '0.35rem 0.75rem', background: activeMode === 'products' ? undefined : 'transparent', border: 'none', color: activeMode === 'products' ? '#fff' : 'var(--text-dim)' }}
-          >
-            Individual Products
-          </button>
-          <button 
-            className={`btn ${activeMode === 'categories' ? 'btn-primary' : ''}`}
-            onClick={() => setActiveMode('categories')}
-            style={{ fontSize: '0.75rem', padding: '0.35rem 0.75rem', background: activeMode === 'categories' ? undefined : 'transparent', border: 'none', color: activeMode === 'categories' ? '#fff' : 'var(--text-dim)' }}
-          >
-            Categories / Groups
-          </button>
-        </div>
-      </div>
-
-      {currentData.length === 0 && (
-        <div style={{ textAlign: 'center', padding: '3rem', color: 'var(--text-dim)' }}>
-          <div style={{ fontSize: '3rem', marginBottom: '1rem' }}>📦</div>
-          <p>No product data yet. Add leads with products to see analytics.</p>
-        </div>
-      )}
-
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(260px, 100%), 1fr))', gap: '1rem' }}>
-        {currentData.map(p => (
-          <div key={p.name} className="glass-card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.75rem' }}>
-              <h3 style={{ fontSize: '0.95rem', flex: 1 }}>{p.name}</h3>
-              <span style={{ background: 'rgba(16,185,129,0.15)', color: '#10b981', padding: '2px 8px', borderRadius: 999, fontSize: '0.68rem', fontWeight: 700 }}>{p.enquiries} enquiries</span>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginBottom: '0.75rem' }}>
-              <div style={{ textAlign: 'center', background: 'rgba(0,0,0,0.2)', borderRadius: '0.5rem', padding: '0.5rem' }}>
-                <div style={{ fontSize: '1.1rem', fontWeight: 800, color: 'var(--primary)' }}>₹{p.revenue.toLocaleString()}</div>
-                <div style={{ fontSize: '0.68rem', color: 'var(--text-dim)' }}>Revenue</div>
-              </div>
-              <div style={{ textAlign: 'center', background: 'rgba(0,0,0,0.2)', borderRadius: '0.5rem', padding: '0.5rem' }}>
-                <div style={{ fontSize: '1.1rem', fontWeight: 800, color: '#f59e0b' }}>{p.enquiries > 0 ? ((p.converted / p.enquiries) * 100).toFixed(0) : 0}%</div>
-                <div style={{ fontSize: '0.68rem', color: 'var(--text-dim)' }}>Conv. Rate</div>
-              </div>
-            </div>
-
-            <div style={{ fontSize: '0.78rem', color: 'var(--text-dim)' }}>
-              Total Qty: <strong style={{ color: 'var(--text-main)' }}>{p.totalQty.toFixed(1)}</strong> ·
-              Cities: <strong style={{ color: 'var(--text-main)' }}>{p.cities.size}</strong>
+      <div className="dash-shell">
+        {/* Header */}
+        <div className="section-header">
+          <div>
+            <h2 className="section-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Package size={22} style={{ color: 'var(--primary)' }} />
+              <span>Product Demand Analytics</span>
+            </h2>
+            <div style={{ fontSize: '0.78rem', color: 'var(--text-dim)', marginTop: 2 }}>
+              Real demand ranked across Confirmed Sales Revenue, Open Proforma Quotes &amp; Lead Enquiries
             </div>
           </div>
-        ))}
+
+          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '0.2rem 0.55rem', borderRadius: '0.65rem', background: 'var(--bg-card)', border: '1px solid var(--glass-border)' }}>
+              <Calendar size={13} style={{ color: 'var(--primary)', flexShrink: 0 }} />
+              <select
+                value={periodFilter}
+                onChange={e => setPeriodFilter(e.target.value)}
+                style={{ width: 'auto', minWidth: 105, padding: '0.22rem 0.35rem', fontSize: '0.76rem', fontWeight: 700, border: 'none', background: 'transparent' }}
+              >
+                <option value="all">All Time</option>
+                <option value="this_month">This Month</option>
+                <option value="last_month">Last Month</option>
+                {availableYears.map(yr => (
+                  <option key={yr} value={`year:${yr}`}>Year {yr}</option>
+                ))}
+              </select>
+            </div>
+
+            <div style={{ display: 'inline-flex', background: 'rgba(255,255,255,0.05)', padding: '3px', borderRadius: '0.65rem', border: '1px solid var(--glass-border)' }}>
+              <button
+                type="button"
+                className={`btn ${activeMode === 'products' ? 'btn-primary' : ''}`}
+                onClick={() => setActiveMode('products')}
+                style={{ fontSize: '0.74rem', padding: '0.32rem 0.72rem', minHeight: 30, background: activeMode === 'products' ? undefined : 'transparent', border: 'none', color: activeMode === 'products' ? '#fff' : 'var(--text-dim)' }}
+              >
+                Products
+              </button>
+              <button
+                type="button"
+                className={`btn ${activeMode === 'categories' ? 'btn-primary' : ''}`}
+                onClick={() => setActiveMode('categories')}
+                style={{ fontSize: '0.74rem', padding: '0.32rem 0.72rem', minHeight: 30, background: activeMode === 'categories' ? undefined : 'transparent', border: 'none', color: activeMode === 'categories' ? '#fff' : 'var(--text-dim)' }}
+              >
+                Categories
+              </button>
+            </div>
+
+            <button type="button" className="btn btn-secondary" style={{ minHeight: 34, padding: '0.38rem 0.75rem', fontSize: '0.76rem' }} onClick={exportCsv}>
+              <Download size={14} /> Export CSV
+            </button>
+          </div>
+        </div>
+
+        {/* Executive Summary KPI Strip */}
+        <div className="dash-kpi-primary" style={{ marginBottom: '1.1rem' }}>
+          <div className="kpi-card" style={{ borderTop: '3px solid #10b981', cursor: 'pointer', '--kpi-glow': 'rgba(16,185,129,0.16)' }} onClick={() => { setStageFilter('sales'); setSortBy('sales_revenue'); }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span className="kpi-label">Confirmed Sales Demand</span>
+              <TrendingUp size={16} style={{ color: '#10b981' }} />
+            </div>
+            <span className="kpi-value" style={{ color: '#10b981' }}>₹{summary.totalSalesRevenue.toLocaleString('en-IN')}</span>
+            <div className="kpi-trend">
+              <span>{summary.withSalesCount} revenue products · ₹{summary.totalCollectedRevenue.toLocaleString('en-IN')} collected</span>
+            </div>
+          </div>
+
+          <div className="kpi-card" style={{ borderTop: '3px solid #a855f7', cursor: 'pointer', '--kpi-glow': 'rgba(168,85,247,0.16)' }} onClick={() => { setStageFilter('quotes'); setSortBy('quote_value'); }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span className="kpi-label">Quoted Pipeline</span>
+              <FileText size={16} style={{ color: '#a855f7' }} />
+            </div>
+            <span className="kpi-value" style={{ color: '#a855f7' }}>₹{summary.totalQuoteValue.toLocaleString('en-IN')}</span>
+            <div className="kpi-trend">
+              <span>{summary.quotedOnlyCount} quote-stage · awaiting confirmation</span>
+            </div>
+          </div>
+
+          <div className="kpi-card" style={{ borderTop: '3px solid #38bdf8', cursor: 'pointer', '--kpi-glow': 'rgba(56,189,248,0.16)' }} onClick={() => { setStageFilter('all'); setSortBy('lead_enquiries'); }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span className="kpi-label">Total Lead Enquiries</span>
+              <Users size={16} style={{ color: '#38bdf8' }} />
+            </div>
+            <span className="kpi-value" style={{ color: '#38bdf8' }}>{summary.totalLeadEnquiries.toLocaleString('en-IN')}</span>
+            <div className="kpi-trend">
+              <span>Across {summary.totalProducts} distinct products</span>
+            </div>
+          </div>
+
+          <div className="kpi-card" style={{ borderTop: '3px solid #f59e0b', cursor: 'pointer', '--kpi-glow': 'rgba(245,158,11,0.16)' }} onClick={() => { setStageFilter('leads_only'); setSortBy('lead_enquiries'); }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span className="kpi-label">Enquiry-Only (₹0 Sales)</span>
+              <AlertCircle size={16} style={{ color: '#f59e0b' }} />
+            </div>
+            <span className="kpi-value" style={{ color: '#f59e0b' }}>{summary.enquiryOnlyCount}</span>
+            <div className="kpi-trend">
+              <span>High enquiry, no quotes/sales yet</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Demand Lens Tabs (Sales / Quotes / Leads / Repeat) */}
+        <div className="tabs" style={{ marginBottom: '0.85rem' }}>
+          {[
+            { id: 'all', label: 'All Products', count: lensCounts.all },
+            { id: 'sales', label: 'Confirmed Sales (₹)', count: lensCounts.sales },
+            { id: 'quotes', label: 'Open Quotes', count: lensCounts.quotes },
+            { id: 'leads_only', label: 'Leads Only (No Sales)', count: lensCounts.leads_only },
+            { id: 'repeat', label: 'Repeat Demand', count: lensCounts.repeat },
+          ].map(t => (
+            <button
+              key={t.id}
+              type="button"
+              className={`tab-btn ${stageFilter === t.id ? 'active' : ''}`}
+              onClick={() => setStageFilter(t.id)}
+            >
+              {t.label}
+              <span style={{
+                marginLeft: 6,
+                background: stageFilter === t.id ? 'rgba(255,255,255,0.22)' : 'var(--primary-light)',
+                color: stageFilter === t.id ? '#fff' : 'var(--primary)',
+                borderRadius: 999,
+                padding: '1px 6px',
+                fontSize: '0.68rem',
+                fontWeight: 800,
+              }}>
+                {t.count}
+              </span>
+            </button>
+          ))}
+        </div>
+
+        {/* Search, Category Filter, Sort Parameter & Layout Toggle */}
+        <div className="glass-card" style={{ marginBottom: '1.1rem', padding: '0.85rem 1rem' }}>
+          <div style={{ display: 'flex', gap: '0.55rem', flexWrap: 'wrap', alignItems: 'center' }}>
+            <div style={{ position: 'relative', flex: '1 1 200px', minWidth: 0 }}>
+              <Search size={14} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-dim)' }} />
+              <input
+                value={search}
+                onChange={e => setSearch(e.target.value)}
+                placeholder={`Search ${activeMode === 'products' ? 'product or category' : 'category'}...`}
+                style={{ paddingLeft: '2rem' }}
+              />
+            </div>
+
+            {activeMode === 'products' && (
+              <select
+                value={categoryFilter}
+                onChange={e => setCategoryFilter(e.target.value)}
+                style={{ width: 'auto', minWidth: 150, maxWidth: '100%', flex: '0 1 auto' }}
+              >
+                <option value="all">All Categories</option>
+                {categoryChoices.map(cat => (
+                  <option key={cat} value={cat}>{cat}</option>
+                ))}
+              </select>
+            )}
+
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, maxWidth: '100%' }}>
+              <ArrowUpDown size={14} style={{ color: 'var(--primary)', flexShrink: 0 }} />
+              <select
+                value={sortBy}
+                onChange={e => setSortBy(e.target.value)}
+                style={{ width: 'auto', minWidth: 210, maxWidth: '100%', flex: '0 1 auto', fontWeight: 700 }}
+                title="Sort demand by revenue, quotes, leads, quantity, conversion, or reach"
+              >
+                <option value="sales_revenue">Sort: Confirmed Sales Revenue (High → Low)</option>
+                <option value="collected_revenue">Sort: Collected Cash (High → Low)</option>
+                <option value="sold_qty">Sort: Units Sold (High → Low)</option>
+                <option value="sales_orders">Sort: Confirmed Orders Count</option>
+                <option value="quote_value">Sort: Open Quotes Value (High → Low)</option>
+                <option value="lead_enquiries">Sort: Lead Enquiries (High → Low)</option>
+                <option value="conversion_rate">Sort: Conversion Rate %</option>
+                <option value="demand_score">Sort: Composite Demand Score</option>
+                <option value="repeat_buyers">Sort: Repeat Buyers</option>
+                <option value="city_reach">Sort: Geographic Reach (Cities)</option>
+              </select>
+            </div>
+
+            <div className="desktop-only" style={{ display: 'inline-flex', gap: 3, background: 'var(--bg-input)', padding: 3, borderRadius: '0.55rem', border: '1px solid var(--glass-border)' }}>
+              <button
+                type="button"
+                className={`btn-icon ${viewLayout === 'cards' ? 'active' : ''}`}
+                onClick={() => setViewLayout('cards')}
+                title="Card Grid View"
+                style={{ minWidth: 30, minHeight: 30, background: viewLayout === 'cards' ? 'var(--primary)' : 'transparent', color: viewLayout === 'cards' ? '#fff' : 'var(--text-dim)' }}
+              >
+                <LayoutGrid size={14} />
+              </button>
+              <button
+                type="button"
+                className={`btn-icon ${viewLayout === 'table' ? 'active' : ''}`}
+                onClick={() => setViewLayout('table')}
+                title="Comparison Table View"
+                style={{ minWidth: 30, minHeight: 30, background: viewLayout === 'table' ? 'var(--primary)' : 'transparent', color: viewLayout === 'table' ? '#fff' : 'var(--text-dim)' }}
+              >
+                <List size={14} />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Empty State */}
+        {filteredAndSorted.length === 0 ? (
+          <div className="glass-card" style={{ textAlign: 'center', padding: '3rem 1.25rem', color: 'var(--text-dim)' }}>
+            <div style={{ fontSize: '2.5rem', marginBottom: '0.75rem' }}>📦</div>
+            <div style={{ fontWeight: 700, fontSize: '1rem', color: 'var(--text-main)' }}>No matching products found</div>
+            <div style={{ fontSize: '0.82rem', marginTop: 4 }}>
+              Try switching to <strong>All Products</strong> or clearing search/period filters.
+            </div>
+          </div>
+        ) : viewLayout === 'table' ? (
+          /* Desktop Comparison Table */
+          <div className="table-wrapper compact-table">
+            <table>
+              <thead>
+                <tr>
+                  <th style={{ width: 42 }}>#</th>
+                  <th>{activeMode === 'products' ? 'Product' : 'Category'}</th>
+                  <th>Stage</th>
+                  <th>Confirmed Sales</th>
+                  <th>Collected</th>
+                  <th>Sold Qty / Orders</th>
+                  <th>Open Quotes</th>
+                  <th>Lead Enquiries</th>
+                  <th>Conv %</th>
+                  <th>Reach / Repeat</th>
+                  <th>Score</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredAndSorted.map((item, idx) => {
+                  const st = STAGE_META[item.stage] || STAGE_META.enquiry_only;
+                  return (
+                    <tr key={item.name}>
+                      <td style={{ fontWeight: 800, color: idx < 3 ? '#10b981' : 'var(--text-dim)' }}>#{idx + 1}</td>
+                      <td>
+                        <div style={{ fontWeight: 700, color: 'var(--text-main)' }}>{item.name}</div>
+                        {activeMode === 'products' && (
+                          <div style={{ fontSize: '0.7rem', color: 'var(--text-dim)' }}>{item.category}</div>
+                        )}
+                      </td>
+                      <td>
+                        <span style={{ fontSize: '0.66rem', fontWeight: 700, padding: '2px 7px', borderRadius: 999, background: st.bg, color: st.color, border: `1px solid ${st.border}`, whiteSpace: 'nowrap' }}>
+                          {st.label}
+                        </span>
+                      </td>
+                      <td style={{ fontWeight: 800, color: item.salesRevenue > 0 ? '#10b981' : 'var(--text-dim)' }}>
+                        ₹{item.salesRevenue.toLocaleString('en-IN')}
+                      </td>
+                      <td style={{ fontWeight: 700, color: item.collectedRevenue > 0 ? '#38bdf8' : 'var(--text-dim)' }}>
+                        ₹{item.collectedRevenue.toLocaleString('en-IN')}
+                      </td>
+                      <td style={{ fontSize: '0.78rem' }}>
+                        <strong>{item.soldQty}</strong> · {item.salesOrders} order{item.salesOrders !== 1 ? 's' : ''}
+                      </td>
+                      <td style={{ fontWeight: 700, color: item.quoteValue > 0 ? '#a855f7' : 'var(--text-dim)' }}>
+                        ₹{item.quoteValue.toLocaleString('en-IN')} <span style={{ fontSize: '0.68rem', opacity: 0.8 }}>({item.quoteCount})</span>
+                      </td>
+                      <td>
+                        <strong>{item.leadEnquiries}</strong> <span style={{ fontSize: '0.7rem', color: 'var(--text-dim)' }}>({item.requestedQty} qty)</span>
+                      </td>
+                      <td style={{ fontWeight: 800, color: item.conversionRate > 0 ? '#f59e0b' : 'var(--text-dim)' }}>
+                        {item.conversionRate}%
+                      </td>
+                      <td style={{ fontSize: '0.74rem', color: 'var(--text-dim)' }}>
+                        {item.cityCount} cit{item.cityCount === 1 ? 'y' : 'ies'} · {item.repeatBuyers} repeat
+                      </td>
+                      <td>
+                        <span style={{ fontWeight: 800, color: 'var(--primary)' }}>{item.demandScore}</span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          /* Glassmorphism Demand Cards */
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(305px, 100%), 1fr))', gap: '0.95rem' }}>
+            {filteredAndSorted.map((item, idx) => {
+              const st = STAGE_META[item.stage] || STAGE_META.enquiry_only;
+              const barPct = renderProgressPct(item);
+              const barColor = item.stage === 'confirmed_sales' ? '#10b981' : item.stage === 'quoted_pipeline' ? '#a855f7' : '#f59e0b';
+              return (
+                <div
+                  key={item.name}
+                  className="glass-card"
+                  style={{
+                    padding: '1.05rem',
+                    borderTop: `3px solid ${st.color}`,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '0.7rem',
+                  }}
+                >
+                  {/* Top Title + Rank + Stage Badge */}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 3 }}>
+                        <span style={{ fontSize: '0.68rem', fontWeight: 800, fontFamily: 'monospace', color: idx < 3 ? '#10b981' : 'var(--text-dim)', background: 'var(--bg-input)', padding: '1px 6px', borderRadius: 5, border: '1px solid var(--glass-border)' }}>
+                          #{idx + 1}
+                        </span>
+                        <span style={{ fontSize: '0.64rem', fontWeight: 700, padding: '1px 7px', borderRadius: 999, background: st.bg, color: st.color, border: `1px solid ${st.border}` }}>
+                          {st.label}
+                        </span>
+                        {item.repeatBuyers > 0 && (
+                          <span style={{ fontSize: '0.62rem', fontWeight: 700, padding: '1px 6px', borderRadius: 999, background: 'rgba(56,189,248,0.14)', color: '#38bdf8', border: '1px solid rgba(56,189,248,0.3)', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                            <Repeat size={9} /> {item.repeatBuyers} Repeat
+                          </span>
+                        )}
+                      </div>
+                      <h3 style={{ fontSize: '0.98rem', fontWeight: 800, color: 'var(--text-main)', overflowWrap: 'anywhere', lineHeight: 1.25 }}>
+                        {item.name}
+                      </h3>
+                      {activeMode === 'products' && (
+                        <div style={{ fontSize: '0.7rem', color: 'var(--text-dim)', marginTop: 2 }}>
+                          {item.category}{item.catalogPrice > 0 ? ` · Std: ₹${item.catalogPrice}/${item.unit}` : ''}
+                        </div>
+                      )}
+                    </div>
+
+                    <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                      <div style={{ fontSize: '0.62rem', color: 'var(--text-dim)', fontWeight: 700, textTransform: 'uppercase' }}>Score</div>
+                      <div style={{ fontSize: '0.95rem', fontWeight: 800, color: st.color, display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                        <Sparkles size={11} /> {item.demandScore}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Relative Demand Bar */}
+                  <div style={{ width: '100%', height: 5, borderRadius: 999, background: 'rgba(255,255,255,0.06)', overflow: 'hidden' }}>
+                    <div style={{ width: `${Math.max(item.salesRevenue || item.quoteValue || item.leadEnquiries ? 6 : 0, barPct)}%`, height: '100%', borderRadius: 999, background: barColor }} />
+                  </div>
+
+                  {/* 3-Stage Funnel Grid: Sales | Quotes | Enquiries */}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '0.45rem' }}>
+                    <div style={{ background: 'rgba(16,185,129,0.08)', border: '1px solid rgba(16,185,129,0.2)', borderRadius: '0.55rem', padding: '0.45rem 0.4rem', textAlign: 'center' }}>
+                      <div style={{ fontSize: '0.6rem', color: 'var(--text-dim)', fontWeight: 700, textTransform: 'uppercase' }}>Sales</div>
+                      <div style={{ fontSize: '0.92rem', fontWeight: 800, color: item.salesRevenue > 0 ? '#10b981' : 'var(--text-dim)', marginTop: 1, overflowWrap: 'anywhere' }}>
+                        ₹{item.salesRevenue.toLocaleString('en-IN')}
+                      </div>
+                      <div style={{ fontSize: '0.64rem', color: 'var(--text-dim)', marginTop: 1 }}>
+                        {item.salesOrders} ord · {item.soldQty} qty
+                      </div>
+                    </div>
+
+                    <div style={{ background: 'rgba(168,85,247,0.08)', border: '1px solid rgba(168,85,247,0.2)', borderRadius: '0.55rem', padding: '0.45rem 0.4rem', textAlign: 'center' }}>
+                      <div style={{ fontSize: '0.6rem', color: 'var(--text-dim)', fontWeight: 700, textTransform: 'uppercase' }}>Quotes</div>
+                      <div style={{ fontSize: '0.92rem', fontWeight: 800, color: item.quoteValue > 0 ? '#c084fc' : 'var(--text-dim)', marginTop: 1, overflowWrap: 'anywhere' }}>
+                        ₹{item.quoteValue.toLocaleString('en-IN')}
+                      </div>
+                      <div style={{ fontSize: '0.64rem', color: 'var(--text-dim)', marginTop: 1 }}>
+                        {item.quoteCount} quo · {item.quotedQty} qty
+                      </div>
+                    </div>
+
+                    <div style={{ background: 'rgba(56,189,248,0.08)', border: '1px solid rgba(56,189,248,0.2)', borderRadius: '0.55rem', padding: '0.45rem 0.4rem', textAlign: 'center' }}>
+                      <div style={{ fontSize: '0.6rem', color: 'var(--text-dim)', fontWeight: 700, textTransform: 'uppercase' }}>Leads</div>
+                      <div style={{ fontSize: '0.92rem', fontWeight: 800, color: '#38bdf8', marginTop: 1 }}>
+                        {item.leadEnquiries}
+                      </div>
+                      <div style={{ fontSize: '0.64rem', color: item.conversionRate > 0 ? '#f59e0b' : 'var(--text-dim)', fontWeight: item.conversionRate > 0 ? 700 : 400, marginTop: 1 }}>
+                        {item.conversionRate}% conv
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Footer Reach & Avg Order Stats */}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6, fontSize: '0.72rem', color: 'var(--text-dim)', paddingTop: '0.45rem', borderTop: '1px solid var(--glass-border)' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      <MapPin size={11} /> <strong style={{ color: 'var(--text-main)' }}>{item.cityCount}</strong> cities · <strong style={{ color: 'var(--text-main)' }}>{item.buyerCount}</strong> buyers
+                    </span>
+                    <span>
+                      {item.avgOrderValue > 0 ? (
+                        <>Avg Order: <strong style={{ color: '#10b981' }}>₹{item.avgOrderValue.toLocaleString('en-IN')}</strong></>
+                      ) : item.openPipelineValue > 0 ? (
+                        <>Pipeline: <strong style={{ color: '#f59e0b' }}>₹{item.openPipelineValue.toLocaleString('en-IN')}</strong></>
+                      ) : (
+                        <>Req Qty: <strong style={{ color: 'var(--text-main)' }}>{item.requestedQty}</strong></>
+                      )}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

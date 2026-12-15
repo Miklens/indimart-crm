@@ -195,7 +195,7 @@ export default function LeadDetails({ leadId, onBack, onEdit }) {
                 style={{ width: '100%', fontWeight: 700, color: getSalesPersonColor(lead.salesPerson, teamMembers) }}
               >
                 <option value="">Unassigned</option>
-                {teamMembers.map(m => (
+                {teamMembers.filter(m => m.active !== false || m.name === lead.salesPerson).map(m => (
                   <option key={m.id || m.name} value={m.name}>{m.name}</option>
                 ))}
               </select>

@@ -398,7 +398,7 @@ export default function BulkTools() {
                 </span>
               </div>
             </div>
-            <div style={{ display: 'flex', gap: '8px' }}>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
               <button 
                 className="btn btn-secondary" 
                 onClick={() => setShowInvalidPreview(!showInvalidPreview)}
@@ -453,7 +453,7 @@ export default function BulkTools() {
       <div className="glass-card" style={{ marginBottom: '1.25rem' }}>
         <h4 style={{ marginBottom: '1rem', color: 'var(--text-dim)', fontSize: '0.8rem', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Bulk Actions</h4>
         <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'flex-end' }}>
-          <div style={{ flex: 1, minWidth: 180 }}>
+          <div style={{ flex: '1 1 160px', minWidth: 0 }}>
             <label style={{ display: 'block', fontSize: '0.72rem', color: 'var(--text-dim)', marginBottom: 4 }}>NEW STATUS</label>
             <select value={newStatus} onChange={e => setNewStatus(DATA_CONFIG.resolveStatusFromSimple(e.target.value))}>
               <option value="">Select status...</option>
@@ -461,7 +461,7 @@ export default function BulkTools() {
             </select>
           </div>
           <button className="btn btn-primary" onClick={bulkUpdateStatus} disabled={!newStatus || !selected.size}>Update Status ({selected.size})</button>
-          <div style={{ flex: 1, minWidth: 180 }}>
+          <div style={{ flex: '1 1 160px', minWidth: 0 }}>
             <label style={{ display: 'block', fontSize: '0.72rem', color: 'var(--text-dim)', marginBottom: 4 }}>SET FOLLOW-UP DATE</label>
             <input type="date" value={followUpDate} onChange={e => setFollowUpDate(e.target.value)} />
           </div>
@@ -580,8 +580,8 @@ export default function BulkTools() {
 
       {/* Filters + quick select */}
       <div style={{ display: 'flex', gap: '0.75rem', marginBottom: '0.75rem', flexWrap: 'wrap' }}>
-        <input value={search} onChange={e => { setSearch(e.target.value); setVisibleCount(50); }} placeholder="Search..." style={{ flex: 1, minWidth: 150 }} />
-        <select value={statusFilter} onChange={e => { setStatusFilter(e.target.value); setVisibleCount(50); }} style={{ minWidth: 160 }}>
+        <input value={search} onChange={e => { setSearch(e.target.value); setVisibleCount(50); }} placeholder="Search..." style={{ flex: '1 1 150px', minWidth: 0 }} />
+        <select value={statusFilter} onChange={e => { setStatusFilter(e.target.value); setVisibleCount(50); }} style={{ width: 'auto', minWidth: 140, flex: '0 1 auto', maxWidth: '100%' }}>
           {STATUS_FILTERS.map(opt => (
             <option key={opt.id} value={opt.id}>{opt.label}</option>
           ))}

@@ -258,6 +258,17 @@ export default function InvoiceModal(props) {
   const [showBankDetails, setShowBankDetails] = useState(() => Boolean(activeVersion?.showBankDetails ?? latest?.showBankDetails ?? true));
   const [saveClientPrices, setSaveClientPrices] = useState(true);
   const [showOptions, setShowOptions] = useState(false);
+  const [viewportWidth, setViewportWidth] = useState(() => (typeof window !== 'undefined' ? window.innerWidth : 1024));
+  const [fitScreenMobile, setFitScreenMobile] = useState(true);
+  useEffect(() => {
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  const isNarrowScreen = viewportWidth < 840;
+  const mobileZoom = isNarrowScreen && fitScreenMobile
+    ? Math.max(0.36, Math.min(0.98, (viewportWidth - 20) / 800))
+    : 1;
   const teamMembers = useMemo(
     () => getSalesTeamMembers(c, invoiceHistory, leads, customers),
     [c, invoiceHistory, leads, customers]
@@ -662,6 +673,10 @@ export default function InvoiceModal(props) {
 
     const imported = doc.importNode(src, true);
     imported.querySelectorAll('script, iframe, object, embed, .no-print').forEach(el => el.remove());
+    imported.querySelectorAll('[data-invoice-zoom]').forEach(el => {
+      el.style.zoom = '1';
+      el.style.margin = '0 auto';
+    });
     imported.style.cssText = 'margin:0;padding:0;width:100%;max-height:none;overflow:visible;background:#fff;';
     const pages = imported.querySelectorAll('#invoiceContent, #invoiceContentPage2');
     pages.forEach((pg, idx) => {
@@ -1122,16 +1137,16 @@ export default function InvoiceModal(props) {
     <div className="modal-overlay" onClick={e => e.target === e.currentTarget && onClose()}>
       <div className="modal-content fullscreen" style={{ background: '#1a2436', padding: 0 }}>
         {/* Toolbar */}
-        <div className="no-print" style={{ display: 'flex', gap: '0.45rem', padding: '0.55rem 0.85rem', borderBottom: '1px solid rgba(255,255,255,0.08)', alignItems: 'center', background: '#1a2436', flexShrink: 0, zIndex: 10, flexWrap: 'wrap' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flex: 1, minWidth: 160 }}>
-            <span style={{ fontWeight: 800, fontSize: '0.98rem', color: 'var(--primary)' }}>Invoice {invNo}</span>
+        <div className="no-print" style={{ display: 'flex', gap: '0.4rem', padding: '0.5rem 0.65rem', borderBottom: '1px solid rgba(255,255,255,0.08)', alignItems: 'center', background: '#1a2436', flexShrink: 0, zIndex: 10, flexWrap: 'wrap', maxWidth: '100%' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flex: '1 1 200px', minWidth: 0, flexWrap: 'wrap' }}>
+            <span style={{ fontWeight: 800, fontSize: '0.94rem', color: 'var(--primary)', overflowWrap: 'anywhere' }}>Invoice {invNo}</span>
             {allVersions.length > 1 && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', background: 'rgba(0,0,0,0.3)', padding: '2px 8px', borderRadius: '0.45rem', border: '1px solid var(--glass-border)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', background: 'rgba(0,0,0,0.3)', padding: '2px 8px', borderRadius: '0.45rem', border: '1px solid var(--glass-border)', maxWidth: '100%' }}>
                 <span style={{ fontSize: '0.7rem', color: 'var(--text-dim)', fontWeight: 700 }}>Version:</span>
                 <select
                   value={selectedVersionIdx}
                   onChange={e => loadVersion(parseInt(e.target.value, 10))}
-                  style={{ padding: '0.15rem 0.35rem', fontSize: '0.78rem', fontWeight: 800, borderRadius: '0.3rem', background: 'var(--bg-input)', color: '#38bdf8', border: '1px solid rgba(56, 189, 248, 0.4)', cursor: 'pointer' }}
+                  style={{ width: 'auto', maxWidth: '100%', padding: '0.15rem 0.35rem', fontSize: '0.78rem', fontWeight: 800, borderRadius: '0.3rem', background: 'var(--bg-input)', color: '#38bdf8', border: '1px solid rgba(56, 189, 248, 0.4)', cursor: 'pointer' }}
                 >
                   {allVersions.map((v, idx) => (
                     <option key={v.id || idx} value={idx}>
@@ -1152,6 +1167,7 @@ export default function InvoiceModal(props) {
                 padding: '2px 8px',
                 borderRadius: '0.45rem',
                 border: `1px solid ${salesPerson ? `${getSalesPersonColor(salesPerson, teamMembers)}55` : 'var(--glass-border)'}`,
+                maxWidth: '100%',
               }}
             >
               <UserCheck size={13} style={{ color: getSalesPersonColor(salesPerson, teamMembers), flexShrink: 0 }} />
@@ -1161,7 +1177,8 @@ export default function InvoiceModal(props) {
                 onChange={e => { markDirty(); setSalesPerson(e.target.value); }}
                 style={{
                   width: 'auto',
-                  minWidth: 110,
+                  minWidth: 96,
+                  maxWidth: 165,
                   padding: '0.15rem 0.35rem',
                   fontSize: '0.76rem',
                   fontWeight: 800,
@@ -1173,7 +1190,7 @@ export default function InvoiceModal(props) {
                 }}
               >
                 <option value="">Unassigned</option>
-                {teamMembers.map(m => (
+                {teamMembers.filter(m => m.active !== false || m.name === salesPerson).map(m => (
                   <option key={m.id || m.name} value={m.name}>{m.name}</option>
                 ))}
               </select>
@@ -1248,10 +1265,20 @@ export default function InvoiceModal(props) {
           <button className="btn-icon" onClick={onClose}><X size={18} /></button>
         </div>
 
-        <div id="printRoot" style={{ padding: '0.75rem', flex: 1, minHeight: 0, overflow: 'auto', WebkitOverflowScrolling: 'touch', WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }}>
-          <div className="no-print mobile-only" style={{ fontSize: '0.72rem', color: '#94a3b8', textAlign: 'center', marginBottom: '0.45rem' }}>
-            Swipe sideways to inspect full A4 sheet · Tap PDF to save clean A4 portrait
-          </div>
+        <div id="printRoot" style={{ padding: isNarrowScreen ? '0.5rem' : '0.75rem', flex: 1, minHeight: 0, overflow: 'auto', WebkitOverflowScrolling: 'touch', WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }}>
+          {isNarrowScreen && (
+            <div className="no-print" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: '0.72rem', color: '#94a3b8', marginBottom: '0.45rem', padding: '0.3rem 0.5rem', background: 'rgba(255,255,255,0.04)', borderRadius: '0.45rem' }}>
+              <span>{fitScreenMobile ? 'Full A4 invoice fitted to screen' : '100% zoom — swipe to inspect'}</span>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setFitScreenMobile(f => !f)}
+                style={{ fontSize: '0.7rem', padding: '0.2rem 0.55rem', minHeight: 26 }}
+              >
+                {fitScreenMobile ? '100% Zoom' : 'Fit to Screen'}
+              </button>
+            </div>
+          )}
           {products?.length > 0 && (
             <div className="no-print" style={{ maxWidth: '210mm', margin: '0 auto 0.75rem', display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', background: 'rgba(15,23,42,0.75)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '0.6rem', padding: '0.5rem 0.75rem' }}>
               <Tag size={14} style={{ color: '#38bdf8', flexShrink: 0 }} />
@@ -1261,7 +1288,7 @@ export default function InvoiceModal(props) {
                 value={quickPickName}
                 onChange={e => setQuickPickName(e.target.value)}
                 placeholder="Pick product (auto-fills client/catalog rate)..."
-                style={{ flex: 1, minWidth: 180, fontSize: '0.8rem', padding: '0.35rem 0.6rem', minHeight: 32 }}
+                style={{ flex: '1 1 160px', minWidth: 0, fontSize: '0.8rem', padding: '0.35rem 0.6rem', minHeight: 32 }}
               />
               <datalist id="invoice-quick-prods">
                 {products.map(p => <option key={p.id} value={p.name} />)}
@@ -1293,8 +1320,10 @@ export default function InvoiceModal(props) {
               </button>
             </div>
           )}
-          {InvoicePage({ items: page1Items, pageNum: 1, totalPages: showPage2 ? 2 : 1 })}
-          {showPage2 && InvoicePage({ items: page2Items, pageNum: 2, totalPages: 2 })}
+          <div data-invoice-zoom="true" style={mobileZoom < 1 ? { zoom: mobileZoom, width: '210mm', margin: '0 auto' } : undefined}>
+            {InvoicePage({ items: page1Items, pageNum: 1, totalPages: showPage2 ? 2 : 1 })}
+            {showPage2 && InvoicePage({ items: page2Items, pageNum: 2, totalPages: 2 })}
+          </div>
         </div>
       </div>
     </div>

@@ -46,6 +46,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onTh
   const [collapsed, setCollapsed] = useState(() => (
     typeof window !== 'undefined' ? (window.innerWidth >= 640 && window.innerWidth <= 900) : false
   ));
+  const isCollapsed = collapsed && !mobileOpen;
   useEffect(() => {
     const onResize = () => {
       if (window.innerWidth >= 640 && window.innerWidth <= 900) setCollapsed(true);
@@ -109,8 +110,8 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onTh
     <aside 
       className={`app-sidebar${mobileOpen ? ' mobile-open' : ''}`}
       style={{
-        width: collapsed ? 64 : 240,
-        minWidth: collapsed ? 64 : 240,
+        width: mobileOpen ? 'min(265px, 84vw)' : (isCollapsed ? 64 : 240),
+        minWidth: mobileOpen ? 'min(265px, 84vw)' : (isCollapsed ? 64 : 240),
         background: 'var(--bg-sidebar)',
         borderRight: '1px solid var(--glass-border)',
         display: 'flex',
@@ -119,8 +120,8 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onTh
       }}
     >
       {/* Brand Header */}
-      <div style={{ padding: collapsed ? '1.2rem 0.6rem' : '1.2rem 1.1rem', borderBottom: '1px solid var(--glass-border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', minHeight: 68 }}>
-        {!collapsed && (
+      <div style={{ padding: isCollapsed ? '1.2rem 0.6rem' : '1.2rem 1.1rem', borderBottom: '1px solid var(--glass-border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', minHeight: 68 }}>
+        {!isCollapsed && (
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
             <div style={{
               width: 34, height: 34,
@@ -153,13 +154,13 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onTh
             </div>
           </div>
         )}
-        <button className="btn-icon" onClick={() => { if (mobileOpen && onMobileClose) onMobileClose(); else setCollapsed(c => !c); }} style={{ marginLeft: collapsed ? 'auto' : 0, color: 'var(--text-dim)' }}>
-          {mobileOpen ? <X size={18} /> : collapsed ? <ChevronRight size={18} /> : <ChevronLeft size={18} />}
+        <button className="btn-icon" onClick={() => { if (mobileOpen && onMobileClose) onMobileClose(); else setCollapsed(c => !c); }} style={{ marginLeft: isCollapsed ? 'auto' : 0, color: 'var(--text-dim)' }}>
+          {mobileOpen ? <X size={18} /> : isCollapsed ? <ChevronRight size={18} /> : <ChevronLeft size={18} />}
         </button>
       </div>
 
       {/* Global Search Bar */}
-      {!collapsed && (
+      {!isCollapsed && (
         <div style={{ padding: '0.75rem 0.85rem 0.25rem' }}>
           <button
             onClick={() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }))}
@@ -192,17 +193,17 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onTh
             <button
               key={id}
               onClick={() => { goToSection(id); if (mobileOpen && onMobileClose) onMobileClose(); }}
-              title={collapsed ? label : ''}
+              title={isCollapsed ? label : ''}
               style={{
                 display: 'flex', alignItems: 'center', gap: '0.75rem',
-                width: '100%', padding: collapsed ? '0.75rem' : '0.65rem 0.85rem',
+                width: '100%', padding: isCollapsed ? '0.75rem' : '0.65rem 0.85rem',
                 borderRadius: '0.75rem', cursor: 'pointer',
                 background: active ? 'linear-gradient(135deg, rgba(16,185,129,0.18), rgba(16,185,129,0.08))' : 'transparent',
                 color: active ? '#10b981' : 'var(--text-dim)',
                 fontWeight: active ? 700 : 500,
                 fontSize: '0.85rem',
                 transition: 'all 0.2s var(--ease-spring)',
-                justifyContent: collapsed ? 'center' : 'flex-start',
+                justifyContent: isCollapsed ? 'center' : 'flex-start',
                 position: 'relative',
                 border: active ? '1px solid rgba(16,185,129,0.3)' : '1px solid transparent',
               }}
@@ -222,11 +223,11 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onTh
               }}
             >
               <Icon size={18} style={{ flexShrink: 0, color: active ? '#10b981' : 'inherit' }} />
-              {!collapsed && <span style={{ letterSpacing: '-0.01em' }}>{label}</span>}
-              {!collapsed && id === 'followups' && overdueFollowups > 0 && (
+              {!isCollapsed && <span style={{ letterSpacing: '-0.01em' }}>{label}</span>}
+              {!isCollapsed && id === 'followups' && overdueFollowups > 0 && (
                 <span style={{ marginLeft: 'auto', background: '#ef4444', color: '#fff', fontSize: '0.65rem', fontWeight: 800, padding: '2px 7px', borderRadius: 999, boxShadow: '0 0 10px rgba(239,68,68,0.5)' }}>{overdueFollowups}</span>
               )}
-              {collapsed && id === 'followups' && overdueFollowups > 0 && (
+              {isCollapsed && id === 'followups' && overdueFollowups > 0 && (
                 <span style={{ position: 'absolute', top: 6, right: 6, width: 8, height: 8, background: '#ef4444', borderRadius: '50%', boxShadow: '0 0 8px #ef4444' }} />
               )}
             </button>
@@ -235,7 +236,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onTh
       </nav>
 
       {/* Quick actions & Professional Export */}
-      {!collapsed && (
+      {!isCollapsed && (
         <div style={{ padding: '0.75rem 0.85rem', borderTop: '1px solid var(--glass-border)', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
           <input ref={csvRef} type="file" accept=".csv" style={{ display: 'none' }} onChange={handleImportCSV} />
           
@@ -331,7 +332,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onTh
         </div>
       )}
 
-      {collapsed && (
+      {isCollapsed && (
         <div style={{ padding: '0.6rem 0.5rem', borderTop: '1px solid var(--glass-border)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.45rem' }}>
           <button
             type="button"

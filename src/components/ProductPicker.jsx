@@ -127,7 +127,7 @@ export default function ProductPicker({ lead, onConfirm, onClose }) {
   return (
     <div className="modal-overlay" style={{ zIndex: 1100 }} onClick={e => e.target === e.currentTarget && onClose()}>
       <div className="modal-content" style={{ maxWidth: 560, padding: 0 }}>
-        <div style={{ padding: '1.25rem 1.5rem', borderBottom: '1px solid var(--glass-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div style={{ padding: '1rem', borderBottom: '1px solid var(--glass-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
           <div>
             <h3 style={{ margin: 0, fontSize: '1rem' }}>Select Products for Invoice</h3>
             <p style={{ margin: '0.25rem 0 0', fontSize: '0.75rem', color: 'var(--text-dim)' }}>
@@ -137,7 +137,7 @@ export default function ProductPicker({ lead, onConfirm, onClose }) {
           <button className="btn-icon" onClick={onClose}><X size={18} /></button>
         </div>
 
-        <div style={{ padding: '1rem 1.5rem', maxHeight: '58vh', overflowY: 'auto' }}>
+        <div style={{ padding: '0.85rem 1rem', maxHeight: '62dvh', overflowY: 'auto' }}>
           {items.length === 0 && !newRow && (
             <div style={{ color: 'var(--text-dim)', textAlign: 'center', padding: '1.5rem' }}>No products yet. Add one below.</div>
           )}
@@ -171,7 +171,7 @@ export default function ProductPicker({ lead, onConfirm, onClose }) {
                   <Trash2 size={13} />
                 </button>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr) 78px', gap: '0.45rem', paddingLeft: '1.65rem' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr) minmax(64px, 0.85fr)', gap: '0.45rem', paddingLeft: '0.25rem' }}>
                 <div>
                   <label style={{ fontSize: '0.62rem', color: 'var(--text-dim)', display: 'block' }}>Qty</label>
                   <input

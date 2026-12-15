@@ -327,15 +327,15 @@ export default function Customer360({ customer, onClose }) {
 
         {/* Header */}
         <div className="customer360-header">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
-            <div style={{ minWidth: 0, flex: 1 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, flexWrap: 'wrap' }}>
+            <div style={{ minWidth: 0, flex: '1 1 220px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.7rem' }}>
                 <div style={{ width: 44, height: 44, borderRadius: '50%', background: 'linear-gradient(135deg, var(--primary), #3b82f6)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.15rem', fontWeight: 800, color: '#fff', flexShrink: 0 }}>
                   {displayName?.[0]?.toUpperCase() || '?'}
                 </div>
-                <div style={{ minWidth: 0 }}>
+                <div style={{ minWidth: 0, flex: 1 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                    <h2 style={{ margin: 0, fontSize: '1.18rem', fontWeight: 800 }}>{displayName}</h2>
+                    <h2 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 800, overflowWrap: 'anywhere' }}>{displayName}</h2>
                     {displayCompany && (
                       <span style={{ fontSize: '0.72rem', color: 'var(--text-dim)', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
                         <Building2 size={11} /> {displayCompany}
@@ -424,7 +424,7 @@ export default function Customer360({ customer, onClose }) {
 
         {/* Inline Edit Profile Drawer */}
         {editingProfile && (
-          <form onSubmit={handleSaveProfile} style={{ padding: '1rem 1.5rem', background: 'var(--bg-input)', borderBottom: '1px solid var(--glass-border)' }}>
+          <form onSubmit={handleSaveProfile} style={{ padding: 'clamp(0.75rem, 3vw, 1.25rem)', background: 'var(--bg-input)', borderBottom: '1px solid var(--glass-border)' }}>
             <div style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--primary)', marginBottom: '0.65rem' }}>
               Edit Customer Profile Details
             </div>
@@ -473,7 +473,7 @@ export default function Customer360({ customer, onClose }) {
                 <label style={{ fontSize: '0.7rem', color: '#34d399', fontWeight: 700 }}>Assigned Sales Person (Internal Only)</label>
                 <select value={form.salesPerson || ''} onChange={e => setForm(f => ({ ...f, salesPerson: e.target.value }))}>
                   <option value="">Unassigned</option>
-                  {salesTeamMembers.map(m => (
+                  {salesTeamMembers.filter(m => m.active !== false || m.name === form.salesPerson).map(m => (
                     <option key={m.id || m.name} value={m.name}>{m.name}</option>
                   ))}
                 </select>

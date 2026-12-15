@@ -28,8 +28,8 @@ import { isValidAppsScriptUrl, sanitizeJsonObject, purgeAllSensitiveBrowserCache
 const AppContext = createContext(null);
 
 const DEFAULT_SALES_TEAM = [
-  { id: 'rep_1', name: 'Sales Person 1', commissionPct: 2, color: '#10b981', active: true },
-  { id: 'rep_2', name: 'Sales Person 2', commissionPct: 2, color: '#38bdf8', active: true },
+  { id: 'rep_1', name: 'Sales Person 1', commissionPct: 0, color: '#10b981', active: true },
+  { id: 'rep_2', name: 'Sales Person 2', commissionPct: 0, color: '#38bdf8', active: true },
 ];
 
 const DEFAULT_SETTINGS = {
@@ -39,6 +39,7 @@ const DEFAULT_SETTINGS = {
   invoicePrefix: '', invoiceFormat: 'standard', seal: '',
   invoiceFinYear: 'auto', invoiceStartNumber: '',
   salesTeam: DEFAULT_SALES_TEAM,
+  commissionEnabled: true,
   commissionBasis: 'collected',
   defaultSalesPerson: '',
 };

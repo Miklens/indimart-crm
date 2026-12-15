@@ -506,13 +506,15 @@ export async function exportExecutiveExcel({
   });
 
   const teamMembers = getSalesTeamMembers(companySettings, safeInvoices, safeLeads);
+  const commissionEnabled = companySettings?.commissionEnabled !== false;
   const commissionBasis = companySettings?.commissionBasis === 'billed' ? 'billed' : 'collected';
-  const pctByLower = new Map(teamMembers.map(m => [m.name.toLowerCase(), m.commissionPct || 0]));
+  const pctByLower = new Map(teamMembers.map(m => [m.name.toLowerCase(), commissionEnabled ? (m.commissionPct || 0) : 0]));
   const salesAnalytics = computeSalespersonAnalytics({
     teamMembers,
     invoiceHistory: safeInvoices,
     leads: safeLeads,
     commissionBasis,
+    commissionEnabled,
   });
 
   // ── 1b. Sales Team Commissions Sheet (Internal Attribution) ───────────────

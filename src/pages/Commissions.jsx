@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
-  Award, Settings2, Plus, Trash2,
-  Check, AlertTriangle, Search, Download, CheckSquare, UserCheck, Eye,
+  Award, Settings2, Plus, Trash2, Calendar, ArrowUpDown,
+  Check, AlertTriangle, Search, Download, CheckSquare, UserCheck, Eye, UserPlus,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
@@ -9,8 +9,12 @@ import { getLocalYmd } from '../utils/dataConfig';
 import {
   getSalesTeamMembers,
   getSalesPersonColor,
+  parseInvoiceYmd,
+  getAvailableInvoiceYears,
+  computeYearBreakdown,
   computeSalespersonAnalytics,
   SALES_TEAM_COLORS,
+  SALES_COLOR_LABELS,
 } from '../utils/salesTeam';
 import { sanitizeSpreadsheetCell } from '../utils/security';
 import { downloadBlobFile } from '../utils/exportReports';
@@ -46,22 +50,37 @@ export default function Commissions() {
     [companySettings, invoiceHistory, leads, customers]
   );
 
+  const commissionEnabled = companySettings?.commissionEnabled !== false;
   const commissionBasis = companySettings?.commissionBasis === 'billed' ? 'billed' : 'collected';
+  const hasAnyCommissionRate = useMemo(
+    () => commissionEnabled && teamMembers.some(m => (parseFloat(m.commissionPct) || 0) > 0),
+    [commissionEnabled, teamMembers]
+  );
 
-  const [period, setPeriod] = useState('all'); // all | this_month | last_month | last_90d | custom
+  const availableYears = useMemo(() => {
+    const yrs = getAvailableInvoiceYears(invoiceHistory);
+    const curYr = String(new Date().getFullYear());
+    if (!yrs.includes(curYr)) yrs.unshift(curYr);
+    return yrs;
+  }, [invoiceHistory]);
+
+  const [period, setPeriod] = useState('all'); // all | this_year | last_year | this_month | last_month | last_90d | year | custom
+  const [yearFilter, setYearFilter] = useState('all'); // all | YYYY
   const [customFrom, setCustomFrom] = useState('');
   const [customTo, setCustomTo] = useState('');
   const [selectedRep, setSelectedRep] = useState('all'); // all | __unassigned__ | repNameLower
   const [typeFilter, setTypeFilter] = useState('confirmed'); // confirmed | quotes | all
   const [payFilter, setPayFilter] = useState('all');
+  const [sortBy, setSortBy] = useState('date_desc'); // date_desc | date_asc | inv_desc | value_desc | comm_desc
   const [search, setSearch] = useState('');
   const [visibleCount, setVisibleCount] = useState(60);
 
   // Team config editor
   const [showTeamEditor, setShowTeamEditor] = useState(false);
   const [teamDraft, setTeamDraft] = useState(null);
-  const [basisDraft, setBasisDraft] = useState(null);
-  const [defaultRepDraft, setDefaultRepDraft] = useState(null);
+  const [commEnabledDraft, setCommEnabledDraft] = useState(true);
+  const [basisDraft, setBasisDraft] = useState('collected');
+  const [defaultRepDraft, setDefaultRepDraft] = useState('');
   const [savingTeam, setSavingTeam] = useState(false);
 
   // Bulk assignment
@@ -69,7 +88,15 @@ export default function Commissions() {
   const [bulkAssignee, setBulkAssignee] = useState('');
   const [bulkApplying, setBulkApplying] = useState(false);
 
+  const currentYear = String(new Date().getFullYear());
+  const lastYear = String(new Date().getFullYear() - 1);
+
   const dateRange = useMemo(() => {
+    if (yearFilter !== 'all') {
+      return { from: `${yearFilter}-01-01`, to: `${yearFilter}-12-31` };
+    }
+    if (period === 'this_year') return { from: `${currentYear}-01-01`, to: `${currentYear}-12-31` };
+    if (period === 'last_year') return { from: `${lastYear}-01-01`, to: `${lastYear}-12-31` };
     if (period === 'this_month') return getMonthBounds(0);
     if (period === 'last_month') return getMonthBounds(-1);
     if (period === 'last_90d') {
@@ -80,34 +107,37 @@ export default function Commissions() {
     }
     if (period === 'custom') return { from: customFrom, to: customTo };
     return { from: '', to: '' };
-  }, [period, customFrom, customTo]);
+  }, [yearFilter, period, customFrom, customTo, currentYear, lastYear]);
 
   const { memberStats, totals } = useMemo(() => computeSalespersonAnalytics({
     teamMembers,
     invoiceHistory,
     leads,
     commissionBasis,
+    commissionEnabled,
     dateFrom: dateRange.from,
     dateTo: dateRange.to,
-  }), [teamMembers, invoiceHistory, leads, commissionBasis, dateRange.from, dateRange.to]);
+  }), [teamMembers, invoiceHistory, leads, commissionBasis, commissionEnabled, dateRange.from, dateRange.to]);
+
+  const yearBreakdown = useMemo(() => computeYearBreakdown({
+    invoiceHistory,
+    teamMembers,
+    commissionBasis,
+    commissionEnabled,
+    selectedRep,
+  }), [invoiceHistory, teamMembers, commissionBasis, commissionEnabled, selectedRep]);
 
   const allLedgerRows = useMemo(() => {
     const out = [];
     memberStats.forEach(m => {
       m.invoices.forEach(inv => out.push(inv));
     });
-    return out.sort((a, b) => {
-      const ma = String(a.invoiceNumber || '').match(/(\d+)$/);
-      const mb = String(b.invoiceNumber || '').match(/(\d+)$/);
-      const diff = (mb ? parseInt(mb[1], 10) : 0) - (ma ? parseInt(ma[1], 10) : 0);
-      if (diff !== 0) return diff;
-      return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
-    });
+    return out;
   }, [memberStats]);
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return allLedgerRows.filter(row => {
+    const list = allLedgerRows.filter(row => {
       if (selectedRep === '__unassigned__') {
         if (row.salesPerson) return false;
       } else if (selectedRep !== 'all') {
@@ -126,10 +156,59 @@ export default function Commissions() {
         || (row.latest?.items || []).some(it => String(it?.name || '').toLowerCase().includes(q))
       );
     });
-  }, [allLedgerRows, selectedRep, typeFilter, payFilter, search]);
 
-  const openEditor = () => {
-    setTeamDraft(teamMembers.filter(m => !m.isLegacy).map(m => ({ ...m, originalName: m.name })));
+    const getNum = (inv) => {
+      const m = String(inv?.invoiceNumber || '').match(/(\d+)$/);
+      return m ? parseInt(m[1], 10) : 0;
+    };
+    const getYmd = (inv) => inv.invYmd || parseInvoiceYmd(inv.latest?.invoiceDate || inv.invoiceDate, inv.createdAt) || '';
+
+    return [...list].sort((a, b) => {
+      if (sortBy === 'date_asc') {
+        const cmp = getYmd(a).localeCompare(getYmd(b));
+        if (cmp !== 0) return cmp;
+        return getNum(a) - getNum(b);
+      }
+      if (sortBy === 'inv_desc') {
+        const diff = getNum(b) - getNum(a);
+        if (diff !== 0) return diff;
+        return getYmd(b).localeCompare(getYmd(a));
+      }
+      if (sortBy === 'value_desc') {
+        const diff = (b.totalAmt || 0) - (a.totalAmt || 0);
+        if (diff !== 0) return diff;
+        return getYmd(b).localeCompare(getYmd(a));
+      }
+      if (sortBy === 'comm_desc') {
+        const diff = (b.commissionAmt || 0) - (a.commissionAmt || 0);
+        if (diff !== 0) return diff;
+        return (b.totalAmt || 0) - (a.totalAmt || 0);
+      }
+      // date_desc (Year / Date newest first)
+      const cmp = getYmd(b).localeCompare(getYmd(a));
+      if (cmp !== 0) return cmp;
+      return getNum(b) - getNum(a);
+    });
+  }, [allLedgerRows, selectedRep, typeFilter, payFilter, search, sortBy]);
+
+  const openEditor = (appendBlank = false) => {
+    const base = teamMembers.filter(m => !m.isLegacy).map(m => ({
+      ...m,
+      commissionPct: m.commissionPct ? String(m.commissionPct) : '',
+      originalName: m.name,
+    }));
+    if (appendBlank) {
+      base.push({
+        id: `rep_${Date.now()}`,
+        name: '',
+        commissionPct: '',
+        color: SALES_TEAM_COLORS[base.length % SALES_TEAM_COLORS.length],
+        active: true,
+        originalName: '',
+      });
+    }
+    setTeamDraft(base);
+    setCommEnabledDraft(commissionEnabled);
     setBasisDraft(commissionBasis);
     setDefaultRepDraft(companySettings?.defaultSalesPerson || '');
     setShowTeamEditor(true);
@@ -154,7 +233,7 @@ export default function Commissions() {
         cleanedTeam.push({
           id: m?.id || `rep_${idx + 1}`,
           name,
-          commissionPct: Number.isFinite(pct) && pct >= 0 ? pct : 0,
+          commissionPct: Number.isFinite(pct) && pct > 0 ? pct : 0,
           color: m?.color || SALES_TEAM_COLORS[idx % SALES_TEAM_COLORS.length],
           active: m?.active !== false,
         });
@@ -172,10 +251,11 @@ export default function Commissions() {
         await renameSalesPersonRecords(oldName, newName);
       }
 
-      const resolvedDefault = cleanedTeam.some(m => m.name === defaultRepDraft) ? defaultRepDraft : '';
+      const resolvedDefault = cleanedTeam.some(m => m.name === defaultRepDraft && m.active !== false) ? defaultRepDraft : '';
       await saveSettings({
         ...companySettings,
         salesTeam: cleanedTeam,
+        commissionEnabled: Boolean(commEnabledDraft),
         commissionBasis: basisDraft || 'collected',
         defaultSalesPerson: resolvedDefault,
       });
@@ -183,7 +263,7 @@ export default function Commissions() {
       showBanner(
         renames.length > 0
           ? '✅ Sales team updated & existing records renamed!'
-          : '✅ Sales team & commission rates saved!',
+          : '✅ Sales team settings saved!',
         'success'
       );
       setShowTeamEditor(false);
@@ -239,12 +319,14 @@ export default function Commissions() {
 
   const exportCommissionCsv = () => {
     const header = [
-      'Invoice Number', 'Date', 'Type', 'Customer Name', 'Mobile', 'Sales Person',
+      'Invoice Number', 'Year', 'Date', 'Type', 'Customer Name', 'Mobile', 'Sales Person',
       'Order Total', 'Collected Amount', 'Balance Due', 'Payment Status',
-      'Commission Rate %', 'Earned Commission', 'Pending Commission', 'Lead ID',
+      ...(commissionEnabled ? ['Commission Rate %', 'Earned Commission', 'Pending Commission'] : []),
+      'Lead ID',
     ];
     const rows = filteredRows.map(r => [
       r.invoiceNumber,
+      r.invYmd ? r.invYmd.slice(0, 4) : '',
       r.latest?.invoiceDate || '',
       r.confirmed ? 'Confirmed Order' : 'Proforma Quote',
       r.customerName || '',
@@ -254,9 +336,7 @@ export default function Commissions() {
       r.receivedAmt,
       r.dueAmt,
       r.latest?.paymentStatus || 'Pending',
-      r.commissionPct,
-      r.commissionAmt,
-      r.pendingCommissionAmt,
+      ...(commissionEnabled ? [r.commissionPct, r.commissionAmt, r.pendingCommissionAmt] : []),
       r.leadId || '',
     ]);
     const csv = [header, ...rows]
@@ -264,9 +344,9 @@ export default function Commissions() {
       .join('\n');
     downloadBlobFile(
       new Blob([csv], { type: 'text/csv;charset=utf-8;' }),
-      `sales_commissions_${getLocalYmd()}.csv`
+      `sales_team_report_${yearFilter !== 'all' ? `${yearFilter}_` : ''}${getLocalYmd()}.csv`
     );
-    showBanner('📊 Commission report CSV exported!', 'success');
+    showBanner('📊 Sales Team CSV exported!', 'success');
   };
 
   const activeTeamOptions = teamMembers.filter(m => m.active !== false);
@@ -282,18 +362,21 @@ export default function Commissions() {
           <div>
             <h2 className="section-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <Award size={22} style={{ color: 'var(--primary)' }} />
-              <span>Sales Team &amp; Commissions</span>
+              <span>Sales Team{commissionEnabled ? ' & Commissions' : ''}</span>
             </h2>
             <div style={{ fontSize: '0.78rem', color: 'var(--text-dim)', marginTop: 2 }}>
-              Internal sales attribution &amp; incentive tracker (never printed or exported on customer invoices)
+              Internal sales attribution &amp; yearly tracking (never printed on customer invoices · commission optional)
             </div>
           </div>
           <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
             <button className="btn btn-secondary" onClick={exportCommissionCsv}>
-              <Download size={14} /> Export Commission CSV
+              <Download size={14} /> Export CSV
             </button>
-            <button className="btn btn-primary" onClick={showTeamEditor ? () => setShowTeamEditor(false) : openEditor}>
-              <Settings2 size={14} /> {showTeamEditor ? 'Close Team Setup' : 'Manage Team & %'}
+            <button className="btn btn-secondary" onClick={() => openEditor(true)}>
+              <UserPlus size={14} /> Add Sales Person
+            </button>
+            <button className="btn btn-primary" onClick={showTeamEditor ? () => setShowTeamEditor(false) : () => openEditor(false)}>
+              <Settings2 size={14} /> {showTeamEditor ? 'Close Setup' : 'Manage Team'}
             </button>
           </div>
         </div>
@@ -302,10 +385,10 @@ export default function Commissions() {
         {showTeamEditor && teamDraft && (
           <form onSubmit={handleSaveTeam} className="glass-card" style={{ marginBottom: '1.25rem', borderColor: 'rgba(16,185,129,0.35)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem', flexWrap: 'wrap', gap: '0.5rem' }}>
-              <div>
-                <h3 style={{ margin: 0, fontSize: '0.98rem', color: 'var(--primary)' }}>Configure Sales Team &amp; Commission Rules</h3>
+              <div style={{ minWidth: 0, flex: '1 1 220px' }}>
+                <h3 style={{ margin: 0, fontSize: '0.98rem', color: 'var(--primary)' }}>Manage Sales Team &amp; Optional Commission</h3>
                 <div style={{ fontSize: '0.74rem', color: 'var(--text-dim)', marginTop: 2 }}>
-                  Rename team members (renaming updates existing assigned invoices &amp; leads automatically) and set each person&apos;s commission %.
+                  Add as many salespeople as you need now or later. Commission % is completely optional (leave empty or 0 if not applicable).
                 </div>
               </div>
               <button
@@ -315,32 +398,50 @@ export default function Commissions() {
                 onClick={() => setTeamDraft(prev => [
                   ...prev,
                   {
-                    id: `rep_${Date.now()}`,
+                    id: `rep_${Date.now()}_${prev.length}`,
                     name: '',
-                    commissionPct: 2,
+                    commissionPct: '',
                     color: SALES_TEAM_COLORS[prev.length % SALES_TEAM_COLORS.length],
                     active: true,
                     originalName: '',
                   },
                 ])}
               >
-                <Plus size={13} /> Add Sales Person
+                <Plus size={13} /> Add Another Person
               </button>
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem', marginBottom: '1rem' }}>
+            {/* Optional Commission Master Toggle */}
+            <div style={{
+              display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.6rem',
+              padding: '0.6rem 0.8rem', marginBottom: '0.85rem', borderRadius: '0.65rem',
+              background: commEnabledDraft ? 'rgba(16,185,129,0.08)' : 'var(--bg-card2)',
+              border: `1px solid ${commEnabledDraft ? 'rgba(16,185,129,0.3)' : 'var(--glass-border)'}`,
+            }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-main)' }}>
+                <input
+                  type="checkbox"
+                  checked={commEnabledDraft}
+                  onChange={e => setCommEnabledDraft(e.target.checked)}
+                />
+                <span>Enable Commission % Tracking (Optional)</span>
+              </label>
+              <span style={{ fontSize: '0.72rem', color: 'var(--text-dim)' }}>
+                {commEnabledDraft ? 'Commission calculated for reps with % > 0' : 'Sales attribution only — commissions hidden'}
+              </span>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem', marginBottom: '1rem', maxHeight: 380, overflowY: 'auto' }}>
               {teamDraft.map((member, idx) => (
                 <div
                   key={member.id || idx}
+                  className="team-member-row-grid"
                   style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'minmax(160px, 2fr) 120px 90px auto',
-                    gap: '0.6rem',
-                    alignItems: 'center',
                     background: 'var(--bg-card2)',
                     border: '1px solid var(--glass-border)',
                     borderRadius: '0.65rem',
-                    padding: '0.6rem 0.75rem',
+                    padding: '0.65rem 0.75rem',
+                    opacity: member.active === false ? 0.65 : 1,
                   }}
                 >
                   <div>
@@ -353,12 +454,16 @@ export default function Commissions() {
                     />
                   </div>
                   <div>
-                    <label style={{ fontSize: '0.66rem', color: 'var(--text-dim)', display: 'block', marginBottom: 2 }}>COMMISSION %</label>
+                    <label style={{ fontSize: '0.66rem', color: 'var(--text-dim)', display: 'block', marginBottom: 2 }}>
+                      {commEnabledDraft ? 'COMMISSION % (OPT)' : 'COMMISSION OFF'}
+                    </label>
                     <input
                       type="number"
                       min="0"
                       max="100"
                       step="0.1"
+                      disabled={!commEnabledDraft}
+                      placeholder="0 (Optional)"
                       value={member.commissionPct}
                       onChange={e => setTeamDraft(prev => prev.map((m, i) => (i === idx ? { ...m, commissionPct: e.target.value } : m)))}
                     />
@@ -370,11 +475,19 @@ export default function Commissions() {
                       onChange={e => setTeamDraft(prev => prev.map((m, i) => (i === idx ? { ...m, color: e.target.value } : m)))}
                     >
                       {SALES_TEAM_COLORS.map(c => (
-                        <option key={c} value={c}>{c === '#10b981' ? 'Emerald' : c === '#38bdf8' ? 'Sky' : c === '#a855f7' ? 'Purple' : c === '#f59e0b' ? 'Amber' : c === '#ec4899' ? 'Pink' : 'Indigo'}</option>
+                        <option key={c} value={c}>{SALES_COLOR_LABELS[c] || c}</option>
                       ))}
                     </select>
                   </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, paddingTop: 14 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, paddingTop: 14 }}>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '0.72rem', color: 'var(--text-dim)', cursor: 'pointer', whiteSpace: 'nowrap' }} title="Uncheck to pause rep for new invoices while keeping past records">
+                      <input
+                        type="checkbox"
+                        checked={member.active !== false}
+                        onChange={e => setTeamDraft(prev => prev.map((m, i) => (i === idx ? { ...m, active: e.target.checked } : m)))}
+                      />
+                      Active
+                    </label>
                     <button
                       type="button"
                       className="btn-icon"
@@ -391,72 +504,156 @@ export default function Commissions() {
             </div>
 
             <div className="form-row" style={{ gap: '0.75rem', marginBottom: '0.85rem' }}>
-              <div>
-                <label style={{ fontSize: '0.7rem', color: 'var(--text-dim)', display: 'block', marginBottom: 4, fontWeight: 700 }}>COMMISSION CALCULATION BASIS</label>
-                <select value={basisDraft} onChange={e => setBasisDraft(e.target.value)}>
-                  <option value="collected">Collected / Received Amount (Paid money only — Recommended)</option>
-                  <option value="billed">Total Confirmed Billed Amount (All confirmed orders)</option>
-                </select>
-              </div>
+              {commEnabledDraft && (
+                <div>
+                  <label style={{ fontSize: '0.7rem', color: 'var(--text-dim)', display: 'block', marginBottom: 4, fontWeight: 700 }}>COMMISSION CALCULATION BASIS</label>
+                  <select value={basisDraft} onChange={e => setBasisDraft(e.target.value)}>
+                    <option value="collected">Collected / Received Amount (Paid money only — Recommended)</option>
+                    <option value="billed">Total Confirmed Billed Amount (All confirmed orders)</option>
+                  </select>
+                </div>
+              )}
               <div>
                 <label style={{ fontSize: '0.7rem', color: 'var(--text-dim)', display: 'block', marginBottom: 4, fontWeight: 700 }}>DEFAULT SALES PERSON FOR NEW INVOICES</label>
                 <select value={defaultRepDraft} onChange={e => setDefaultRepDraft(e.target.value)}>
                   <option value="">None (Pick per invoice or inherit from Lead/Client)</option>
-                  {teamDraft.filter(m => m.name?.trim()).map(m => (
+                  {teamDraft.filter(m => m.name?.trim() && m.active !== false).map(m => (
                     <option key={m.id} value={m.name.trim()}>{m.name.trim()}</option>
                   ))}
                 </select>
               </div>
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', flexWrap: 'wrap' }}>
               <button type="button" className="btn btn-secondary" onClick={() => setShowTeamEditor(false)}>Cancel</button>
               <button type="submit" className="btn btn-primary" disabled={savingTeam}>
-                <Check size={14} /> {savingTeam ? 'Saving...' : 'Save Team & Rules'}
+                <Check size={14} /> {savingTeam ? 'Saving...' : 'Save Sales Team'}
               </button>
             </div>
           </form>
         )}
 
-        {/* Period Filter + Team Summary Strip */}
-        <div className="glass-card" style={{ marginBottom: '1.15rem', padding: '0.9rem 1.15rem' }}>
+        {/* Year & Period Filter Bar */}
+        <div className="glass-card" style={{ marginBottom: '1.05rem', padding: '0.9rem 1.05rem' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.65rem' }}>
-            <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap', alignItems: 'center' }}>
+            <div style={{ display: 'flex', gap: '0.38rem', flexWrap: 'wrap', alignItems: 'center', minWidth: 0 }}>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '2px 8px', borderRadius: '0.6rem', background: 'var(--bg-input)', border: '1px solid var(--glass-border)' }}>
+                <Calendar size={13} style={{ color: 'var(--primary)', flexShrink: 0 }} />
+                <select
+                  value={yearFilter}
+                  onChange={e => {
+                    const yr = e.target.value;
+                    setYearFilter(yr);
+                    setPeriod(yr === 'all' ? 'all' : 'year');
+                    setVisibleCount(60);
+                  }}
+                  style={{ width: 'auto', minWidth: 95, padding: '0.25rem 0.35rem', fontSize: '0.78rem', fontWeight: 700, border: 'none', background: 'transparent' }}
+                  title="Filter by Year"
+                >
+                  <option value="all">All Years</option>
+                  {availableYears.map(yr => (
+                    <option key={yr} value={yr}>{yr}</option>
+                  ))}
+                </select>
+              </div>
+
               {[
                 { id: 'all', label: 'All Time' },
+                { id: 'this_year', label: currentYear },
+                { id: 'last_year', label: lastYear },
                 { id: 'this_month', label: 'This Month' },
                 { id: 'last_month', label: 'Last Month' },
-                { id: 'last_90d', label: 'Last 90 Days' },
-                { id: 'custom', label: 'Custom Dates' },
-              ].map(p => (
-                <button
-                  key={p.id}
-                  type="button"
-                  className={`tab-btn ${period === p.id ? 'active' : ''}`}
-                  style={{ padding: '0.38rem 0.78rem', fontSize: '0.76rem' }}
-                  onClick={() => setPeriod(p.id)}
-                >
-                  {p.label}
-                </button>
-              ))}
-              {period === 'custom' && (
-                <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', flexWrap: 'wrap' }}>
-                  <input type="date" value={customFrom} onChange={e => setCustomFrom(e.target.value)} style={{ width: 'auto', padding: '0.3rem 0.55rem', fontSize: '0.76rem' }} />
+                { id: 'last_90d', label: '90 Days' },
+                { id: 'custom', label: 'Custom' },
+              ].map(p => {
+                const isActive = (p.id === 'this_year' && yearFilter === currentYear)
+                  || (p.id === 'last_year' && yearFilter === lastYear)
+                  || (yearFilter === 'all' && period === p.id);
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className={`tab-btn ${isActive ? 'active' : ''}`}
+                    style={{ padding: '0.36rem 0.72rem', fontSize: '0.74rem' }}
+                    onClick={() => {
+                      if (p.id === 'this_year') {
+                        setYearFilter(currentYear);
+                        setPeriod('year');
+                      } else if (p.id === 'last_year') {
+                        setYearFilter(lastYear);
+                        setPeriod('year');
+                      } else {
+                        setYearFilter('all');
+                        setPeriod(p.id);
+                      }
+                      setVisibleCount(60);
+                    }}
+                  >
+                    {p.label}
+                  </button>
+                );
+              })}
+
+              {period === 'custom' && yearFilter === 'all' && (
+                <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', flexWrap: 'wrap', width: '100%', marginTop: 4 }}>
+                  <input type="date" value={customFrom} onChange={e => setCustomFrom(e.target.value)} style={{ width: 'auto', flex: '1 1 130px', padding: '0.3rem 0.55rem', fontSize: '0.76rem' }} />
                   <span style={{ color: 'var(--text-dim)', fontSize: '0.75rem' }}>to</span>
-                  <input type="date" value={customTo} onChange={e => setCustomTo(e.target.value)} style={{ width: 'auto', padding: '0.3rem 0.55rem', fontSize: '0.76rem' }} />
+                  <input type="date" value={customTo} onChange={e => setCustomTo(e.target.value)} style={{ width: 'auto', flex: '1 1 130px', padding: '0.3rem 0.55rem', fontSize: '0.76rem' }} />
                 </div>
               )}
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', fontSize: '0.78rem' }}>
-              <span style={{ color: 'var(--text-dim)' }}>
-                Basis: <strong style={{ color: '#10b981' }}>{commissionBasis === 'collected' ? 'Collected Payments' : 'Total Billed'}</strong>
+              <span>
+                Confirmed: <strong style={{ color: '#10b981' }}>₹{totals.confirmedBilled.toLocaleString('en-IN')}</strong>
               </span>
-              <span style={{ color: 'var(--text-dim)' }}>
-                Total Commission Earned: <strong style={{ color: '#f59e0b', fontSize: '0.9rem' }}>₹{totals.earnedCommission.toLocaleString('en-IN')}</strong>
-              </span>
+              {hasAnyCommissionRate && (
+                <span style={{ color: 'var(--text-dim)' }}>
+                  Comm ({commissionBasis === 'collected' ? 'Collected' : 'Billed'}): <strong style={{ color: '#f59e0b', fontSize: '0.88rem' }}>₹{totals.earnedCommission.toLocaleString('en-IN')}</strong>
+                </span>
+              )}
             </div>
           </div>
+
+          {/* Clickable Year-Wise Breakdown Chips */}
+          {yearBreakdown.length > 0 && (
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.75rem', paddingTop: '0.75rem', borderTop: '1px solid var(--glass-border)' }}>
+              <span style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-dim)', alignSelf: 'center', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                Year-Wise:
+              </span>
+              {yearBreakdown.map(y => {
+                const active = yearFilter === y.year;
+                const clickable = y.year !== 'Unknown';
+                return (
+                  <button
+                    key={y.year}
+                    type="button"
+                    disabled={!clickable}
+                    onClick={() => {
+                      if (!clickable) return;
+                      if (active) { setYearFilter('all'); setPeriod('all'); }
+                      else { setYearFilter(y.year); setPeriod('year'); }
+                    }}
+                    style={{
+                      display: 'inline-flex', alignItems: 'center', gap: 6,
+                      padding: '0.3rem 0.65rem', borderRadius: '0.55rem', fontSize: '0.74rem',
+                      cursor: clickable ? 'pointer' : 'default',
+                      background: active ? 'rgba(16,185,129,0.18)' : 'var(--bg-card2)',
+                      border: `1px solid ${active ? '#10b981' : 'var(--glass-border)'}`,
+                      color: 'var(--text-main)',
+                    }}
+                  >
+                    <strong style={{ color: active ? '#10b981' : '#38bdf8' }}>{y.year}</strong>
+                    <span style={{ color: 'var(--text-dim)' }}>({y.confirmedOrders})</span>
+                    <strong>₹{y.confirmedBilled.toLocaleString('en-IN')}</strong>
+                    {hasAnyCommissionRate && y.earnedCommission > 0 && (
+                      <span style={{ color: '#f59e0b', fontWeight: 700 }}>· ₹{y.earnedCommission.toLocaleString('en-IN')}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Per-Salesperson Scorecards */}
@@ -464,6 +661,7 @@ export default function Commissions() {
           {memberStats.filter(m => !m.isUnassigned || m.invoices.length > 0 || m.assignedLeads > 0).map(m => {
             const filterKey = m.isUnassigned ? '__unassigned__' : m.key;
             const isSelected = selectedRep === filterKey;
+            const showMemberComm = commissionEnabled && (m.commissionPct || 0) > 0;
             return (
               <div
                 key={m.key}
@@ -475,6 +673,7 @@ export default function Commissions() {
                   borderColor: isSelected ? m.color : undefined,
                   boxShadow: isSelected ? `0 0 0 1px ${m.color}, var(--shadow-card)` : undefined,
                   '--kpi-glow': `${m.color}24`,
+                  opacity: m.active === false ? 0.72 : 1,
                 }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
@@ -490,7 +689,7 @@ export default function Commissions() {
                     </div>
                     <div style={{ minWidth: 0 }}>
                       <div style={{ fontWeight: 800, fontSize: '0.98rem', color: 'var(--text-main)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                        {m.name}
+                        {m.name} {m.active === false ? '(Inactive)' : ''}
                       </div>
                       <div style={{ fontSize: '0.7rem', color: 'var(--text-dim)' }}>
                         {m.isUnassigned ? 'Needs attribution' : `${m.uniqueClients} client${m.uniqueClients !== 1 ? 's' : ''} · ${m.assignedLeads} lead${m.assignedLeads !== 1 ? 's' : ''}`}
@@ -498,9 +697,15 @@ export default function Commissions() {
                     </div>
                   </div>
                   {!m.isUnassigned ? (
-                    <span style={{ fontSize: '0.72rem', fontWeight: 800, padding: '2px 8px', borderRadius: 999, background: `${m.color}20`, color: m.color, border: `1px solid ${m.color}44`, flexShrink: 0 }}>
-                      {m.commissionPct}% Comm
-                    </span>
+                    showMemberComm ? (
+                      <span style={{ fontSize: '0.72rem', fontWeight: 800, padding: '2px 8px', borderRadius: 999, background: `${m.color}20`, color: m.color, border: `1px solid ${m.color}44`, flexShrink: 0 }}>
+                        {m.commissionPct}% Comm
+                      </span>
+                    ) : (
+                      <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '2px 8px', borderRadius: 999, background: `${m.color}18`, color: m.color, border: `1px solid ${m.color}38`, flexShrink: 0 }}>
+                        {m.confirmedOrders} Orders
+                      </span>
+                    )
                   ) : (
                     <span style={{ fontSize: '0.7rem', fontWeight: 800, padding: '2px 8px', borderRadius: 999, background: 'rgba(245,158,11,0.16)', color: '#fbbf24', border: '1px solid rgba(245,158,11,0.35)', flexShrink: 0 }}>
                       Old / Unlinked
@@ -509,19 +714,30 @@ export default function Commissions() {
                 </div>
 
                 {!m.isUnassigned ? (
-                  <div style={{ marginTop: 4 }}>
-                    <div style={{ fontSize: '0.68rem', color: 'var(--text-dim)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 700 }}>
-                      Earned Commission
-                    </div>
-                    <div style={{ fontSize: '1.65rem', fontWeight: 800, color: '#10b981', lineHeight: 1.15, fontVariantNumeric: 'tabular-nums' }}>
-                      ₹{m.earnedCommission.toLocaleString('en-IN')}
-                    </div>
-                    {m.potentialCommission > 0 && (
-                      <div style={{ fontSize: '0.7rem', color: '#f59e0b', marginTop: 2 }}>
-                        +₹{m.potentialCommission.toLocaleString('en-IN')} pending collection
+                  showMemberComm ? (
+                    <div style={{ marginTop: 4 }}>
+                      <div style={{ fontSize: '0.68rem', color: 'var(--text-dim)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 700 }}>
+                        Earned Commission
                       </div>
-                    )}
-                  </div>
+                      <div style={{ fontSize: '1.6rem', fontWeight: 800, color: '#10b981', lineHeight: 1.15, fontVariantNumeric: 'tabular-nums' }}>
+                        ₹{m.earnedCommission.toLocaleString('en-IN')}
+                      </div>
+                      {m.potentialCommission > 0 && (
+                        <div style={{ fontSize: '0.7rem', color: '#f59e0b', marginTop: 2 }}>
+                          +₹{m.potentialCommission.toLocaleString('en-IN')} pending collection
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div style={{ marginTop: 4 }}>
+                      <div style={{ fontSize: '0.68rem', color: 'var(--text-dim)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 700 }}>
+                        Confirmed Billed Sales
+                      </div>
+                      <div style={{ fontSize: '1.6rem', fontWeight: 800, color: m.color, lineHeight: 1.15, fontVariantNumeric: 'tabular-nums' }}>
+                        ₹{m.confirmedBilled.toLocaleString('en-IN')}
+                      </div>
+                    </div>
+                  )
                 ) : (
                   <div style={{ marginTop: 4 }}>
                     <div style={{ fontSize: '0.68rem', color: 'var(--text-dim)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 700 }}>
@@ -533,18 +749,18 @@ export default function Commissions() {
                   </div>
                 )}
 
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.45rem', paddingTop: '0.55rem', borderTop: '1px solid var(--glass-border)', fontSize: '0.72rem' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '0.45rem', paddingTop: '0.55rem', borderTop: '1px solid var(--glass-border)', fontSize: '0.72rem' }}>
                   <div>
-                    <div style={{ color: 'var(--text-dim)', fontSize: '0.64rem' }}>CONFIRMED ({m.confirmedOrders})</div>
-                    <div style={{ fontWeight: 700, color: 'var(--text-main)' }}>₹{m.confirmedBilled.toLocaleString('en-IN')}</div>
+                    <div style={{ color: 'var(--text-dim)', fontSize: '0.62rem' }}>ORDERS ({m.confirmedOrders})</div>
+                    <div style={{ fontWeight: 700, color: 'var(--text-main)', overflowWrap: 'anywhere' }}>₹{m.confirmedBilled.toLocaleString('en-IN')}</div>
                   </div>
                   <div>
-                    <div style={{ color: 'var(--text-dim)', fontSize: '0.64rem' }}>COLLECTED</div>
-                    <div style={{ fontWeight: 700, color: '#10b981' }}>₹{m.collectedRevenue.toLocaleString('en-IN')}</div>
+                    <div style={{ color: 'var(--text-dim)', fontSize: '0.62rem' }}>COLLECTED</div>
+                    <div style={{ fontWeight: 700, color: '#10b981', overflowWrap: 'anywhere' }}>₹{m.collectedRevenue.toLocaleString('en-IN')}</div>
                   </div>
                   <div>
-                    <div style={{ color: 'var(--text-dim)', fontSize: '0.64rem' }}>QUOTES ({m.openQuotes})</div>
-                    <div style={{ fontWeight: 700, color: '#a855f7' }}>₹{m.proformaTotal.toLocaleString('en-IN')}</div>
+                    <div style={{ color: 'var(--text-dim)', fontSize: '0.62rem' }}>QUOTES ({m.openQuotes})</div>
+                    <div style={{ fontWeight: 700, color: '#a855f7', overflowWrap: 'anywhere' }}>₹{m.proformaTotal.toLocaleString('en-IN')}</div>
                   </div>
                 </div>
               </div>
@@ -559,7 +775,7 @@ export default function Commissions() {
             padding: '0.75rem 1rem', marginBottom: '1rem', borderRadius: '0.85rem',
             background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.35)', fontSize: '0.78rem',
           }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#fcd34d' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#fcd34d', minWidth: 0, flex: '1 1 220px' }}>
               <AlertTriangle size={16} style={{ flexShrink: 0 }} />
               <span>
                 <strong>{totals.unassignedTotalCount}</strong> historical invoice(s) / quote(s) (<strong>{totals.unassignedConfirmedCount}</strong> confirmed: ₹{(memberStats.find(m => m.isUnassigned)?.confirmedBilled || 0).toLocaleString('en-IN')}) don&apos;t have a Sales Person assigned yet.
@@ -585,7 +801,7 @@ export default function Commissions() {
                   setSelectedInvoices(ids);
                 }}
               >
-                <CheckSquare size={13} /> Select All Unassigned ({totals.unassignedTotalCount})
+                <CheckSquare size={13} /> Select Unassigned ({totals.unassignedTotalCount})
               </button>
             </div>
           </div>
@@ -593,8 +809,8 @@ export default function Commissions() {
 
         {/* Filters & Bulk Attribution Bar */}
         <div className="glass-card" style={{ marginBottom: '1rem', padding: '0.9rem 1.05rem' }}>
-          <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', alignItems: 'center', marginBottom: selectedInvoices.size > 0 ? '0.75rem' : 0 }}>
-            <div style={{ position: 'relative', flex: '1 1 220px', minWidth: 180 }}>
+          <div style={{ display: 'flex', gap: '0.55rem', flexWrap: 'wrap', alignItems: 'center', marginBottom: selectedInvoices.size > 0 ? '0.75rem' : 0 }}>
+            <div style={{ position: 'relative', flex: '1 1 200px', minWidth: 0 }}>
               <Search size={14} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-dim)' }} />
               <input
                 value={search}
@@ -607,7 +823,7 @@ export default function Commissions() {
             <select
               value={selectedRep}
               onChange={e => { setSelectedRep(e.target.value); setVisibleCount(60); }}
-              style={{ width: 'auto', minWidth: 155, flex: '0 1 auto' }}
+              style={{ width: 'auto', minWidth: 140, maxWidth: '100%', flex: '0 1 auto' }}
             >
               <option value="all">All Salespeople</option>
               {teamMembers.map(m => (
@@ -619,7 +835,7 @@ export default function Commissions() {
             <select
               value={typeFilter}
               onChange={e => { setTypeFilter(e.target.value); setVisibleCount(60); }}
-              style={{ width: 'auto', minWidth: 155, flex: '0 1 auto' }}
+              style={{ width: 'auto', minWidth: 140, maxWidth: '100%', flex: '0 1 auto' }}
             >
               <option value="confirmed">Confirmed Orders</option>
               <option value="quotes">Open Proforma Quotes</option>
@@ -629,13 +845,29 @@ export default function Commissions() {
             <select
               value={payFilter}
               onChange={e => { setPayFilter(e.target.value); setVisibleCount(60); }}
-              style={{ width: 'auto', minWidth: 130, flex: '0 1 auto' }}
+              style={{ width: 'auto', minWidth: 120, maxWidth: '100%', flex: '0 1 auto' }}
             >
               <option value="all">All Payments</option>
               <option value="Paid">Paid</option>
               <option value="Partial">Partial</option>
               <option value="Pending">Pending</option>
             </select>
+
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, maxWidth: '100%' }}>
+              <ArrowUpDown size={13} style={{ color: 'var(--text-dim)', flexShrink: 0 }} />
+              <select
+                value={sortBy}
+                onChange={e => setSortBy(e.target.value)}
+                style={{ width: 'auto', minWidth: 150, maxWidth: '100%', flex: '0 1 auto' }}
+                title="Sort orders by year/date, invoice #, value, or commission"
+              >
+                <option value="date_desc">Year / Date (Newest First)</option>
+                <option value="date_asc">Year / Date (Oldest First)</option>
+                <option value="inv_desc">Invoice # (High → Low)</option>
+                <option value="value_desc">Order Value (High → Low)</option>
+                {hasAnyCommissionRate && <option value="comm_desc">Commission (High → Low)</option>}
+              </select>
+            </div>
 
             <button type="button" className="btn btn-secondary" style={{ fontSize: '0.76rem', minHeight: 36 }} onClick={selectUnassignedRows}>
               Select Unassigned
@@ -654,11 +886,11 @@ export default function Commissions() {
               <select
                 value={bulkAssignee}
                 onChange={e => setBulkAssignee(e.target.value)}
-                style={{ width: 'auto', minWidth: 180, flex: '0 1 auto', padding: '0.38rem 0.6rem', fontSize: '0.8rem' }}
+                style={{ width: 'auto', minWidth: 165, maxWidth: '100%', flex: '1 1 165px', padding: '0.38rem 0.6rem', fontSize: '0.8rem' }}
               >
                 <option value="">-- Choose Sales Person --</option>
                 {activeTeamOptions.map(m => (
-                  <option key={m.id} value={m.name}>{m.name} ({m.commissionPct}%)</option>
+                  <option key={m.id} value={m.name}>{m.name}{commissionEnabled && m.commissionPct > 0 ? ` (${m.commissionPct}%)` : ''}</option>
                 ))}
                 <option value="__clear__">Clear Attribution (Unassigned)</option>
               </select>
@@ -688,77 +920,83 @@ export default function Commissions() {
           <span>
             Showing <strong style={{ color: 'var(--text-main)' }}>{Math.min(visibleCount, filteredRows.length)}</strong> of <strong style={{ color: 'var(--text-main)' }}>{filteredRows.length}</strong> record(s)
           </span>
-          <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: '0.9rem', flexWrap: 'wrap' }}>
             <span>Billed: <strong style={{ color: 'var(--text-main)' }}>₹{filteredBilledTotal.toLocaleString('en-IN')}</strong></span>
             <span>Collected: <strong style={{ color: '#10b981' }}>₹{filteredCollectedTotal.toLocaleString('en-IN')}</strong></span>
-            <span>Commission: <strong style={{ color: '#f59e0b' }}>₹{filteredCommissionTotal.toLocaleString('en-IN')}</strong></span>
+            {hasAnyCommissionRate && (
+              <span>Commission: <strong style={{ color: '#f59e0b' }}>₹{filteredCommissionTotal.toLocaleString('en-IN')}</strong></span>
+            )}
           </div>
         </div>
 
         {/* Mobile Cards */}
-        <div className="mobile-only" style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-          {filteredRows.length === 0 && (
-            <div className="glass-card" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-dim)' }}>No matching invoices</div>
-          )}
-          {filteredRows.slice(0, visibleCount).map(r => {
-            const spColor = getSalesPersonColor(r.salesPerson, teamMembers);
-            const ps = r.latest?.paymentStatus || 'Pending';
-            return (
-              <div key={r.invoiceNumber} className="glass-card" style={{ padding: '0.95rem', borderLeft: `4px solid ${spColor}` }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
-                  <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                      <input
-                        type="checkbox"
-                        checked={selectedInvoices.has(r.invoiceNumber)}
-                        onChange={() => toggleInvoiceSelect(r.invoiceNumber)}
-                      />
-                      <span
-                        style={{ fontWeight: 800, color: 'var(--primary)', cursor: 'pointer' }}
-                        onClick={() => openInvoice?.(r.invoiceNumber)}
+        <div className="mobile-only">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            {filteredRows.length === 0 && (
+              <div className="glass-card" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-dim)' }}>No matching invoices</div>
+            )}
+            {filteredRows.slice(0, visibleCount).map(r => {
+              const spColor = getSalesPersonColor(r.salesPerson, teamMembers);
+              const ps = r.latest?.paymentStatus || 'Pending';
+              return (
+                <div key={r.invoiceNumber} className="glass-card" style={{ padding: '0.9rem', borderLeft: `4px solid ${spColor}` }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, flexWrap: 'wrap' }}>
+                    <div style={{ minWidth: 0, flex: '1 1 170px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <input
+                          type="checkbox"
+                          checked={selectedInvoices.has(r.invoiceNumber)}
+                          onChange={() => toggleInvoiceSelect(r.invoiceNumber)}
+                        />
+                        <span
+                          style={{ fontWeight: 800, color: 'var(--primary)', cursor: 'pointer' }}
+                          onClick={() => openInvoice?.(r.invoiceNumber)}
+                        >
+                          {r.invoiceNumber}
+                        </span>
+                        <span style={{ fontSize: '0.65rem', padding: '1px 6px', borderRadius: 999, background: r.confirmed ? 'rgba(16,185,129,0.14)' : 'rgba(168,85,247,0.14)', color: r.confirmed ? '#10b981' : '#c084fc', fontWeight: 700 }}>
+                          {r.confirmed ? 'Order' : 'Quote'}
+                        </span>
+                      </div>
+                      <div
+                        style={{ fontWeight: 700, fontSize: '0.9rem', marginTop: 4, cursor: 'pointer', overflowWrap: 'anywhere' }}
+                        onClick={() => openCustomer360?.({ name: r.customerName, contact: r.customerContact })}
                       >
-                        {r.invoiceNumber}
-                      </span>
-                      <span style={{ fontSize: '0.65rem', padding: '1px 6px', borderRadius: 999, background: r.confirmed ? 'rgba(16,185,129,0.14)' : 'rgba(168,85,247,0.14)', color: r.confirmed ? '#10b981' : '#c084fc', fontWeight: 700 }}>
-                        {r.confirmed ? 'Order' : 'Quote'}
-                      </span>
+                        {r.customerName}
+                      </div>
+                      <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)' }}>
+                        {r.latest?.invoiceDate || '—'} · {ps}
+                      </div>
                     </div>
-                    <div
-                      style={{ fontWeight: 700, fontSize: '0.9rem', marginTop: 4, cursor: 'pointer' }}
-                      onClick={() => openCustomer360?.({ name: r.customerName, contact: r.customerContact })}
+                    <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                      <div style={{ fontWeight: 800, color: 'var(--text-main)' }}>₹{r.totalAmt.toLocaleString('en-IN')}</div>
+                      {commissionEnabled && r.commissionPct > 0 && (
+                        <div style={{ fontSize: '0.72rem', color: '#f59e0b', fontWeight: 700 }}>Comm: ₹{r.commissionAmt.toLocaleString('en-IN')}</div>
+                      )}
+                    </div>
+                  </div>
+                  <div style={{ marginTop: '0.6rem', display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                    <select
+                      value={r.salesPerson}
+                      onChange={e => {
+                        updateInvoiceField(r.invoiceNumber, 'salesPerson', e.target.value);
+                        showBanner(`${r.invoiceNumber} → ${e.target.value || 'Unassigned'}`, 'success');
+                      }}
+                      style={{ flex: '1 1 160px', minWidth: 0, fontSize: '0.8rem', padding: '0.35rem 0.55rem' }}
                     >
-                      {r.customerName}
-                    </div>
-                    <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)' }}>
-                      {r.latest?.invoiceDate || '—'} · {ps}
-                    </div>
-                  </div>
-                  <div style={{ textAlign: 'right' }}>
-                    <div style={{ fontWeight: 800, color: 'var(--text-main)' }}>₹{r.totalAmt.toLocaleString('en-IN')}</div>
-                    <div style={{ fontSize: '0.72rem', color: '#10b981', fontWeight: 700 }}>Comm: ₹{r.commissionAmt.toLocaleString('en-IN')}</div>
+                      <option value="">Unassigned</option>
+                      {teamMembers.filter(m => m.active !== false || m.name === r.salesPerson).map(m => (
+                        <option key={m.id || m.name} value={m.name}>{m.name}{commissionEnabled && m.commissionPct > 0 ? ` (${m.commissionPct}%)` : ''}</option>
+                      ))}
+                    </select>
+                    <button className="btn btn-secondary" style={{ minHeight: 34, padding: '0.3rem 0.65rem', fontSize: '0.75rem' }} onClick={() => openInvoice?.(r.invoiceNumber)}>
+                      <Eye size={13} /> View
+                    </button>
                   </div>
                 </div>
-                <div style={{ marginTop: '0.6rem', display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-                  <select
-                    value={r.salesPerson}
-                    onChange={e => {
-                      updateInvoiceField(r.invoiceNumber, 'salesPerson', e.target.value);
-                      showBanner(`${r.invoiceNumber} → ${e.target.value || 'Unassigned'}`, 'success');
-                    }}
-                    style={{ flex: 1, fontSize: '0.8rem', padding: '0.35rem 0.55rem' }}
-                  >
-                    <option value="">Unassigned</option>
-                    {teamMembers.map(m => (
-                      <option key={m.id || m.name} value={m.name}>{m.name} ({m.commissionPct}%)</option>
-                    ))}
-                  </select>
-                  <button className="btn btn-secondary" style={{ minHeight: 34, padding: '0.3rem 0.65rem', fontSize: '0.75rem' }} onClick={() => openInvoice?.(r.invoiceNumber)}>
-                    <Eye size={13} /> View
-                  </button>
-                </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
 
         {/* Desktop Table */}
@@ -783,14 +1021,14 @@ export default function Commissions() {
                 <th>Billed</th>
                 <th>Collected</th>
                 <th>Payment</th>
-                <th>Commission</th>
+                {hasAnyCommissionRate && <th>Commission</th>}
                 <th style={{ minWidth: 165 }}>Sales Person (Internal)</th>
                 <th>View</th>
               </tr>
             </thead>
             <tbody>
               {filteredRows.length === 0 && (
-                <tr><td colSpan={11} style={{ textAlign: 'center', padding: '2.5rem', color: 'var(--text-dim)' }}>No matching orders or quotes</td></tr>
+                <tr><td colSpan={hasAnyCommissionRate ? 11 : 10} style={{ textAlign: 'center', padding: '2.5rem', color: 'var(--text-dim)' }}>No matching orders or quotes</td></tr>
               )}
               {filteredRows.slice(0, visibleCount).map(r => {
                 const spColor = getSalesPersonColor(r.salesPerson, teamMembers);
@@ -830,14 +1068,16 @@ export default function Commissions() {
                         {ps}
                       </span>
                     </td>
-                    <td>
-                      <div style={{ fontWeight: 800, color: r.commissionAmt > 0 ? '#f59e0b' : 'var(--text-dim)' }}>
-                        ₹{r.commissionAmt.toLocaleString('en-IN')}
-                      </div>
-                      {r.commissionPct > 0 && (
-                        <div style={{ fontSize: '0.65rem', color: 'var(--text-dim)' }}>{r.commissionPct}%</div>
-                      )}
-                    </td>
+                    {hasAnyCommissionRate && (
+                      <td>
+                        <div style={{ fontWeight: 800, color: r.commissionAmt > 0 ? '#f59e0b' : 'var(--text-dim)' }}>
+                          {r.commissionPct > 0 ? `₹${r.commissionAmt.toLocaleString('en-IN')}` : '—'}
+                        </div>
+                        {r.commissionPct > 0 && (
+                          <div style={{ fontSize: '0.65rem', color: 'var(--text-dim)' }}>{r.commissionPct}%</div>
+                        )}
+                      </td>
+                    )}
                     <td>
                       <select
                         className="table-inline-select"
@@ -853,7 +1093,7 @@ export default function Commissions() {
                         }}
                       >
                         <option value="">Unassigned</option>
-                        {teamMembers.map(m => (
+                        {teamMembers.filter(m => m.active !== false || m.name === r.salesPerson).map(m => (
                           <option key={m.id || m.name} value={m.name}>{m.name}</option>
                         ))}
                       </select>

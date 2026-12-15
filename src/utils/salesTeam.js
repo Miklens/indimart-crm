@@ -6,11 +6,27 @@ import {
 } from './dataConfig';
 
 export const DEFAULT_SALES_TEAM = [
-  { id: 'rep_1', name: 'Sales Person 1', commissionPct: 2, color: '#10b981', active: true },
-  { id: 'rep_2', name: 'Sales Person 2', commissionPct: 2, color: '#38bdf8', active: true },
+  { id: 'rep_1', name: 'Sales Person 1', commissionPct: 0, color: '#10b981', active: true },
+  { id: 'rep_2', name: 'Sales Person 2', commissionPct: 0, color: '#38bdf8', active: true },
 ];
 
-export const SALES_TEAM_COLORS = ['#10b981', '#38bdf8', '#a855f7', '#f59e0b', '#ec4899', '#6366f1'];
+export const SALES_TEAM_COLORS = [
+  '#10b981', '#38bdf8', '#a855f7', '#f59e0b', '#ec4899',
+  '#6366f1', '#14b8a6', '#f97316', '#f43f5e', '#06b6d4',
+];
+
+export const SALES_COLOR_LABELS = {
+  '#10b981': 'Emerald',
+  '#38bdf8': 'Sky',
+  '#a855f7': 'Purple',
+  '#f59e0b': 'Amber',
+  '#ec4899': 'Pink',
+  '#6366f1': 'Indigo',
+  '#14b8a6': 'Teal',
+  '#f97316': 'Orange',
+  '#f43f5e': 'Rose',
+  '#06b6d4': 'Cyan',
+};
 
 /**
  * Normalize a configured team array from companySettings.
@@ -98,6 +114,72 @@ export function parseInvoiceYmd(rawDate, fallbackIso = '') {
   return '';
 }
 
+export function getAvailableInvoiceYears(invoiceHistory = []) {
+  const years = new Set();
+  (Array.isArray(invoiceHistory) ? invoiceHistory : []).forEach(inv => {
+    const latest = inv?.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
+    const ymd = parseInvoiceYmd(latest?.invoiceDate || inv?.invoiceDate, inv?.createdAt);
+    if (ymd && /^\d{4}/.test(ymd)) years.add(ymd.slice(0, 4));
+  });
+  return Array.from(years).sort((a, b) => b.localeCompare(a));
+}
+
+export function computeYearBreakdown({
+  invoiceHistory = [],
+  teamMembers = [],
+  commissionBasis = 'collected',
+  commissionEnabled = true,
+  selectedRep = 'all',
+} = {}) {
+  const pctByLower = new Map((Array.isArray(teamMembers) ? teamMembers : []).map(m => [m.name.toLowerCase(), m.commissionPct || 0]));
+  const byYear = new Map();
+
+  (Array.isArray(invoiceHistory) ? invoiceHistory : []).forEach(inv => {
+    if (!inv) return;
+    const spName = getInvoiceSalesPerson(inv);
+    if (selectedRep === '__unassigned__' && spName) return;
+    if (selectedRep !== 'all' && selectedRep !== '__unassigned__' && spName.toLowerCase() !== selectedRep) return;
+
+    const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
+    const ymd = parseInvoiceYmd(latest?.invoiceDate || inv.invoiceDate, inv.createdAt);
+    const year = ymd ? ymd.slice(0, 4) : 'Unknown';
+    if (!byYear.has(year)) {
+      byYear.set(year, {
+        year,
+        confirmedOrders: 0,
+        openQuotes: 0,
+        confirmedBilled: 0,
+        collectedRevenue: 0,
+        earnedCommission: 0,
+      });
+    }
+    const row = byYear.get(year);
+    const confirmed = isConfirmedOrderInvoice(inv);
+    const totalAmt = parseFloat(latest.totalAmount) || 0;
+    const receivedAmt = parseFloat(latest.receivedAmount) || 0;
+    const pct = commissionEnabled && spName ? (pctByLower.get(spName.toLowerCase()) || 0) : 0;
+    const base = commissionBasis === 'billed' ? totalAmt : receivedAmt;
+    const comm = confirmed ? Math.round(((base * pct) / 100) * 100) / 100 : 0;
+
+    if (confirmed) {
+      row.confirmedOrders++;
+      row.confirmedBilled += totalAmt;
+      row.collectedRevenue += receivedAmt;
+      row.earnedCommission += comm;
+    } else {
+      row.openQuotes++;
+    }
+  });
+
+  return Array.from(byYear.values())
+    .map(r => ({ ...r, earnedCommission: Math.round(r.earnedCommission * 100) / 100 }))
+    .sort((a, b) => {
+      if (a.year === 'Unknown') return 1;
+      if (b.year === 'Unknown') return -1;
+      return b.year.localeCompare(a.year);
+    });
+}
+
 function getInvNumVal(inv) {
   const m = String(inv?.invoiceNumber || '').match(/(\d+)$/);
   return m ? parseInt(m[1], 10) : 0;
@@ -111,6 +193,7 @@ export function computeSalespersonAnalytics({
   invoiceHistory = [],
   leads = [],
   commissionBasis = 'collected', // 'collected' | 'billed'
+  commissionEnabled = true,
   dateFrom = '',
   dateTo = '',
 } = {}) {
@@ -192,13 +275,14 @@ export function computeSalespersonAnalytics({
     if (!inv) return;
     const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
     const invYmd = parseInvoiceYmd(latest.invoiceDate || inv.invoiceDate, inv.createdAt);
+    if ((dateFrom || dateTo) && !invYmd) return;
     if (dateFrom && invYmd && invYmd < dateFrom) return;
     if (dateTo && invYmd && invYmd > dateTo) return;
 
     const spName = getInvoiceSalesPerson(inv);
     const spLower = spName.toLowerCase();
     const bucket = (spLower && buckets.get(spLower)) || buckets.get(unassignedKey);
-    const pct = spLower ? (pctByLower.get(spLower) || 0) : 0;
+    const pct = commissionEnabled && spLower ? (pctByLower.get(spLower) || 0) : 0;
 
     const confirmed = isConfirmedOrderInvoice(inv);
     const totalAmt = parseFloat(latest.totalAmount) || 0;

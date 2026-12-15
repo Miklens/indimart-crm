@@ -850,21 +850,21 @@ export default function Settings() {
 
         {/* Sales Team & Commissions Quick Card */}
         <div className="glass-card" style={{ gridColumn: '1 / -1', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem', borderLeft: '4px solid #10b981' }}>
-          <div style={{ flex: '1 1 320px' }}>
+          <div style={{ flex: '1 1 260px', minWidth: 0 }}>
             <h3 style={{ marginBottom: '0.35rem', fontSize: '1rem', color: '#34d399', display: 'flex', alignItems: 'center', gap: 8 }}>
               <Award size={18} /> Sales Team &amp; Commission Setup (Internal Only)
             </h3>
             <p style={{ margin: '0 0 0.6rem', fontSize: '0.78rem', color: 'var(--text-dim)', lineHeight: 1.5 }}>
-              Configure salesperson names, individual commission percentages, default rep, and payout basis. Attribution is stored internally and never printed inside customer invoices or PDFs.
+              Add unlimited salespeople, optionally set commission %, pick a default rep, and track sales year-by-year. Never printed on customer invoices or PDFs.
             </p>
             <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', alignItems: 'center' }}>
               {getSalesTeamMembers(companySettings, invoiceHistory, leads, customers).filter(m => !m.isLegacy).map(m => (
-                <span key={m.id || m.name} style={{ fontSize: '0.74rem', padding: '0.2rem 0.6rem', borderRadius: 999, background: `${m.color}1e`, color: m.color, border: `1px solid ${m.color}44`, fontWeight: 700 }}>
-                  {m.name} · {m.commissionPct || 0}%
+                <span key={m.id || m.name} style={{ fontSize: '0.74rem', padding: '0.2rem 0.6rem', borderRadius: 999, background: `${m.color}1e`, color: m.color, border: `1px solid ${m.color}44`, fontWeight: 700, opacity: m.active === false ? 0.6 : 1 }}>
+                  {m.name}{companySettings?.commissionEnabled !== false && (m.commissionPct || 0) > 0 ? ` · ${m.commissionPct}%` : ''}{m.active === false ? ' (Paused)' : ''}
                 </span>
               ))}
               <span style={{ fontSize: '0.72rem', color: 'var(--text-dim)', paddingLeft: 4 }}>
-                Basis: <strong style={{ color: 'var(--text-main)' }}>{companySettings?.commissionBasis === 'billed' ? 'Billed Total' : 'Collected Payment'}</strong>
+                Commission: <strong style={{ color: 'var(--text-main)' }}>{companySettings?.commissionEnabled === false ? 'Optional (Off)' : (companySettings?.commissionBasis === 'billed' ? 'Billed Total' : 'Collected Payment')}</strong>
               </span>
             </div>
           </div>

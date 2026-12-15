@@ -148,7 +148,7 @@ export default function Invoices() {
           <h2 className="section-title">📄 Invoices & Billing</h2>
           <div style={{ fontSize: '0.78rem', color: 'var(--text-dim)', marginTop: 2 }}>{invoiceHistory.length} invoice{invoiceHistory.length !== 1 ? 's' : ''} total</div>
         </div>
-        <div style={{ display: 'flex', gap: '0.5rem' }}>
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
           <button className="btn btn-secondary" onClick={() => { setSearch(''); setPayFilter('all'); setDeliveryFilter('all'); setSalesPersonFilter('all'); setVisibleCount(50); }}><RefreshCw size={14} /> Refresh</button>
           <button className="btn btn-secondary" onClick={exportCSV}><Download size={14} /> Export CSV</button>
         </div>
@@ -215,14 +215,14 @@ export default function Invoices() {
       </div>
 
       <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', marginBottom: '1.25rem', alignItems: 'center' }}>
-        <div style={{ position: 'relative', flex: '1 1 240px', maxWidth: 380 }}>
+        <div style={{ position: 'relative', flex: '1 1 200px', minWidth: 0, maxWidth: '100%' }}>
           <Search size={15} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-dim)' }} />
           <input value={search} onChange={e => { setSearch(e.target.value); setVisibleCount(50); }} placeholder="Search invoice #, customer, phone, sales rep..." style={{ paddingLeft: '2.25rem' }} />
         </div>
         <select
           value={salesPersonFilter}
           onChange={e => { setSalesPersonFilter(e.target.value); setVisibleCount(50); }}
-          style={{ width: 'auto', minWidth: 165, flex: '0 1 auto' }}
+          style={{ width: 'auto', minWidth: 145, maxWidth: '100%', flex: '0 1 auto' }}
           title="Filter by Internal Sales Person"
         >
           <option value="all">All Salespeople</option>
@@ -263,8 +263,8 @@ export default function Invoices() {
                 }}
               >
                 {/* Header: Invoice # + Date + WhatsApp */}
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                  <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, flexWrap: 'wrap' }}>
+                  <div style={{ minWidth: 0, flex: '1 1 180px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                       <span style={{ fontWeight: 800, fontSize: '0.96rem', color: 'var(--primary)' }}>
                         {inv.invoiceNumber}
@@ -423,7 +423,7 @@ export default function Invoices() {
                     }}
                   >
                     <option value="">Unassigned</option>
-                    {teamMembers.map(m => (
+                    {teamMembers.filter(m => m.active !== false || m.name === getInvoiceSalesPerson(inv)).map(m => (
                       <option key={m.id || m.name} value={m.name}>{m.name}</option>
                     ))}
                   </select>
@@ -598,7 +598,7 @@ export default function Invoices() {
                         }}
                       >
                         <option value="">Unassigned</option>
-                        {teamMembers.map(m => (
+                        {teamMembers.filter(m => m.active !== false || m.name === getInvoiceSalesPerson(inv)).map(m => (
                           <option key={m.id || m.name} value={m.name}>{m.name}</option>
                         ))}
                       </select>

@@ -283,7 +283,7 @@ export default function LeadModal({ leadId, onClose }) {
               <label>Sales Person (Internal)</label>
               <select value={form.salesPerson} onChange={e => setForm(f => ({ ...f, salesPerson: e.target.value }))}>
                 <option value="">Unassigned</option>
-                {teamMembers.map(m => (
+                {teamMembers.filter(m => m.active !== false || m.name === form.salesPerson).map(m => (
                   <option key={m.id || m.name} value={m.name}>{m.name}</option>
                 ))}
               </select>

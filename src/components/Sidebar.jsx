@@ -120,26 +120,26 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onTh
       }}
     >
       {/* Brand Header */}
-      <div style={{ padding: isCollapsed ? '1.2rem 0.6rem' : '1.2rem 1.1rem', borderBottom: '1px solid var(--glass-border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', minHeight: 68 }}>
+      <div style={{ padding: isCollapsed ? '0.85rem 0.6rem' : '0.85rem 0.95rem', borderBottom: '1px solid var(--glass-border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', minHeight: 56, flexShrink: 0 }}>
         {!isCollapsed && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', minWidth: 0 }}>
             <div style={{
-              width: 34, height: 34,
+              width: 32, height: 32,
               background: 'linear-gradient(135deg, #00d09c 0%, #059669 100%)',
-              borderRadius: '0.65rem',
+              borderRadius: '0.6rem',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
-              fontSize: '0.82rem', fontWeight: 800, color: '#fff',
+              fontSize: '0.78rem', fontWeight: 800, color: '#fff',
               boxShadow: '0 4px 14px rgba(16,185,129,0.45)',
               flexShrink: 0
             }}>
               IM
             </div>
-            <div>
-              <div style={{ fontWeight: 800, fontSize: '0.94rem', color: 'var(--text-main)', letterSpacing: '-0.02em', display: 'flex', alignItems: 'center', gap: '5px' }}>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontWeight: 800, fontSize: '0.9rem', color: 'var(--text-main)', letterSpacing: '-0.02em', display: 'flex', alignItems: 'center', gap: '5px' }}>
                 IndiaMART CRM
-                <span style={{ fontSize: '0.58rem', background: 'rgba(16,185,129,0.18)', color: '#10b981', padding: '1px 5px', borderRadius: 4, fontWeight: 700 }}>PRO</span>
+                <span style={{ fontSize: '0.56rem', background: 'rgba(16,185,129,0.18)', color: '#10b981', padding: '1px 5px', borderRadius: 4, fontWeight: 700 }}>PRO</span>
               </div>
-              <div style={{ fontSize: '0.68rem', color: 'var(--text-dim)', display: 'flex', alignItems: 'center', gap: '4px' }}>
+              <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)', display: 'flex', alignItems: 'center', gap: '4px' }}>
                 {(() => {
                   const dotColor = !isOnline ? '#ef4444' : syncStatus?.status === 'error' ? '#ef4444' : syncStatus?.status === 'syncing' ? '#f59e0b' : '#10b981';
                   const statusLabel = !isOnline ? 'Offline' : syncStatus?.status === 'error' ? 'Sync Error' : syncStatus?.status === 'syncing' ? 'Syncing...' : 'Live Connected';
@@ -154,39 +154,39 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onTh
             </div>
           </div>
         )}
-        <button className="btn-icon" onClick={() => { if (mobileOpen && onMobileClose) onMobileClose(); else setCollapsed(c => !c); }} style={{ marginLeft: isCollapsed ? 'auto' : 0, color: 'var(--text-dim)' }}>
+        <button className="btn-icon" onClick={() => { if (mobileOpen && onMobileClose) onMobileClose(); else setCollapsed(c => !c); }} style={{ marginLeft: isCollapsed ? 'auto' : 0, color: 'var(--text-dim)', minWidth: 30, minHeight: 30 }}>
           {mobileOpen ? <X size={18} /> : isCollapsed ? <ChevronRight size={18} /> : <ChevronLeft size={18} />}
         </button>
       </div>
 
       {/* Global Search Bar */}
       {!isCollapsed && (
-        <div style={{ padding: '0.75rem 0.85rem 0.25rem' }}>
+        <div style={{ padding: '0.55rem 0.7rem 0.25rem', flexShrink: 0 }}>
           <button
             onClick={() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }))}
             style={{
-              display: 'flex', alignItems: 'center', gap: '0.6rem',
-              width: '100%', padding: '0.55rem 0.75rem',
-              borderRadius: '0.65rem',
+              display: 'flex', alignItems: 'center', gap: '0.55rem',
+              width: '100%', padding: '0.45rem 0.65rem',
+              borderRadius: '0.6rem',
               border: '1px solid var(--glass-border)',
               background: 'var(--bg-input)',
               color: 'var(--text-dim)',
               cursor: 'pointer',
-              fontSize: '0.8rem',
+              fontSize: '0.78rem',
               transition: 'all 0.2s var(--ease-spring)'
             }}
             onMouseEnter={e => { e.currentTarget.style.borderColor = 'var(--primary)'; e.currentTarget.style.color = 'var(--primary)'; e.currentTarget.style.background = 'rgba(16,185,129,0.06)'; }}
             onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--glass-border)'; e.currentTarget.style.color = 'var(--text-dim)'; e.currentTarget.style.background = 'var(--bg-input)'; }}
           >
-            <Search size={14} style={{ color: 'var(--primary)' }} />
+            <Search size={13} style={{ color: 'var(--primary)' }} />
             <span style={{ flex: 1, textAlign: 'left', fontWeight: 500 }}>Quick search...</span>
-            <kbd style={{ fontSize: '0.65rem', background: 'rgba(255,255,255,0.08)', border: '1px solid var(--glass-border)', borderRadius: 4, padding: '2px 5px', color: 'var(--text-dim)', fontFamily: 'inherit', fontWeight: 600 }}>⌘K</kbd>
+            <kbd style={{ fontSize: '0.62rem', background: 'rgba(255,255,255,0.08)', border: '1px solid var(--glass-border)', borderRadius: 4, padding: '1px 5px', color: 'var(--text-dim)', fontFamily: 'inherit', fontWeight: 600 }}>⌘K</kbd>
           </button>
         </div>
       )}
 
-      {/* Navigation Items */}
-      <nav style={{ flex: 1, padding: '0.5rem 0.65rem', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '2px' }}>
+      {/* Navigation Items (Max vertical room + smooth scroll) */}
+      <nav className="sidebar-nav" style={{ flex: '1 1 0%', minHeight: 0, padding: '0.35rem 0.55rem', overflowY: 'auto', overflowX: 'hidden', display: 'flex', flexDirection: 'column', gap: '2px', WebkitOverflowScrolling: 'touch' }}>
         {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
           const active = currentSection === id;
           return (
@@ -195,16 +195,17 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onTh
               onClick={() => { goToSection(id); if (mobileOpen && onMobileClose) onMobileClose(); }}
               title={isCollapsed ? label : ''}
               style={{
-                display: 'flex', alignItems: 'center', gap: '0.75rem',
-                width: '100%', padding: isCollapsed ? '0.75rem' : '0.65rem 0.85rem',
-                borderRadius: '0.75rem', cursor: 'pointer',
+                display: 'flex', alignItems: 'center', gap: '0.68rem',
+                width: '100%', padding: isCollapsed ? '0.62rem' : '0.5rem 0.75rem',
+                borderRadius: '0.65rem', cursor: 'pointer',
                 background: active ? 'linear-gradient(135deg, rgba(16,185,129,0.18), rgba(16,185,129,0.08))' : 'transparent',
                 color: active ? '#10b981' : 'var(--text-dim)',
                 fontWeight: active ? 700 : 500,
-                fontSize: '0.85rem',
-                transition: 'all 0.2s var(--ease-spring)',
+                fontSize: '0.83rem',
+                transition: 'all 0.18s var(--ease-spring)',
                 justifyContent: isCollapsed ? 'center' : 'flex-start',
                 position: 'relative',
+                flexShrink: 0,
                 border: active ? '1px solid rgba(16,185,129,0.3)' : '1px solid transparent',
               }}
               onMouseEnter={e => {
@@ -235,105 +236,154 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onTh
         })}
       </nav>
 
-      {/* Quick actions & Professional Export */}
-      {!isCollapsed && (
-        <div style={{ padding: '0.75rem 0.85rem', borderTop: '1px solid var(--glass-border)', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-          <input ref={csvRef} type="file" accept=".csv" style={{ display: 'none' }} onChange={handleImportCSV} />
-          
-          {/* Professional Excel Export Button */}
-          <button 
-            className="btn btn-primary"
-            onClick={handleExportCSV}
-            title="Export executive formatted Excel report (Dashboard, Leads, Summary, Invoices)"
-            style={{
-              width: '100%',
-              padding: '0.65rem 0.85rem',
-              fontSize: '0.82rem',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '0.5rem',
-              boxShadow: '0 4px 14px rgba(16,185,129,0.35)',
-            }}
-          >
-            <FileSpreadsheet size={15} /> <span>Export Excel Report</span>
-          </button>
-
-          <button onClick={() => csvRef.current?.click()} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.4rem', padding: '0.45rem', borderRadius: '0.5rem', border: '1px solid var(--glass-border)', cursor: 'pointer', background: 'var(--bg-input)', color: 'var(--text-dim)', fontSize: '0.75rem', fontWeight: 600 }}>
-            <Upload size={12} /> Import Leads CSV
-          </button>
-
-          {/* Quick Gmail Auto-Sync Button (right above Theme Mode) */}
-          <button
-            type="button"
-            onClick={handleQuickGmailSync}
-            disabled={gmailSyncing}
-            title={lastGmailSync?.error
-              ? `Gmail Sync Error: ${lastGmailSync.error} (Click to retry)`
-              : gsUrl
-                ? `Sync IndiaMART Gmail leads now${lastGmailSync?.timestamp ? ' • Last checked: ' + new Date(lastGmailSync.timestamp).toLocaleTimeString() : ''}`
-                : 'Configure Google Apps Script URL in Settings'}
+      {/* Compact Bottom Utility Icon Dock + Session Strip */}
+      <input ref={csvRef} type="file" accept=".csv" style={{ display: 'none' }} onChange={handleImportCSV} />
+      {!isCollapsed ? (
+        <div style={{ padding: '0.5rem 0.6rem 0.6rem', borderTop: '1px solid var(--glass-border)', display: 'flex', flexDirection: 'column', gap: '0.45rem', flexShrink: 0 }}>
+          {/* Compact Icon Dock (Export Excel, Import CSV, Gmail Sync, Theme, PWA Install) */}
+          <div
             style={{
               display: 'flex',
               alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: '0.5rem',
-              width: '100%',
-              padding: '0.48rem 0.65rem',
-              borderRadius: '0.55rem',
-              border: `1px solid ${gsUrl ? 'rgba(16,185,129,0.32)' : 'var(--glass-border)'}`,
-              background: gsUrl ? 'rgba(16,185,129,0.1)' : 'var(--bg-input)',
-              color: gsUrl ? '#10b981' : 'var(--text-dim)',
-              cursor: gmailSyncing ? 'wait' : 'pointer',
-              fontSize: '0.76rem',
-              fontWeight: 700,
-              marginTop: '2px',
-              transition: 'all 0.2s',
+              gap: '3px',
+              padding: '3px',
+              borderRadius: '0.65rem',
+              background: 'rgba(255,255,255,0.03)',
+              border: '1px solid var(--glass-border)',
             }}
           >
-            <span style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', minWidth: 0 }}>
-              <span style={{
-                width: 7, height: 7, borderRadius: '50%', flexShrink: 0,
-                background: gmailSyncing ? '#f59e0b' : (lastGmailSync?.error ? '#ef4444' : (gsUrl ? '#10b981' : '#64748b')),
-                boxShadow: gsUrl && !gmailSyncing && !lastGmailSync?.error ? '0 0 6px #10b981' : 'none',
-              }} />
-              <Mail size={13} style={{ flexShrink: 0 }} />
-              <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>Gmail Sync</span>
-            </span>
-            <span style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.68rem', fontWeight: 700, opacity: 0.92 }}>
-              <span>{formatSyncAge()}</span>
-              <RefreshCw size={12} className={gmailSyncing ? 'spin' : ''} />
-            </span>
-          </button>
-
-          {/* Theme Switcher Pill */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.2rem 0.1rem', marginTop: '2px' }}>
-            <span style={{ fontSize: '0.75rem', color: 'var(--text-dim)', fontWeight: 600 }}>Theme Mode</span>
-            <div className="theme-toggle" onClick={onThemeToggle} title={theme === 'dark' ? 'Switch to Light' : 'Switch to Dark'}>
-              <button className={`theme-toggle-btn${theme === 'light' ? ' active' : ''}`}><Sun size={13} /></button>
-              <button className={`theme-toggle-btn${theme === 'dark' ? ' active' : ''}`}><Moon size={13} /></button>
-            </div>
-          </div>
-
-          {canPromptInstall && (
             <button
               type="button"
-              onClick={promptInstall}
+              className="sidebar-dock-btn"
+              onClick={handleExportCSV}
+              title="Export Executive Excel Report (Dashboard, Commissions, Orders, Leads)"
+              aria-label="Export Excel Report"
+              style={{ color: '#10b981', background: 'rgba(16,185,129,0.12)', borderColor: 'rgba(16,185,129,0.24)' }}
+            >
+              <FileSpreadsheet size={16} />
+            </button>
+
+            <button
+              type="button"
+              className="sidebar-dock-btn"
+              onClick={() => csvRef.current?.click()}
+              title="Import Leads CSV"
+              aria-label="Import Leads CSV"
+              style={{ color: '#38bdf8' }}
+            >
+              <Upload size={16} />
+            </button>
+
+            <button
+              type="button"
+              className="sidebar-dock-btn"
+              onClick={handleQuickGmailSync}
+              disabled={gmailSyncing}
+              aria-label="Gmail Sync"
+              title={lastGmailSync?.error
+                ? `Gmail Sync Error: ${lastGmailSync.error} (Click to retry)`
+                : gsUrl
+                  ? `Gmail Sync (${formatSyncAge()}) — click to sync now`
+                  : 'Configure Google Apps Script URL in Settings'}
+              style={{ color: gsUrl ? '#10b981' : 'var(--text-dim)', cursor: gmailSyncing ? 'wait' : 'pointer' }}
+            >
+              {gmailSyncing ? <RefreshCw size={15} className="spin" /> : <Mail size={16} />}
+              <span
+                style={{
+                  position: 'absolute',
+                  top: 5,
+                  right: 6,
+                  width: 6,
+                  height: 6,
+                  borderRadius: '50%',
+                  background: gmailSyncing ? '#f59e0b' : (lastGmailSync?.error ? '#ef4444' : (gsUrl ? '#10b981' : '#64748b')),
+                  boxShadow: gsUrl && !gmailSyncing && !lastGmailSync?.error ? '0 0 6px #10b981' : 'none',
+                }}
+              />
+            </button>
+
+            <button
+              type="button"
+              className="sidebar-dock-btn"
+              onClick={onThemeToggle}
+              title={theme === 'dark' ? 'Theme: Dark (Click for Light Mode)' : 'Theme: Light (Click for Dark Mode)'}
+              aria-label="Toggle Theme Mode"
+              style={{ color: theme === 'dark' ? '#fbbf24' : '#6366f1' }}
+            >
+              {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+            </button>
+
+            {canPromptInstall && (
+              <button
+                type="button"
+                className="sidebar-dock-btn"
+                onClick={promptInstall}
+                title="Install Mobile App (PWA)"
+                aria-label="Install Mobile App"
+                style={{ color: '#60a5fa' }}
+              >
+                <Download size={16} />
+              </button>
+            )}
+          </div>
+
+          {/* Slim Session Controls Row */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+            {onLock && (
+              <button
+                type="button"
+                onClick={() => onLock()}
+                title="Lock App (Fingerprint / PIN)"
+                aria-label="Lock App"
+                style={{
+                  display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                  background: 'rgba(16,185,129,0.1)',
+                  border: '1px solid rgba(16,185,129,0.25)',
+                  borderRadius: '0.55rem',
+                  cursor: 'pointer',
+                  width: 34,
+                  height: 32,
+                  flexShrink: 0,
+                  color: '#34d399',
+                }}
+              >
+                <Lock size={14} />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onSignOut && onSignOut()}
+              title="Sign Out & Wipe Session Cache"
               style={{
-                display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.45rem',
-                padding: '0.5rem', borderRadius: '0.55rem', border: '1px solid rgba(59,130,246,0.32)',
-                background: 'rgba(59,130,246,0.1)', color: '#60a5fa',
-                fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer', marginTop: '2px',
+                display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.4rem',
+                background: 'rgba(239,68,68,0.08)',
+                border: '1px solid rgba(239,68,68,0.2)',
+                borderRadius: '0.55rem',
+                cursor: 'pointer',
+                padding: '0.35rem 0.5rem',
+                flex: 1,
+                minWidth: 0,
+                height: 32,
+                color: '#f87171',
+                fontSize: '0.73rem',
+                fontWeight: 700,
               }}
             >
-              <Download size={13} /> Install Mobile App (PWA)
+              <LogOut size={13} style={{ flexShrink: 0 }} />
+              <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                Sign Out{getCurrentUser()?.email ? ` (${getCurrentUser().email.split('@')[0]})` : ''}
+              </span>
             </button>
-          )}
+          </div>
         </div>
-      )}
-
-      {isCollapsed && (
-        <div style={{ padding: '0.6rem 0.5rem', borderTop: '1px solid var(--glass-border)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.45rem' }}>
+      ) : (
+        <div style={{ padding: '0.5rem 0.4rem 0.65rem', borderTop: '1px solid var(--glass-border)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.35rem', flexShrink: 0 }}>
+          <button type="button" className="btn-icon" onClick={handleExportCSV} title="Export Excel Report" style={{ color: '#10b981' }}>
+            <FileSpreadsheet size={16} />
+          </button>
+          <button type="button" className="btn-icon" onClick={() => csvRef.current?.click()} title="Import Leads CSV" style={{ color: '#38bdf8' }}>
+            <Upload size={15} />
+          </button>
           <button
             type="button"
             className="btn-icon"
@@ -342,68 +392,24 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onTh
             title={`Gmail Sync (${formatSyncAge()})`}
             style={{ color: gsUrl ? '#10b981' : 'var(--text-dim)', position: 'relative' }}
           >
-            {gmailSyncing ? <RefreshCw size={16} className="spin" /> : <Mail size={16} />}
+            {gmailSyncing ? <RefreshCw size={15} className="spin" /> : <Mail size={15} />}
             {gsUrl && !gmailSyncing && (
               <span style={{ position: 'absolute', top: 4, right: 4, width: 6, height: 6, borderRadius: '50%', background: '#10b981' }} />
             )}
           </button>
-          <button
-            type="button"
-            className="btn-icon"
-            onClick={onThemeToggle}
-            title={theme === 'dark' ? 'Switch to Light' : 'Switch to Dark'}
-            style={{ color: 'var(--text-dim)' }}
-          >
-            {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+          <button type="button" className="btn-icon" onClick={onThemeToggle} title={theme === 'dark' ? 'Switch to Light' : 'Switch to Dark'} style={{ color: theme === 'dark' ? '#fbbf24' : '#6366f1' }}>
+            {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+          </button>
+          {onLock && (
+            <button type="button" className="btn-icon" onClick={() => onLock()} title="Lock App" style={{ color: '#34d399' }}>
+              <Lock size={14} />
+            </button>
+          )}
+          <button type="button" className="btn-icon" onClick={() => onSignOut && onSignOut()} title="Sign Out" style={{ color: '#f87171' }}>
+            <LogOut size={14} />
           </button>
         </div>
       )}
-
-      {/* Lock & Logout buttons */}
-      <div style={{ padding: '0.5rem 0.85rem 0.85rem', borderTop: '1px solid var(--glass-border)', display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-        {onLock && (
-          <button
-            onClick={() => onLock()}
-            title="Lock App (Fingerprint / PIN)"
-            style={{
-              display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem',
-              background: 'rgba(16,185,129,0.1)',
-              border: '1px solid rgba(16,185,129,0.25)',
-              borderRadius: '0.65rem',
-              cursor: 'pointer',
-              padding: '0.45rem',
-              width: '100%',
-              color: '#34d399',
-              fontSize: '0.76rem',
-              fontWeight: 700,
-              transition: 'all 0.2s'
-            }}
-          >
-            <Lock size={14} />
-            {!collapsed && <span>Lock App</span>}
-          </button>
-        )}
-        <button
-          onClick={() => onSignOut && onSignOut()}
-          title="Sign Out & Wipe Session Cache"
-          style={{
-            display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem',
-            background: 'rgba(239,68,68,0.08)',
-            border: '1px solid rgba(239,68,68,0.2)',
-            borderRadius: '0.65rem',
-            cursor: 'pointer',
-            padding: '0.5rem',
-            width: '100%',
-            color: '#f87171',
-            fontSize: '0.78rem',
-            fontWeight: 700,
-            transition: 'all 0.2s'
-          }}
-        >
-          <LogOut size={14} />
-          {!collapsed && <span>Sign Out{getCurrentUser()?.email ? ` (${getCurrentUser().email.split('@')[0]})` : ''}</span>}
-        </button>
-      </div>
     </aside>
   );
 }

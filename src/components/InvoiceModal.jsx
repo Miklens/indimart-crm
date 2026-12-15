@@ -6,6 +6,7 @@ import { useEscapeClose } from '../hooks/useModalBackHistory';
 import { numberToWords, formatDate, getWhatsAppLink } from '../utils/dataConfig';
 import { resolveClientProductPrice, findCustomerProfile } from '../utils/customerPricing';
 import { getSalesTeamMembers, getSalesPersonColor } from '../utils/salesTeam';
+import SalesPersonPromptModal from './SalesPersonPromptModal';
 import { sanitizeSpreadsheetCell, safeOpenExternalUrl } from '../utils/security';
 import { downloadBlobFile, shareOrDownloadBlobFile } from '../utils/exportReports';
 
@@ -278,9 +279,16 @@ export default function InvoiceModal(props) {
     [customers, buyerContact, cust.contact, buyerName, cust.customerName, lead]
   );
   const [salesPerson, setSalesPerson] = useState(() => {
+    if (props.initialSalesPerson !== undefined) {
+      return String(props.initialSalesPerson || '').trim();
+    }
     const raw = activeVersion?.salesPerson ?? latest?.salesPerson ?? inv?.salesPerson ?? lead?.salesPerson ?? resolvedProfile?.salesPerson ?? c?.defaultSalesPerson ?? '';
     return String(raw || '').trim();
   });
+  const isViewingExisting = Boolean(!isDuplicate && (props.invoice || props.editInvoice || (leadObjProp && leadObjProp.invoiceNumber)));
+  const [salesStepConfirmed, setSalesStepConfirmed] = useState(() => (
+    isViewingExisting || props.initialSalesPerson !== undefined
+  ));
   const [quickPickName, setQuickPickName] = useState('');
   const [compVat, setCompVat] = useState(() => activeVersion?.companyVat || latest?.companyVat || c.vat || '');
   const [compCst, setCompCst] = useState(() => activeVersion?.companyCst || latest?.companyCst || c.cst || '');
@@ -1132,6 +1140,23 @@ export default function InvoiceModal(props) {
       </div>
     </div>
   );
+
+  if (!salesStepConfirmed) {
+    return (
+      <SalesPersonPromptModal
+        lead={lead}
+        customerName={buyerName || cust.customerName || ''}
+        customerContact={buyerContact || cust.contact || ''}
+        initialSalesPerson={salesPerson}
+        subtitle={isDuplicate ? `Duplicate from ${duplicateFrom?.invoiceNumber || invNo}` : 'New Invoice'}
+        onConfirm={(chosenRep) => {
+          setSalesPerson(chosenRep || '');
+          setSalesStepConfirmed(true);
+        }}
+        onClose={onClose}
+      />
+    );
+  }
 
   return (
     <div className="modal-overlay" onClick={e => e.target === e.currentTarget && onClose()}>

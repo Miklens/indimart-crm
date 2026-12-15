@@ -7,6 +7,7 @@ import { safeOpenExternalUrl } from '../utils/security';
 import { getSalesTeamMembers, getSalesPersonColor } from '../utils/salesTeam';
 const InvoiceModal = lazy(() => import('./InvoiceModal'));
 import ProductPicker from './ProductPicker';
+import SalesPersonPromptModal from './SalesPersonPromptModal';
 import LeadModal from './LeadModal';
 import ClientPricingCard from './ClientPricingCard';
 import CustomerNotepadCard from './CustomerNotepadCard';
@@ -20,6 +21,8 @@ export default function LeadDetails({ leadId, onBack, onEdit }) {
   const { openCustomer360 } = useAppUI() || {};
   const [showInvoice, setShowInvoice] = useState(false);
   const [viewInvoice, setViewInvoice] = useState(null);
+  const [salesPromptOpen, setSalesPromptOpen] = useState(false);
+  const [pendingInvoiceRep, setPendingInvoiceRep] = useState(undefined);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [invoiceItems, setInvoiceItems] = useState(null);
   const [localEditOpen, setLocalEditOpen] = useState(false);
@@ -27,6 +30,12 @@ export default function LeadDetails({ leadId, onBack, onEdit }) {
   const currentSimpleStatus = lead ? DATA_CONFIG.getSimpleStatusLabel(lead.status) : 'New Enquiry';
 
   const handleGenerateInvoice = () => {
+    setSalesPromptOpen(true);
+  };
+
+  const handleSalesPromptConfirm = (chosenRep) => {
+    setPendingInvoiceRep(chosenRep);
+    setSalesPromptOpen(false);
     const realItems = (lead?.productList || []).filter(it => it.name?.trim());
     if (realItems.length > 1) { setPickerOpen(true); }
     else { setInvoiceItems(null); setShowInvoice(true); }
@@ -366,9 +375,29 @@ export default function LeadDetails({ leadId, onBack, onEdit }) {
         </div>
       </div>
 
-      {pickerOpen && <ProductPicker lead={lead} onConfirm={(items) => { setInvoiceItems(items); setPickerOpen(false); setShowInvoice(true); }} onClose={() => setPickerOpen(false)} />}
+      {salesPromptOpen && (
+        <SalesPersonPromptModal
+          lead={lead}
+          onConfirm={handleSalesPromptConfirm}
+          onClose={() => { setSalesPromptOpen(false); setPendingInvoiceRep(undefined); }}
+        />
+      )}
+      {pickerOpen && (
+        <ProductPicker
+          lead={lead}
+          onConfirm={(items) => { setInvoiceItems(items); setPickerOpen(false); setShowInvoice(true); }}
+          onClose={() => { setPickerOpen(false); setPendingInvoiceRep(undefined); }}
+        />
+      )}
       <Suspense fallback={null}>
-        {showInvoice && <InvoiceModal leadId={leadId} initialItems={invoiceItems} onClose={() => { setShowInvoice(false); setInvoiceItems(null); }} />}
+        {showInvoice && (
+          <InvoiceModal
+            leadId={leadId}
+            initialItems={invoiceItems}
+            initialSalesPerson={pendingInvoiceRep}
+            onClose={() => { setShowInvoice(false); setInvoiceItems(null); setPendingInvoiceRep(undefined); }}
+          />
+        )}
         {viewInvoice && <InvoiceModal invoice={invoiceHistory.find(i => i.invoiceNumber === viewInvoice.invoiceNumber) || viewInvoice} onClose={() => setViewInvoice(null)} />}
       </Suspense>
       {localEditOpen && <LeadModal leadId={leadId} onClose={() => setLocalEditOpen(false)} />}

@@ -10,6 +10,7 @@ import { useModalBackHistory, useEscapeClose } from '../hooks/useModalBackHistor
 import LeadModal from '../components/LeadModal';
 import LeadDetails from '../components/LeadDetails';
 import ProductPicker from '../components/ProductPicker';
+import SalesPersonPromptModal from '../components/SalesPersonPromptModal';
 const InvoiceModal = lazy(() => import('../components/InvoiceModal'));
 import LeadRepairModal from '../components/LeadRepairModal';
 
@@ -28,6 +29,8 @@ export default function Leads() {
   const STATUS_OPTIONS = DATA_CONFIG.getSimpleStatusOptions();
   const [detailsLeadId, setDetailsLeadId] = useState(null);
   const activeDetailsLeadId = detailsLeadId || pendingLeadId;
+  const [salesPromptLead, setSalesPromptLead] = useState(null);
+  const [pendingInvoiceRep, setPendingInvoiceRep] = useState(undefined);
   const [pickerLead, setPickerLead] = useState(null);
   const [invoiceLead, setInvoiceLead] = useState(null);
   const [invoiceItems, setInvoiceItems] = useState(null);
@@ -37,7 +40,7 @@ export default function Leads() {
   const csvRef = useRef(null);
 
   const restoreModalHistory = useModalBackHistory(
-    Boolean(pickerLead || invoiceLead || showModal || activeDetailsLeadId || quickAddProduct || linkProductContext)
+    Boolean(salesPromptLead || pickerLead || invoiceLead || showModal || activeDetailsLeadId || quickAddProduct || linkProductContext)
   );
 
   // ── System Back Button / Gesture Navigation Listener ──
@@ -45,18 +48,23 @@ export default function Leads() {
     const handleBack = (e) => {
       if (quickAddProduct) {
         setQuickAddProduct(null);
-        if (linkProductContext || pickerLead || invoiceLead || showModal || activeDetailsLeadId) restoreModalHistory();
+        if (linkProductContext || salesPromptLead || pickerLead || invoiceLead || showModal || activeDetailsLeadId) restoreModalHistory();
         e.preventDefault();
       } else if (linkProductContext) {
         setLinkProductContext(null);
-        if (pickerLead || invoiceLead || showModal || activeDetailsLeadId) restoreModalHistory();
+        if (salesPromptLead || pickerLead || invoiceLead || showModal || activeDetailsLeadId) restoreModalHistory();
         e.preventDefault();
       } else if (pickerLead) {
         setPickerLead(null);
+        if (activeDetailsLeadId || showModal || invoiceLead || salesPromptLead) restoreModalHistory();
+        e.preventDefault();
+      } else if (salesPromptLead) {
+        setSalesPromptLead(null);
         if (activeDetailsLeadId || showModal || invoiceLead) restoreModalHistory();
         e.preventDefault();
       } else if (invoiceLead) {
         setInvoiceLead(null);
+        setPendingInvoiceRep(undefined);
         if (activeDetailsLeadId || showModal) restoreModalHistory();
         e.preventDefault();
       } else if (showModal) {
@@ -71,7 +79,7 @@ export default function Leads() {
     };
     window.addEventListener('app:system-back', handleBack);
     return () => window.removeEventListener('app:system-back', handleBack);
-  }, [activeDetailsLeadId, clearPendingLeadId, showModal, invoiceLead, pickerLead, quickAddProduct, linkProductContext, restoreModalHistory]);
+  }, [activeDetailsLeadId, clearPendingLeadId, showModal, invoiceLead, salesPromptLead, pickerLead, quickAddProduct, linkProductContext, restoreModalHistory]);
 
   const getAvatarColor = (name) => {
     const colors = [
@@ -143,7 +151,16 @@ export default function Leads() {
   const openEdit = (id) => { setModalLeadId(id); setShowModal(true); };
 
   const handleInvoiceClick = (lead) => {
-    setPickerLead(lead);
+    setSalesPromptLead(lead);
+  };
+
+  const handleSalesPromptConfirm = (chosenRep) => {
+    const targetLead = salesPromptLead;
+    setPendingInvoiceRep(chosenRep);
+    setSalesPromptLead(null);
+    if (targetLead) {
+      setPickerLead(targetLead);
+    }
   };
 
   const handlePickerConfirm = (items) => {
@@ -931,12 +948,24 @@ export default function Leads() {
       {showModal && (
         <LeadModal leadId={modalLeadId} onClose={() => setShowModal(false)} />
       )}
+      {salesPromptLead && (
+        <SalesPersonPromptModal
+          lead={salesPromptLead}
+          onConfirm={handleSalesPromptConfirm}
+          onClose={() => { setSalesPromptLead(null); setPendingInvoiceRep(undefined); }}
+        />
+      )}
       {pickerLead && (
-        <ProductPicker lead={pickerLead} onClose={() => setPickerLead(null)} onConfirm={handlePickerConfirm} />
+        <ProductPicker lead={pickerLead} onClose={() => { setPickerLead(null); setPendingInvoiceRep(undefined); }} onConfirm={handlePickerConfirm} />
       )}
       {invoiceLead && (
         <Suspense fallback={null}>
-          <InvoiceModal lead={invoiceLead} initialProducts={invoiceItems} onClose={() => { setInvoiceLead(null); setInvoiceItems(null); }} />
+          <InvoiceModal
+            lead={invoiceLead}
+            initialProducts={invoiceItems}
+            initialSalesPerson={pendingInvoiceRep}
+            onClose={() => { setInvoiceLead(null); setInvoiceItems(null); setPendingInvoiceRep(undefined); }}
+          />
         </Suspense>
       )}
       {quickAddProduct && (

@@ -1225,12 +1225,40 @@ tr:hover td { background: var(--row-hover); }
 }
 
 /* ═══════════════════════════════════════════════════════
-   SCROLLBARS
+   SCROLLBARS & SIDEBAR NAVIGATION
 ═══════════════════════════════════════════════════════ */
 ::-webkit-scrollbar { width: 5px; height: 5px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: var(--glass-border-strong); border-radius: 999px; }
 ::-webkit-scrollbar-thumb:hover { background: var(--primary); }
+
+.sidebar-nav {
+  scrollbar-width: thin;
+  scrollbar-color: var(--glass-border-strong) transparent;
+}
+.sidebar-dock-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  flex: 1 1 0;
+  min-width: 32px;
+  height: 34px;
+  border-radius: 0.55rem;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  transition: all 0.18s var(--ease-spring);
+}
+.sidebar-dock-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-main);
+  transform: translateY(-1px);
+}
+.sidebar-dock-btn:active {
+  transform: scale(0.94);
+}
 
 /* ═══════════════════════════════════════════════════════
    MICRO-ANIMATIONS

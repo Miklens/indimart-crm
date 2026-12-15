@@ -267,10 +267,12 @@ export function auditLeadIntegrity({
   const leadMap = new Map(leads.map(l => [l.id, l]));
 
   // Map every invoice cleanly to its TRUE owner lead via getLeadForInvoice
+  const invoiceByNumber = new Map();
   const invoiceOwnerMap = new Map();
   const verifiedInvoicesByLeadId = new Map();
 
   for (const inv of invoiceHistory) {
+    invoiceByNumber.set(inv.invoiceNumber, inv);
     const owner = getLeadForInvoice(inv, leads);
     invoiceOwnerMap.set(inv.invoiceNumber, owner || null);
     if (owner?.id) {
@@ -355,15 +357,29 @@ export function auditLeadIntegrity({
           foreignRateEntries.push(pp);
           continue;
         }
+        // Also catch rates leaked from unlinked foreign invoices whose phone disagrees with this lead
+        const invObj = invoiceByNumber.get(invRef);
+        if (!owner && invObj) {
+          const leadPhone = isValidContactPhone(lead.contact) ? normalizeContact(lead.contact) : '';
+          const invPhone = isValidContactPhone(invObj.customerContact || invObj.contact)
+            ? normalizeContact(invObj.customerContact || invObj.contact)
+            : '';
+          if (leadPhone && invPhone && leadPhone !== invPhone) {
+            foreignRateEntries.push(pp);
+            continue;
+          }
+        }
       }
       nonForeignRawPrices.push(pp);
     }
 
     let cleanedPrices = mergeProductPrices([], nonForeignRawPrices);
-    for (const inv of verifiedInvs) {
-      const entries = buildProductPriceEntriesFromInvoice(inv, inv.invoiceDate);
-      if (entries.length) {
-        cleanedPrices = mergeProductPrices(cleanedPrices, entries);
+    if (rawPrices.length > 0) {
+      for (const inv of verifiedInvs) {
+        const entries = buildProductPriceEntriesFromInvoice(inv);
+        if (entries.length) {
+          cleanedPrices = mergeProductPrices(cleanedPrices, entries);
+        }
       }
     }
 
@@ -421,10 +437,10 @@ export function auditLeadIntegrity({
           leadPatch.productList = latestMeta.items.map(it => ({
             name: it.name || '',
             qty: parseFloat(it.qty) || 1,
-            price: parseFloat(it.rate) || 0,
+            price: parseFloat(it.price ?? it.rate) || 0,
             gst: String(it.gst ?? '5'),
             hsn: it.hsn || '',
-            per: it.per || 'Pcs',
+            per: it.unit || it.per || 'Ltr',
           }));
         }
         reasons.push(`Repaired overwritten product "${lead.product}" -> "${summaryProd}" (from verified ${latestInv.invoiceNumber})`);
@@ -533,7 +549,7 @@ export function auditLeadIntegrity({
       const matches = (custPhone && invPhone && custPhone === invPhone) ||
         (!custPhone && !invPhone && custNameLow && invNameLow && custNameLow === invNameLow);
       if (matches) {
-        rebuilt = mergeProductPrices(rebuilt, buildProductPriceEntriesFromInvoice(inv, inv.invoiceDate));
+        rebuilt = mergeProductPrices(rebuilt, buildProductPriceEntriesFromInvoice(inv));
       }
     }
 
@@ -639,7 +655,12 @@ export function buildRepairPlan(selectedIds, auditResult, { leads = [], invoiceH
     if (p.type === 'invoice') {
       const inv = invMap.get(p.invoiceNumber);
       if (inv) {
-        inv.leadId = p.nextLeadId || '';
+        const nextId = p.nextLeadId || '';
+        inv.leadId = nextId;
+        if (Array.isArray(inv.versions)) {
+          inv.versions = inv.versions.map(v => (v ? { ...v, leadId: nextId } : v));
+        }
+        inv.updatedAt = new Date().toISOString();
         invMap.set(p.invoiceNumber, inv);
         touchedInvoiceNums.add(p.invoiceNumber);
       }

@@ -213,4 +213,57 @@ describe('leadIntegrityRepair & merge prevention', () => {
     const audit = auditLeadIntegrity({ leads, invoiceHistory, customers: [] });
     expect(audit.issues).toHaveLength(0);
   });
+
+  it('clears and updates leadId inside all invoice versions so repaired cross-links do not revert', () => {
+    const leads = [
+      { id: 'IM433', customerName: 'Vrik Pharma Private Limited', contact: '9888877777' },
+      { id: 'IM448', customerName: 'Saket Reddy Store', contact: '9900891333' },
+      { id: 'IM424', customerName: 'Ayyappa deals', contact: '9111122222' },
+    ];
+    const invoiceHistory = [
+      {
+        invoiceNumber: 'PI/26-27/IN144',
+        leadId: 'IM433',
+        customerName: 'Sri Harihara Industries',
+        customerContact: '9341226669',
+        createdAt: '2026-12-01T10:00:00Z',
+        versions: [
+          { invoiceNumber: 'PI/26-27/IN144', version: 1, leadId: 'IM433', customerName: 'Sri Harihara Industries', customerContact: '9341226669' },
+        ],
+      },
+      {
+        invoiceNumber: 'PI/26-27/IN141',
+        leadId: 'IM424',
+        customerName: 'Thammareddy Saket Reddy Store',
+        customerContact: '9900891333',
+        createdAt: '2026-12-02T10:00:00Z',
+        versions: [
+          { invoiceNumber: 'PI/26-27/IN141', version: 1, leadId: 'IM424', customerName: 'Thammareddy Saket Reddy Store', customerContact: '9900891333' },
+          { invoiceNumber: 'PI/26-27/IN141', version: 2, leadId: 'IM424', customerName: 'Thammareddy Saket Reddy Store', customerContact: '9900891333' },
+        ],
+      },
+    ];
+
+    const audit = auditLeadIntegrity({ leads, invoiceHistory, customers: [] });
+    expect(audit.issues.map(i => i.id)).toEqual([
+      'inv-link-PI/26-27/IN144',
+      'inv-link-PI/26-27/IN141',
+    ]);
+
+    const plan = buildRepairPlan(audit.issues.map(i => i.id), audit, { leads, invoiceHistory });
+    const repaired144 = plan.invoiceUpdates.find(i => i.invoiceNumber === 'PI/26-27/IN144');
+    const repaired141 = plan.invoiceUpdates.find(i => i.invoiceNumber === 'PI/26-27/IN141');
+
+    expect(repaired144.leadId).toBe('');
+    expect(repaired144.versions.every(v => v.leadId === '')).toBe(true);
+    expect(repaired141.leadId).toBe('IM448');
+    expect(repaired141.versions.every(v => v.leadId === 'IM448')).toBe(true);
+
+    const postAudit = auditLeadIntegrity({
+      leads,
+      invoiceHistory: [repaired144, repaired141],
+      customers: [],
+    });
+    expect(postAudit.issues).toHaveLength(0);
+  });
 });

@@ -135,12 +135,19 @@ export function sanitizeInvoiceNumbers(history) {
         versions: [versionEntry],
       };
     } else {
-      const fixedVersions = rawVersions.map((v, idx) => ({
-        ...v,
-        invoiceNumber: fixedNum,
-        version: v.version || idx + 1,
-        items: parseItems(v.items)
-      }));
+      const fixedVersions = rawVersions.map((v, idx) => {
+        const isLast = idx === rawVersions.length - 1;
+        // If root inv.leadId was explicitly cleared ("") or updated away from an old stale version leadId,
+        // keep versions synced with root instead of letting stale version.leadId resurrect a cross-link.
+        const resolvedVerLeadId = (isLast && inv.leadId !== undefined) ? inv.leadId : v.leadId;
+        return {
+          ...v,
+          ...(resolvedVerLeadId !== undefined ? { leadId: resolvedVerLeadId } : {}),
+          invoiceNumber: fixedNum,
+          version: v.version || idx + 1,
+          items: parseItems(v.items),
+        };
+      });
       const latest = fixedVersions[fixedVersions.length - 1];
       // IMPORTANT: Use ?? (nullish coalescing) instead of || for all fields.
       // The || operator treats empty strings as falsy, so if the user CLEARS a field
@@ -153,7 +160,7 @@ export function sanitizeInvoiceNumbers(history) {
         customerGst: latest.customerGst ?? inv.customerGst ?? '',
         customerCity: latest.customerCity ?? inv.customerCity ?? '',
         customerState: latest.customerState ?? inv.customerState ?? '',
-        leadId: latest.leadId ?? inv.leadId ?? '',
+        leadId: (inv.leadId !== undefined ? inv.leadId : latest.leadId) ?? '',
         consigneeName: latest.consigneeName ?? inv.consigneeName ?? '',
         consigneeAddr: latest.consigneeAddr ?? inv.consigneeAddr ?? '',
         consigneeState: latest.consigneeState ?? inv.consigneeState ?? '',
@@ -747,17 +754,20 @@ export function AppProvider({ children, authUser }) {
 
     if (normalizedUpdates.customerName !== undefined || normalizedUpdates.contact !== undefined) {
       const curInv = invoiceHistoryRef.current;
-      if (curInv.some(inv => inv.leadId === id)) {
-        const changedInv = [];
-        const nextInv = curInv.map(inv => {
-          if (inv.leadId !== id) return inv;
-          const patch = {};
-          if (normalizedUpdates.customerName !== undefined) patch.customerName = normalizedUpdates.customerName;
-          if (normalizedUpdates.contact !== undefined) patch.customerContact = normalizeContact(normalizedUpdates.contact);
-          const updatedInv = { ...inv, ...patch };
-          changedInv.push(updatedInv);
-          return updatedInv;
-        });
+      const changedInv = [];
+      const nextInv = curInv.map(inv => {
+        if (getLeadForInvoice(inv, nextLeads)?.id !== id) return inv;
+        const patch = {};
+        if (normalizedUpdates.customerName !== undefined) patch.customerName = normalizedUpdates.customerName;
+        if (normalizedUpdates.contact !== undefined) patch.customerContact = normalizeContact(normalizedUpdates.contact);
+        const versions = Array.isArray(inv.versions)
+          ? inv.versions.map((v, idx) => (idx === inv.versions.length - 1 ? { ...v, ...patch } : v))
+          : inv.versions;
+        const updatedInv = { ...inv, ...patch, versions };
+        changedInv.push(updatedInv);
+        return updatedInv;
+      });
+      if (changedInv.length > 0) {
         invoiceHistoryRef.current = nextInv;
         setInvoiceHistory(nextInv);
         persist('indimart_invoice_history', nextInv);
@@ -1496,8 +1506,12 @@ export function AppProvider({ children, authUser }) {
     let upserted = null;
     const updated = invoiceHistoryRef.current.map(inv => {
       if (inv.invoiceNumber !== invoiceNumber) return inv;
-      const versions = [...(inv.versions || [])];
-      if (versions.length > 0) versions[versions.length - 1] = { ...versions[versions.length - 1], [field]: value };
+      let versions = [...(inv.versions || [])];
+      if (field === 'leadId' || field === 'salesPerson') {
+        versions = versions.map(v => (v ? { ...v, [field]: value } : v));
+      } else if (versions.length > 0) {
+        versions[versions.length - 1] = { ...versions[versions.length - 1], [field]: value };
+      }
       upserted = { ...inv, [field]: value, versions };
       return upserted;
     });
@@ -2094,15 +2108,23 @@ export function AppProvider({ children, authUser }) {
       if (leadUpdates.length > 0) {
         await fsBatchUpdateLeads(
           leadUpdates
-            .filter(l => l && l.id)
-            .map(l => ({ id: l.id, data: l }))
+            .filter(l => l && (l._fsId || l.id))
+            .map(l => ({ id: l._fsId || l.id, data: { ...l, id: l.id || l._fsId } }))
         );
       }
       if (invoiceUpdates.length > 0) {
         await fsBatchSetInvoices(invoiceUpdates);
       }
       if (customerUpdates.length > 0) {
-        await Promise.all(customerUpdates.map(c => fsSetCustomer(c)));
+        await Promise.all(
+          customerUpdates
+            .filter(c => c && (c.id || c._fsId || c.customerName || c.name))
+            .map(c => fsSetCustomer({
+              ...c,
+              id: c.id || c._fsId,
+              customerName: c.customerName || c.name || 'Customer',
+            }))
+        );
       }
       for (const rawSplit of splitNewLeads) {
         const minNum = Math.max(nextLeadNumRef.current || 1, 1);

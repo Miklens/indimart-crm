@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
   TrendingUp, Package, FileText, Users, Sparkles, Search, Download,
-  Calendar, ArrowUpDown, LayoutGrid, List, Repeat, AlertCircle, MapPin,
+  Calendar, ArrowUpDown, LayoutGrid, List, Repeat, AlertCircle, MapPin, Plus, Layers,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { getLocalYmd } from '../utils/dataConfig';
@@ -17,7 +17,7 @@ const STAGE_META = {
 };
 
 export default function ProductDemand() {
-  const { leads, invoiceHistory, products, showBanner } = useApp();
+  const { leads, invoiceHistory, products, addProduct, showBanner } = useApp();
 
   const [activeMode, setActiveMode] = useState('products'); // 'products' | 'categories'
   const [stageFilter, setStageFilter] = useState('all'); // 'all' | 'sales' | 'quotes' | 'leads_only' | 'repeat'
@@ -88,9 +88,12 @@ export default function ProductDemand() {
       if (stageFilter === 'repeat' && !(item.repeatBuyers > 0 || item.salesOrders >= 2)) return false;
       if (activeMode === 'products' && categoryFilter !== 'all' && item.category !== categoryFilter) return false;
       if (!q) return true;
+      const inAliases = Array.isArray(item.aliasesMerged)
+        && item.aliasesMerged.some(a => a.toLowerCase().includes(q));
       return (
         String(item.name || '').toLowerCase().includes(q)
         || String(item.category || '').toLowerCase().includes(q)
+        || inAliases
       );
     });
 
@@ -269,7 +272,7 @@ export default function ProductDemand() {
             </div>
             <span className="kpi-value" style={{ color: '#38bdf8' }}>{summary.totalLeadEnquiries.toLocaleString('en-IN')}</span>
             <div className="kpi-trend">
-              <span>Across {summary.totalProducts} distinct products</span>
+              <span>Across {summary.totalProducts} canonical products{summary.unifiedVariantsCount > 0 ? ` (${summary.unifiedVariantsCount} variants unified)` : ''}</span>
             </div>
           </div>
 
@@ -423,7 +426,17 @@ export default function ProductDemand() {
                       <td>
                         <div style={{ fontWeight: 700, color: 'var(--text-main)' }}>{item.name}</div>
                         {activeMode === 'products' && (
-                          <div style={{ fontSize: '0.7rem', color: 'var(--text-dim)' }}>{item.category}</div>
+                          <div style={{ fontSize: '0.7rem', color: 'var(--text-dim)', display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                            <span>{item.category}</span>
+                            {item.variantCount > 0 && (
+                              <span
+                                style={{ color: '#38bdf8', fontWeight: 700 }}
+                                title={`Merged names: ${item.aliasesMerged.join(', ')}`}
+                              >
+                                · +{item.variantCount} variant{item.variantCount > 1 ? 's' : ''}
+                              </span>
+                            )}
+                          </div>
                         )}
                       </td>
                       <td>
@@ -500,8 +513,67 @@ export default function ProductDemand() {
                         {item.name}
                       </h3>
                       {activeMode === 'products' && (
-                        <div style={{ fontSize: '0.7rem', color: 'var(--text-dim)', marginTop: 2 }}>
-                          {item.category}{item.catalogPrice > 0 ? ` · Std: ₹${item.catalogPrice}/${item.unit}` : ''}
+                        <div style={{ fontSize: '0.7rem', color: 'var(--text-dim)', marginTop: 2, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <span>
+                            {item.category}{item.catalogPrice > 0 ? ` · Std: ₹${item.catalogPrice}/${item.unit}` : ''}
+                          </span>
+                          {!item.catalogLinked && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const avgUnitPrice = item.soldQty > 0 && item.salesRevenue > 0
+                                  ? Math.round(item.salesRevenue / item.soldQty)
+                                  : 0;
+                                addProduct({
+                                  name: item.name,
+                                  category: item.category !== 'Other / Unlinked' ? item.category : '',
+                                  price: avgUnitPrice,
+                                  gst: '5',
+                                  hsn: '',
+                                  aliases: item.aliasesMerged || [],
+                                });
+                                showBanner(`✅ "${item.name}" added to Catalog${item.aliasesMerged?.length ? ` with ${item.aliasesMerged.length} alias(es)` : ''}!`, 'success');
+                              }}
+                              style={{
+                                fontSize: '0.62rem',
+                                fontWeight: 700,
+                                padding: '1px 6px',
+                                borderRadius: 999,
+                                border: '1px solid rgba(16,185,129,0.35)',
+                                background: 'rgba(16,185,129,0.1)',
+                                color: '#10b981',
+                                cursor: 'pointer',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 2,
+                              }}
+                              title="Save this canonical product & merged aliases to your Product Catalog"
+                            >
+                              <Plus size={9} /> Add to Catalog
+                            </button>
+                          )}
+                        </div>
+                      )}
+                      {activeMode === 'products' && item.variantCount > 0 && (
+                        <div
+                          style={{
+                            marginTop: 4,
+                            fontSize: '0.66rem',
+                            color: '#38bdf8',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 4,
+                            flexWrap: 'wrap',
+                          }}
+                          title={`Unified variants: ${item.aliasesMerged.join(', ')}`}
+                        >
+                          <Layers size={10} />
+                          <span style={{ fontWeight: 700 }}>
+                            {item.variantCount} variant{item.variantCount > 1 ? 's' : ''} merged:
+                          </span>
+                          <span style={{ color: 'var(--text-dim)', overflowWrap: 'anywhere' }}>
+                            {item.aliasesMerged.slice(0, 2).join(', ')}{item.aliasesMerged.length > 2 ? ` +${item.aliasesMerged.length - 2} more` : ''}
+                          </span>
                         </div>
                       )}
                     </div>

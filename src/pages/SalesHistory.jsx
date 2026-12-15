@@ -4,15 +4,20 @@ import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
 import { normalizeContact, isValidContactPhone, isConfirmedOrderInvoice, normalizeDeliveryStatus, getTelLink, getLocalYmd } from '../utils/dataConfig';
 import { getSalesTeamMembers, getSalesPersonColor, getInvoiceSalesPerson } from '../utils/salesTeam';
+import { createProductResolver } from '../utils/productIntelligence';
 
 const nowTimestamp = () => Date.now();
 
 export default function SalesHistory() {
-  const { invoiceHistory, leads, customers: customerProfiles, companySettings, addLead, showBanner } = useApp();
+  const { invoiceHistory, leads, customers: customerProfiles, products, companySettings, addLead, showBanner } = useApp();
   const { openCustomer360, openInvoice } = useAppUI() || {};
   const [search, setSearch] = useState('');
   const [salesPersonFilter, setSalesPersonFilter] = useState('all');
   const [visibleCount, setVisibleCount] = useState(50);
+  const productResolver = useMemo(
+    () => createProductResolver({ products, leads, invoiceHistory }),
+    [products, leads, invoiceHistory]
+  );
   const teamMembers = useMemo(
     () => getSalesTeamMembers(companySettings, invoiceHistory, leads, customerProfiles),
     [companySettings, invoiceHistory, leads, customerProfiles]
@@ -93,9 +98,9 @@ export default function SalesHistory() {
     const s = search.toLowerCase();
     const nameMatch = c.name.toLowerCase().includes(s);
     const contactMatch = c.contact.includes(s);
-    const productMatch = c.invoices.some(inv => 
-      (inv.latest?.items || []).some(item => 
-        item.name?.toLowerCase().includes(s)
+    const productMatch = c.invoices.some(inv =>
+      (inv.latest?.items || []).some(item =>
+        productResolver.matchesQuery(item?.name, s, item?.linkedProduct)
       )
     );
     const invoiceMatch = c.invoices.some(inv => inv.invoiceNumber.toLowerCase().includes(s));

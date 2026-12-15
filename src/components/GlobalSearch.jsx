@@ -1,14 +1,16 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
-import { Search, X, Users, FileText, User, ChevronRight } from 'lucide-react';
+import { Search, X, Users, FileText, User, Package, ChevronRight } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
 import { DATA_CONFIG } from '../utils/dataConfig';
 import { buildCustomerDirectory } from '../utils/customerProfiles';
+import { createProductResolver, normalizeCatalogAliases } from '../utils/productIntelligence';
 
 const RESULT_TYPES = {
+  customer: { icon: User,     color: '#10b981', label: 'Customer' },
+  product:  { icon: Package,  color: '#f59e0b', label: 'Product' },
   lead:     { icon: Users,    color: '#3b82f6', label: 'Lead' },
   invoice:  { icon: FileText, color: '#8b5cf6', label: 'Invoice' },
-  customer: { icon: User,     color: '#10b981', label: 'Customer' },
 };
 
 function highlight(text, query) {
@@ -27,7 +29,7 @@ function highlight(text, query) {
 }
 
 export default function GlobalSearch({ onClose, onOpenCustomer360 }) {
-  const { leads, customers, customerNotes, invoiceHistory } = useApp();
+  const { leads, customers, customerNotes, invoiceHistory, products, setCurrentSection } = useApp();
   const { openLead, openInvoice } = useAppUI();
   const [query, setQuery] = useState('');
   const [cursor, setCursor] = useState(0);
@@ -35,6 +37,11 @@ export default function GlobalSearch({ onClose, onOpenCustomer360 }) {
   const listRef = useRef(null);
 
   useEffect(() => { inputRef.current?.focus(); }, []);
+
+  const productResolver = useMemo(
+    () => createProductResolver({ products, leads, invoiceHistory }),
+    [products, leads, invoiceHistory]
+  );
 
   const directory = useMemo(
     () => buildCustomerDirectory({ leads, invoiceHistory, customers, customerNotes }),
@@ -47,7 +54,27 @@ export default function GlobalSearch({ onClose, onOpenCustomer360 }) {
 
     const out = [];
 
-    // Unified normalized customers (across customers, leads, invoices & customer notes)
+    // Catalog Products (matching name, alias, category, HSN, or typo-tolerant query)
+    (products || []).forEach(p => {
+      if (!p?.name) return;
+      const aliases = normalizeCatalogAliases(p.aliases);
+      if (
+        productResolver.matchesQuery(p.name, q)
+        || String(p.category || '').toLowerCase().includes(q)
+        || String(p.hsn || '').toLowerCase().includes(q)
+        || aliases.some(a => a.toLowerCase().includes(q))
+      ) {
+        out.push({
+          type: 'product',
+          id: `prod:${p.id || p.name}`,
+          title: p.name,
+          sub: `${p.category || 'Catalog'} · ₹${(p.price || 0).toLocaleString()} · GST ${p.gst || '5'}%${aliases.length ? ` · Aliases: ${aliases.slice(0, 2).join(', ')}` : ''}`,
+          data: p,
+        });
+      }
+    });
+
+    // Unified normalized customers (across customers, leads, invoices, saved rates & customer notes)
     directory.forEach(c => {
       const hasNoteMatch = (customerNotes || []).some(n =>
         n &&
@@ -58,13 +85,20 @@ export default function GlobalSearch({ onClose, onOpenCustomer360 }) {
           String(n.productName || '').toLowerCase().includes(q)
         )
       );
+      const hasPurchasedProductMatch =
+        (c.productPrices || []).some(pp => productResolver.matchesQuery(pp?.productName, q)) ||
+        (c.invoices || []).some(inv => {
+          const lat = inv?.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
+          return (lat?.items || []).some(it => productResolver.matchesQuery(it?.name, q, it?.linkedProduct));
+        });
       if (
         c.name?.toLowerCase().includes(q) ||
         (c.contact || '').includes(q) ||
         c.city?.toLowerCase().includes(q) ||
         c.gst?.toLowerCase().includes(q) ||
         c.email?.toLowerCase().includes(q) ||
-        hasNoteMatch
+        hasNoteMatch ||
+        hasPurchasedProductMatch
       ) {
         const parts = [
           c.city || 'Unknown city',
@@ -83,15 +117,18 @@ export default function GlobalSearch({ onClose, onOpenCustomer360 }) {
       }
     });
 
-    // Leads
+    // Leads (including canonical / variant product matches)
     leads.forEach(l => {
+      const productMatched = productResolver.matchesQuery(l.product, q, l.linkedProduct)
+        || (l.productList || []).some(it => productResolver.matchesQuery(it?.name, q, it?.linkedProduct));
       if (
         l.customerName?.toLowerCase().includes(q) ||
         (l.contact || '').includes(q) ||
         l.product?.toLowerCase().includes(q) ||
         l.city?.toLowerCase().includes(q) ||
         l.id?.toLowerCase().includes(q) ||
-        l.status?.toLowerCase().includes(q)
+        l.status?.toLowerCase().includes(q) ||
+        productMatched
       ) {
         out.push({
           type: 'lead',
@@ -104,13 +141,15 @@ export default function GlobalSearch({ onClose, onOpenCustomer360 }) {
       }
     });
 
-    // Invoices
+    // Invoices (including line items via variant/alias resolution)
     invoiceHistory.forEach(inv => {
       const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
+      const itemMatched = (latest.items || []).some(it => productResolver.matchesQuery(it?.name, q, it?.linkedProduct));
       if (
         inv.invoiceNumber?.toLowerCase().includes(q) ||
         inv.customerName?.toLowerCase().includes(q) ||
-        (inv.customerContact || '').includes(q)
+        (inv.customerContact || '').includes(q) ||
+        itemMatched
       ) {
         out.push({
           type: 'invoice',
@@ -122,8 +161,8 @@ export default function GlobalSearch({ onClose, onOpenCustomer360 }) {
       }
     });
 
-    return out.slice(0, 12);
-  }, [query, directory, leads, invoiceHistory, customerNotes]);
+    return out.slice(0, 14);
+  }, [query, directory, leads, invoiceHistory, customerNotes, products, productResolver]);
 
   const handleKeyDown = (e) => {
     if (e.key === 'ArrowDown') { e.preventDefault(); setCursor(c => items.length ? Math.min(c + 1, items.length - 1) : 0); }
@@ -135,6 +174,9 @@ export default function GlobalSearch({ onClose, onOpenCustomer360 }) {
   const selectItem = (item) => {
     if (item.type === 'customer') {
       onOpenCustomer360(item.data);
+      onClose();
+    } else if (item.type === 'product') {
+      setCurrentSection?.('demand');
       onClose();
     } else if (item.type === 'lead') {
       openLead(item.id);
@@ -151,9 +193,9 @@ export default function GlobalSearch({ onClose, onOpenCustomer360 }) {
     el?.scrollIntoView({ block: 'nearest' });
   }, [cursor]);
 
-  const grouped = { customer: [], lead: [], invoice: [] };
+  const grouped = { customer: [], product: [], lead: [], invoice: [] };
   items.forEach(it => grouped[it.type].push(it));
-  const ORDER = ['customer', 'lead', 'invoice'];
+  const ORDER = ['customer', 'product', 'lead', 'invoice'];
 
   return (
     <div className="gsearch-overlay" onClick={onClose}>

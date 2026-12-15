@@ -11,6 +11,7 @@ import {
 } from './dataConfig';
 import { sanitizeSpreadsheetCell } from './security';
 import { getSalesTeamMembers, getInvoiceSalesPerson, computeSalespersonAnalytics } from './salesTeam';
+import { computeProductDemandAnalytics } from './productDemand';
 
 const INDIAN_STATES = [
   'andhra pradesh', 'arunachal pradesh', 'assam', 'bihar', 'chhattisgarh', 'goa', 'gujarat',
@@ -462,22 +463,17 @@ export async function exportExecutiveExcel({
   });
   ds.addRow([]);
 
-  // Top Categories by Revenue (matching Dashboard.jsx catalog matching)
-  const categoryRevenue = {};
-  safeLeads.filter(l => wonLabels.includes(l.status)).forEach(l => {
-    (l.productList || [{ name: l.product, price: l.orderValue, qty: 1 }]).forEach(item => {
-      if (!item?.name) return;
-      const clean = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-      const resolvedName = item.linkedProduct || l.linkedProduct || item.name;
-      const matchedProduct = safeProducts.find(p => clean(p.name) === clean(resolvedName))
-        || safeProducts.find(p => clean(p.name) === clean(item.name));
-      const category = matchedProduct?.category || 'Other Products';
-      const amount = (parseFloat(item.price) || 0) * (parseFloat(item.qty) || 1);
-      categoryRevenue[category] = (categoryRevenue[category] || 0) + amount;
-    });
+  // Top Categories by Revenue (matching Dashboard & Product Demand verified invoice revenue + variants)
+  const demandSnapshot = computeProductDemandAnalytics({
+    leads: safeLeads,
+    invoiceHistory: safeInvoices,
+    products: safeProducts,
   });
-  const totalCatRev = Object.values(categoryRevenue).reduce((s, v) => s + v, 0);
-  const topCategories = Object.entries(categoryRevenue).sort((a, b) => b[1] - a[1]);
+  const topCategories = demandSnapshot.categoriesList
+    .filter(c => c.salesRevenue > 0)
+    .sort((a, b) => b.salesRevenue - a.salesRevenue)
+    .map(c => [c.name, c.salesRevenue]);
+  const totalCatRev = topCategories.reduce((s, [, v]) => s + v, 0);
   if (topCategories.length > 0) {
     dsSection('TOP CATEGORIES BY REVENUE', purpleFill);
     dsColHead('Category', 'Revenue (₹)', 'Share %');
@@ -944,6 +940,72 @@ export async function exportExecutiveExcel({
   }
   ws.autoFilter = { from: 'A1', to: `Q${Math.max(1, sortedLeads.length + 1)}` };
   ws.views = [{ state: 'frozen', ySplit: 1 }];
+
+  // ── 6. Product Demand Sheet (Variant-Unified, Confirmed Sales First) ─────────
+  const sortedDemandProducts = [...demandSnapshot.productsList].sort((a, b) =>
+    (b.salesRevenue - a.salesRevenue) || (b.quoteValue - a.quoteValue) || (b.leadEnquiries - a.leadEnquiries)
+  );
+  if (sortedDemandProducts.length > 0) {
+    const pdWs = wb.addWorksheet('Product Demand');
+    pdWs.columns = [
+      { header: 'Rank', width: 8 },
+      { header: 'Product Name', width: 32 },
+      { header: 'Category', width: 20 },
+      { header: 'Stage', width: 18 },
+      { header: 'Confirmed Sales (₹)', width: 18 },
+      { header: 'Collected (₹)', width: 16 },
+      { header: 'Orders', width: 10 },
+      { header: 'Units Sold', width: 12 },
+      { header: 'Open Quotes (₹)', width: 16 },
+      { header: 'Lead Enquiries', width: 14 },
+      { header: 'Conv %', width: 10 },
+      { header: 'Repeat Buyers', width: 14 },
+      { header: 'Cities', width: 10 },
+      { header: 'Score', width: 10 },
+      { header: 'Unified Variants', width: 36 },
+    ];
+    styleTableHeader(pdWs.getRow(1), 'FF10B981');
+    sortedDemandProducts.forEach((p, idx) => {
+      const stageLabel = p.stage === 'confirmed_sales'
+        ? 'Confirmed Sales'
+        : (p.stage === 'quoted_pipeline' ? 'Open Quotes' : 'Leads Only');
+      const r = pdWs.addRow([
+        idx + 1,
+        sanitizeSpreadsheetCell(p.name),
+        sanitizeSpreadsheetCell(p.category),
+        stageLabel,
+        p.salesRevenue,
+        p.collectedRevenue,
+        p.salesOrders,
+        p.soldQty,
+        p.quoteValue,
+        p.leadEnquiries,
+        `${p.conversionRate}%`,
+        p.repeatBuyers,
+        p.cityCount,
+        p.demandScore,
+        sanitizeSpreadsheetCell((p.aliasesMerged || []).join(', ')),
+      ]);
+      [5, 6, 9].forEach(c => {
+        r.getCell(c).numFmt = '"₹"#,##0';
+        r.getCell(c).alignment = { vertical: 'middle', horizontal: 'right' };
+      });
+      [1, 7, 8, 10, 11, 12, 13, 14].forEach(c => {
+        r.getCell(c).alignment = { vertical: 'middle', horizontal: 'center' };
+      });
+    });
+    const pdTot = pdWs.addRow([
+      'TOTAL', `${sortedDemandProducts.length} Products`, '', '',
+      demandSnapshot.summary.totalSalesRevenue,
+      demandSnapshot.summary.totalCollectedRevenue,
+      '', '', demandSnapshot.summary.totalQuoteValue,
+      demandSnapshot.summary.totalLeadEnquiries,
+      '', '', '', '', '',
+    ]);
+    styleTotalsRow(pdTot, [5, 6, 9]);
+    pdWs.autoFilter = { from: 'A1', to: `O${Math.max(1, sortedDemandProducts.length + 1)}` };
+    pdWs.views = [{ state: 'frozen', ySplit: 1 }];
+  }
 
   const buf = await wb.xlsx.writeBuffer();
   const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });

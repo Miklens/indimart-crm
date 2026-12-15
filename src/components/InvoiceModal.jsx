@@ -205,7 +205,27 @@ export default function InvoiceModal(props) {
 
   const updateItem = (idx, field, val) => {
     setIsDirty(true);
-    setRawItems(prev => prev.map((it, i) => i === idx ? { ...it, [field]: val } : it));
+    setRawItems(prev => prev.map((it, i) => {
+      if (i !== idx) return it;
+      const next = { ...it, [field]: val };
+      if (field === 'name' && String(val || '').trim()) {
+        const resolved = resolveClientProductPrice({
+          productName: val,
+          lead: lead || { contact: cust.contact, customerName: cust.customerName },
+          customers,
+          leads,
+          invoiceHistory,
+          products,
+        });
+        if (resolved.source !== 'none') {
+          if (!(parseFloat(next.price) > 0) && resolved.price > 0) next.price = resolved.price;
+          if (!next.hsn && resolved.hsn) next.hsn = resolved.hsn;
+          if ((!next.gst || next.gst === '5') && resolved.gst) next.gst = resolved.gst;
+          if ((!next.unit || next.unit === 'Ltr') && resolved.unit) next.unit = resolved.unit;
+        }
+      }
+      return next;
+    }));
   };
   const addItem = () => {
     setIsDirty(true);

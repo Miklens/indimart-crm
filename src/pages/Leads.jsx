@@ -5,6 +5,7 @@ import { useAppUI } from '../context/AppUIContext';
 import { DATA_CONFIG, normalizeDisplayDate, getWhatsAppLink, getTelLink, normalizeContact, PRODUCT_CATEGORIES, stripHtmlTags, getEffectiveLeadDeliveryStatus, normalizeDeliveryStatus } from '../utils/dataConfig';
 import { getSalesTeamMembers, getSalesPersonColor } from '../utils/salesTeam';
 import { mergeProductPrices } from '../utils/customerPricing';
+import { createProductResolver } from '../utils/productIntelligence';
 import { importLeadsFromCsvFile } from '../utils/csvImport';
 import { safeOpenExternalUrl } from '../utils/security';
 import { useModalBackHistory, useEscapeClose } from '../hooks/useModalBackHistory';
@@ -21,8 +22,32 @@ export default function Leads() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [sourceFilter, setSourceFilter] = useState('all');
+  const [productFilter, setProductFilter] = useState('all');
   const [salesPersonFilter, setSalesPersonFilter] = useState('all');
   const [activeTab, setActiveTab] = useState('all');
+  const productResolver = useMemo(
+    () => createProductResolver({ products, leads, invoiceHistory }),
+    [products, leads, invoiceHistory]
+  );
+  const canonicalProductOptions = useMemo(() => {
+    const counts = new Map();
+    const bump = (rawName, linked) => {
+      if (!rawName && !linked) return;
+      const res = productResolver.resolve(rawName, linked);
+      if (!res.canonicalName || !res.canonicalKey) return;
+      const cur = counts.get(res.canonicalKey) || { key: res.canonicalKey, name: res.canonicalName, count: 0 };
+      cur.count++;
+      counts.set(res.canonicalKey, cur);
+    };
+    leads.forEach(l => {
+      if (Array.isArray(l?.productList) && l.productList.length > 0) {
+        l.productList.forEach(it => bump(it?.name, it?.linkedProduct || l?.linkedProduct));
+      } else if (l?.product) {
+        bump(l.product, l.linkedProduct);
+      }
+    });
+    return Array.from(counts.values()).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  }, [leads, productResolver]);
   const teamMembers = useMemo(
     () => getSalesTeamMembers(companySettings, invoiceHistory, leads, customers),
     [companySettings, invoiceHistory, leads, customers]
@@ -224,7 +249,15 @@ export default function Leads() {
 
   const filtered = useMemo(() => leads.filter(l => {
     const s = search.toLowerCase();
-    const matchSearch = !search || String(l.customerName || '').toLowerCase().includes(s) || String(l.product || '').toLowerCase().includes(s) || String(l.contact || '').includes(s) || String(l.id || '').toLowerCase().includes(s) || String(l.trackingId || '').toLowerCase().includes(s) || String(l.city || '').toLowerCase().includes(s) || String(l.state || '').toLowerCase().includes(s) || String(l.salesPerson || '').toLowerCase().includes(s);
+    const leadItems = Array.isArray(l.productList) && l.productList.length > 0
+      ? l.productList
+      : (l.product ? [{ name: l.product, linkedProduct: l.linkedProduct }] : []);
+    const matchProductSearch = s
+      ? (productResolver.matchesQuery(l.product, s, l.linkedProduct) ||
+        leadItems.some(it => productResolver.matchesQuery(it?.name, s, it?.linkedProduct || l.linkedProduct)))
+      : false;
+    const matchSearch = !search || String(l.customerName || '').toLowerCase().includes(s) || String(l.product || '').toLowerCase().includes(s) || String(l.contact || '').includes(s) || String(l.id || '').toLowerCase().includes(s) || String(l.trackingId || '').toLowerCase().includes(s) || String(l.city || '').toLowerCase().includes(s) || String(l.state || '').toLowerCase().includes(s) || String(l.salesPerson || '').toLowerCase().includes(s) || matchProductSearch;
+    const matchProductFilter = productFilter === 'all' || leadItems.some(it => productResolver.resolve(it?.name, it?.linkedProduct || l.linkedProduct).canonicalKey === productFilter);
     const matchStatus = statusFilter === 'all' || DATA_CONFIG.getStatusGroupStatuses(statusFilter).includes(l.status);
     const matchSource = sourceFilter === 'all' || l.source === sourceFilter;
     const spLower = String(l.salesPerson || '').trim().toLowerCase();
@@ -235,7 +268,7 @@ export default function Leads() {
     if (activeTab === 'payment') matchTab = unpaidBilledLeadIds.has(l.id);
     if (activeTab === 'dispatch') matchTab = effDelivery === 'Material Dispatched';
     if (activeTab === 'delivered') matchTab = effDelivery === 'Material Reached';
-    return matchSearch && matchStatus && matchSource && matchSalesPerson && matchTab;
+    return matchSearch && matchProductFilter && matchStatus && matchSource && matchSalesPerson && matchTab;
   }).sort((a, b) => {
     const toDate = (str) => {
       if (!str) return new Date(0);
@@ -258,7 +291,7 @@ export default function Leads() {
       return match ? parseInt(match[0], 10) : 0;
     };
     return getNum(b.id) - getNum(a.id);
-  }), [leads, search, statusFilter, sourceFilter, salesPersonFilter, activeTab, unpaidBilledLeadIds, invoicesByLeadId]);
+  }), [leads, search, productFilter, productResolver, statusFilter, sourceFilter, salesPersonFilter, activeTab, unpaidBilledLeadIds, invoicesByLeadId]);
 
   const handleDelete = (id) => {
     if (window.confirm('Delete this lead?')) { deleteLead(id); showBanner('Lead deleted.', 'info'); }
@@ -359,6 +392,17 @@ export default function Leads() {
         <select value={sourceFilter} onChange={e => { setSourceFilter(e.target.value); setVisibleCount(50); }} style={{ width: 'auto', minWidth: 135, maxWidth: '100%', flex: '0 1 auto' }}>
           <option value="all">All Sources</option>
           {DATA_CONFIG.sources.map(s => <option key={s}>{s}</option>)}
+        </select>
+        <select
+          value={productFilter}
+          onChange={e => { setProductFilter(e.target.value); setVisibleCount(50); }}
+          style={{ width: 'auto', minWidth: 150, maxWidth: 210, flex: '0 1 auto' }}
+          title="Filter Leads by Unified Canonical Product"
+        >
+          <option value="all">All Products</option>
+          {canonicalProductOptions.map(opt => (
+            <option key={opt.key} value={opt.key}>{opt.name} ({opt.count})</option>
+          ))}
         </select>
         <select
           value={salesPersonFilter}

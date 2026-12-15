@@ -1,49 +1,65 @@
-import { useState } from 'react';
-import { Plus, Edit3, Trash2, X, Search } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Plus, Edit3, Trash2, X, Search, Sparkles, Link2, Layers } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { DATA_CONFIG, PRODUCT_CATEGORIES } from '../utils/dataConfig';
+import { PRODUCT_CATEGORIES } from '../utils/dataConfig';
+import {
+  createProductResolver,
+  inferProductCategory,
+  normalizeCatalogAliases,
+} from '../utils/productIntelligence';
+import { computeProductDemandAnalytics } from '../utils/productDemand';
 import { useEscapeClose } from '../hooks/useModalBackHistory';
 
 function ProductModal({ product, onClose, onSave, companySettings }) {
   useEscapeClose(true, onClose);
-  const [form, setForm] = useState({ 
-    name: product?.name || '', 
-    price: product?.price || '', 
-    hsn: product?.hsn || '', 
+  const existingAliases = normalizeCatalogAliases(product?.aliases);
+  const [form, setForm] = useState({
+    name: product?.name || '',
+    price: product?.price || '',
+    hsn: product?.hsn || '',
     gst: product?.gst || '5',
-    category: product?.category || '' 
+    category: product?.category || '',
+    aliasesText: existingAliases.join(', '),
   });
   const [showCustomInput, setShowCustomInput] = useState(false);
   const [customCategoryName, setCustomCategoryName] = useState('');
 
   const allCategories = [
     ...PRODUCT_CATEGORIES,
-    ...(companySettings?.customCategories || [])
+    ...(companySettings?.customCategories || []),
   ];
 
   const handle = (e) => {
     e.preventDefault();
     const finalCategory = showCustomInput ? customCategoryName.trim() : form.category;
-    onSave({ 
-      ...form, 
+    const aliases = normalizeCatalogAliases(form.aliasesText);
+    onSave({
+      name: form.name,
+      hsn: form.hsn,
+      gst: form.gst,
       category: finalCategory,
-      price: parseFloat(form.price) || 0 
+      price: parseFloat(form.price) || 0,
+      aliases,
     }, showCustomInput ? finalCategory : null);
   };
 
   return (
     <div className="modal-overlay" onClick={e => e.target === e.currentTarget && onClose()}>
-      <div className="modal-content" style={{ maxWidth: 440 }}>
+      <div className="modal-content" style={{ maxWidth: 460 }}>
         <div className="modal-header">
           <h2>{product ? 'Edit Product' : 'Add New Product'}</h2>
           <button className="btn-icon" onClick={onClose}><X size={18} /></button>
         </div>
         <form onSubmit={handle}>
-          <div className="form-group"><label>Product Name</label><input value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} required /></div>
-          
-          <div className="form-group"><label>Category / Group</label>
-            <select 
-              value={showCustomInput ? '__custom__' : form.category} 
+          <div className="form-group">
+            <label>Product Name</label>
+            <input value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} required />
+          </div>
+
+          <div className="form-group">
+            <label>Category / Group</label>
+            <select
+              value={showCustomInput ? '__custom__' : form.category}
               onChange={e => {
                 if (e.target.value === '__custom__') {
                   setShowCustomInput(true);
@@ -64,16 +80,16 @@ function ProductModal({ product, onClose, onSave, companySettings }) {
             <div className="form-group animate-fade-in" style={{ marginTop: '0.5rem', padding: '0.5rem', background: 'var(--bg-input)', borderRadius: '0.4rem', border: '1px solid var(--glass-border)' }}>
               <label style={{ fontSize: '0.72rem' }}>Custom Category Name</label>
               <div style={{ display: 'flex', gap: '0.5rem' }}>
-                <input 
-                  value={customCategoryName} 
-                  onChange={e => setCustomCategoryName(e.target.value)} 
+                <input
+                  value={customCategoryName}
+                  onChange={e => setCustomCategoryName(e.target.value)}
                   placeholder="e.g. Organic Soil"
                   required
                   style={{ flex: 1 }}
                 />
-                <button 
-                  type="button" 
-                  className="btn btn-secondary" 
+                <button
+                  type="button"
+                  className="btn btn-secondary"
                   onClick={() => {
                     setShowCustomInput(false);
                     setCustomCategoryName('');
@@ -90,10 +106,22 @@ function ProductModal({ product, onClose, onSave, companySettings }) {
             <div className="form-group"><label>Price (₹)</label><input type="number" value={form.price} onChange={e => setForm(f => ({ ...f, price: e.target.value }))} min="0" step="any" required /></div>
             <div className="form-group"><label>HSN Code</label><input value={form.hsn} onChange={e => setForm(f => ({ ...f, hsn: e.target.value }))} /></div>
           </div>
-          <div className="form-group"><label>GST %</label>
+          <div className="form-group">
+            <label>GST %</label>
             <select value={form.gst} onChange={e => setForm(f => ({ ...f, gst: e.target.value }))}>
-              {['0','5','12','18','28'].map(g => <option key={g} value={g}>{g}%</option>)}
+              {['0', '5', '12', '18', '28'].map(g => <option key={g} value={g}>{g}%</option>)}
             </select>
+          </div>
+          <div className="form-group">
+            <label>Alternate Names / Aliases (comma-separated)</label>
+            <input
+              value={form.aliasesText}
+              onChange={e => setForm(f => ({ ...f, aliasesText: e.target.value }))}
+              placeholder="e.g. Trichoderma Viride, Mikderma-Trichoderma"
+            />
+            <div style={{ fontSize: '0.7rem', color: 'var(--text-dim)', marginTop: 4 }}>
+              Any lead enquiry, IndiaMART subject, or invoice line matching these aliases automatically links to this product.
+            </div>
           </div>
           <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end', marginTop: '1rem' }}>
             <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
@@ -106,21 +134,42 @@ function ProductModal({ product, onClose, onSave, companySettings }) {
 }
 
 export default function Catalog() {
-  const { products, leads, addProduct, updateProduct, deleteProduct, showBanner, companySettings, saveSettings } = useApp();
+  const { products, leads, invoiceHistory, addProduct, updateProduct, deleteProduct, showBanner, companySettings, saveSettings } = useApp();
   const [editProduct, setEditProduct] = useState(null);
   const [showAdd, setShowAdd] = useState(false);
   const [showOnlyCatalogStats, setShowOnlyCatalogStats] = useState(true);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
+  const [aliasTargetByKey, setAliasTargetByKey] = useState({});
 
-  const allCategoryChoices = [...new Set([...PRODUCT_CATEGORIES, ...(companySettings?.customCategories || []), ...products.map(p => p.category).filter(Boolean)])];
+  const allCategoryChoices = [
+    ...new Set([
+      ...PRODUCT_CATEGORIES,
+      ...(companySettings?.customCategories || []),
+      ...products.map(p => p.category).filter(Boolean),
+    ]),
+  ];
+
+  const resolver = useMemo(
+    () => createProductResolver({ products, leads, invoiceHistory }),
+    [products, leads, invoiceHistory]
+  );
+
+  const catalogAudit = useMemo(() => resolver.auditCatalogHealth(), [resolver]);
+
+  const { productsList } = useMemo(
+    () => computeProductDemandAnalytics({ leads, invoiceHistory, products }),
+    [leads, invoiceHistory, products]
+  );
 
   const filteredProducts = products.filter(p => {
     const q = search.trim().toLowerCase();
+    const aliases = normalizeCatalogAliases(p.aliases);
     const matchSearch = !q ||
       String(p.name || '').toLowerCase().includes(q) ||
       String(p.hsn || '').toLowerCase().includes(q) ||
-      String(p.category || '').toLowerCase().includes(q);
+      String(p.category || '').toLowerCase().includes(q) ||
+      aliases.some(a => a.toLowerCase().includes(q));
     const matchCat = categoryFilter === 'all' || (p.category || '') === categoryFilter;
     return matchSearch && matchCat;
   });
@@ -131,40 +180,38 @@ export default function Catalog() {
       if (!currentCustom.includes(newCustomCategory)) {
         saveSettings({
           ...(companySettings || {}),
-          customCategories: [...currentCustom, newCustomCategory]
+          customCategories: [...currentCustom, newCustomCategory],
         });
       }
     }
-    if (editProduct) { updateProduct(editProduct.id, data); showBanner('Product updated.', 'success'); setEditProduct(null); }
-    else { addProduct(data); showBanner('Product added.', 'success'); setShowAdd(false); }
+    if (editProduct) {
+      updateProduct(editProduct.id, data);
+      showBanner('Product updated.', 'success');
+      setEditProduct(null);
+    } else {
+      addProduct(data);
+      showBanner('Product added.', 'success');
+      setShowAdd(false);
+    }
   };
 
-  // Product stats from leads (case-insensitive grouping, won revenue only)
-  const productStats = {};
-  const wonStatuses = new Set(DATA_CONFIG.getWonStatusLabels());
-  leads.forEach(l => {
-    const isWon = wonStatuses.has(l.status);
-    const items = l.productList?.length
-      ? l.productList.map(item => ({ ...item, displayName: item.linkedProduct || l.linkedProduct || item.name }))
-      : [{ name: l.linkedProduct || l.product, displayName: l.linkedProduct || l.product, price: l.orderValue, qty: 1 }];
+  const handleLinkAliasToProduct = (suggestion, targetProductId) => {
+    const target = products.find(p => p.id === targetProductId);
+    if (!target) return;
+    const existing = normalizeCatalogAliases(target.aliases);
+    const toAdd = [suggestion.name, ...(suggestion.variants || [])].filter(Boolean);
+    const nextAliases = Array.from(new Set([...existing, ...toAdd]));
+    updateProduct(target.id, { aliases: nextAliases });
+    showBanner(`🔗 Linked "${suggestion.name}" as alias of "${target.name}".`, 'success');
+  };
 
-    items.forEach(item => {
-      const rawName = String(item.displayName || '').trim();
-      if (!rawName) return;
-      const key = rawName.toLowerCase();
-      if (!productStats[key]) productStats[key] = { label: rawName, enquiries: 0, revenue: 0, converted: 0 };
-      productStats[key].enquiries++;
-      if (isWon) {
-        productStats[key].revenue += (parseFloat(item.price) || 0) * (parseFloat(item.qty) || 1);
-        productStats[key].converted++;
-      }
-    });
-  });
+  const statsEntries = useMemo(() => {
+    return productsList
+      .filter(st => !showOnlyCatalogStats || st.catalogLinked)
+      .sort((a, b) => (b.salesRevenue - a.salesRevenue) || (b.leadEnquiries - a.leadEnquiries));
+  }, [productsList, showOnlyCatalogStats]);
 
-  const catalogProductNames = new Set(products.map(p => p.name?.trim().toLowerCase()));
-  const statsEntries = Object.values(productStats)
-    .filter(st => !showOnlyCatalogStats || catalogProductNames.has(st.label.toLowerCase()))
-    .map(st => [st.label, st]);
+  const topUncatalogued = catalogAudit.uncataloguedSuggestions.slice(0, 6);
 
   return (
     <div className="page-section">
@@ -173,10 +220,105 @@ export default function Catalog() {
           <h2 className="section-title">Product Catalog</h2>
           <div style={{ fontSize: '0.78rem', color: 'var(--text-dim)', marginTop: 2 }}>
             Showing {filteredProducts.length} of {products.length} product{products.length !== 1 ? 's' : ''}
+            {catalogAudit.unifiedVariants.length > 0 && ` · Smart engine auto-unified variants for ${catalogAudit.unifiedVariants.length} product${catalogAudit.unifiedVariants.length !== 1 ? 's' : ''}`}
           </div>
         </div>
         <button className="btn btn-primary" onClick={() => setShowAdd(true)}><Plus size={14} /> Add Product</button>
       </div>
+
+      {/* Smart Uncatalogued & Alias Discovery Banner */}
+      {topUncatalogued.length > 0 && (
+        <div className="glass-card" style={{ marginBottom: '1.15rem', borderLeft: '3px solid #38bdf8' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginBottom: '0.65rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 800, fontSize: '0.88rem' }}>
+              <Sparkles size={15} style={{ color: '#38bdf8' }} />
+              <span>Smart Product Intelligence: Unlinked Items Found in Leads &amp; Invoices</span>
+            </div>
+            <span style={{ fontSize: '0.7rem', color: 'var(--text-dim)' }}>
+              Add to Catalog or link as an alias of an existing product
+            </span>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(270px, 100%), 1fr))', gap: '0.55rem' }}>
+            {topUncatalogued.map(item => {
+              const inferredCat = item.category !== 'Other / Unlinked' ? item.category : inferProductCategory(item.name);
+              const targetId = aliasTargetByKey[item.canonicalKey] || '';
+              return (
+                <div
+                  key={item.canonicalKey}
+                  style={{
+                    background: 'var(--bg-card2)',
+                    border: '1px solid var(--glass-border)',
+                    borderRadius: '0.55rem',
+                    padding: '0.6rem 0.7rem',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '0.45rem',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6 }}>
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontWeight: 700, fontSize: '0.84rem', overflowWrap: 'anywhere' }}>{item.name}</div>
+                      <div style={{ fontSize: '0.68rem', color: 'var(--text-dim)' }}>
+                        {inferredCat} · {item.invoiceCount} inv · {item.leadCount} lead{item.leadCount !== 1 ? 's' : ''}
+                      </div>
+                    </div>
+                    {item.revenue > 0 && (
+                      <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#10b981', flexShrink: 0 }}>
+                        ₹{Math.round(item.revenue).toLocaleString('en-IN')}
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ fontSize: '0.68rem', minHeight: 26, padding: '0.2rem 0.5rem', color: '#10b981', borderColor: 'rgba(16,185,129,0.35)' }}
+                      onClick={() => {
+                        addProduct({
+                          name: item.name,
+                          category: inferredCat !== 'Other / Unlinked' ? inferredCat : '',
+                          price: 0,
+                          gst: '5',
+                          hsn: '',
+                          aliases: item.variants || [],
+                        });
+                        showBanner(`✅ Added "${item.name}" to Catalog.`, 'success');
+                      }}
+                    >
+                      <Plus size={11} /> Add New
+                    </button>
+                    {products.length > 0 && (
+                      <div style={{ display: 'flex', gap: 4, flex: 1, minWidth: 140 }}>
+                        <select
+                          value={targetId}
+                          onChange={e => setAliasTargetByKey(prev => ({ ...prev, [item.canonicalKey]: e.target.value }))}
+                          style={{ fontSize: '0.68rem', padding: '0.18rem 0.35rem', minHeight: 26, flex: 1 }}
+                        >
+                          <option value="">Map to existing...</option>
+                          {products.map(p => (
+                            <option key={p.id} value={p.id}>{p.name}</option>
+                          ))}
+                        </select>
+                        {targetId && (
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            style={{ fontSize: '0.68rem', minHeight: 26, padding: '0.2rem 0.45rem' }}
+                            onClick={() => handleLinkAliasToProduct(item, targetId)}
+                            title="Link as Alias"
+                          >
+                            <Link2 size={11} /> Link
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       <div style={{ display: 'flex', gap: '0.65rem', marginBottom: '1rem', flexWrap: 'wrap' }}>
         <div style={{ position: 'relative', flex: 1, minWidth: 180 }}>
@@ -184,7 +326,7 @@ export default function Catalog() {
           <input
             value={search}
             onChange={e => setSearch(e.target.value)}
-            placeholder="Search product name, HSN, or category..."
+            placeholder="Search product name, alias, HSN, or category..."
             style={{ paddingLeft: '2.2rem' }}
           />
         </div>
@@ -201,52 +343,75 @@ export default function Catalog() {
             {filteredProducts.length === 0 && (
               <tr><td colSpan={6} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-dim)' }}>{products.length === 0 ? 'No products yet. Add products to auto-fill in lead forms.' : 'No products matching search/filter.'}</td></tr>
             )}
-            {filteredProducts.map(p => (
-              <tr key={p.id}>
-                <td style={{ fontWeight: 600 }}>{p.name}</td>
-                <td style={{ color: 'var(--text-dim)', fontSize: '0.85rem' }}>{p.category || '-'}</td>
-                <td>{p.hsn || '-'}</td>
-                <td>{p.gst || '5'}%</td>
-                <td style={{ fontWeight: 700, color: 'var(--primary)' }}>₹{(p.price || 0).toLocaleString()}</td>
-                <td>
-                  <div style={{ display: 'flex', gap: 4 }}>
-                    <button className="btn-icon" style={{ color: 'var(--primary)' }} onClick={() => setEditProduct(p)}><Edit3 size={15} /></button>
-                    <button className="btn-icon" style={{ color: '#ef4444' }} onClick={() => { if (window.confirm('Delete product?')) { deleteProduct(p.id); showBanner('Product deleted.', 'info'); } }}><Trash2 size={15} /></button>
-                  </div>
-                </td>
-              </tr>
-            ))}
+            {filteredProducts.map(p => {
+              const aliases = normalizeCatalogAliases(p.aliases);
+              return (
+                <tr key={p.id}>
+                  <td>
+                    <div style={{ fontWeight: 600 }}>{p.name}</div>
+                    {aliases.length > 0 && (
+                      <div style={{ fontSize: '0.68rem', color: '#38bdf8', marginTop: 2, display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+                        <Layers size={10} /> Aliases: {aliases.join(', ')}
+                      </div>
+                    )}
+                  </td>
+                  <td style={{ color: 'var(--text-dim)', fontSize: '0.85rem' }}>{p.category || '-'}</td>
+                  <td>{p.hsn || '-'}</td>
+                  <td>{p.gst || '5'}%</td>
+                  <td style={{ fontWeight: 700, color: 'var(--primary)' }}>₹{(p.price || 0).toLocaleString()}</td>
+                  <td>
+                    <div style={{ display: 'flex', gap: 4 }}>
+                      <button className="btn-icon" style={{ color: 'var(--primary)' }} onClick={() => setEditProduct(p)}><Edit3 size={15} /></button>
+                      <button className="btn-icon" style={{ color: '#ef4444' }} onClick={() => { if (window.confirm('Delete product?')) { deleteProduct(p.id); showBanner('Product deleted.', 'info'); } }}><Trash2 size={15} /></button>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
 
-      {/* Product stats */}
-      {Object.keys(productStats).length > 0 && (
+      {/* Product Performance (Consolidated Invoice Sales + Lead Enquiries) */}
+      {productsList.length > 0 && (
         <>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', flexWrap: 'wrap', gap: '0.5rem' }}>
-            <h3 style={{ margin: 0, fontSize: '1rem' }}>Product Performance</h3>
+            <h3 style={{ margin: 0, fontSize: '1rem' }}>Product Performance (Confirmed Sales &amp; Enquiries)</h3>
             <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.8rem', cursor: 'pointer', color: 'var(--text-dim)' }}>
-              <input 
-                type="checkbox" 
-                checked={showOnlyCatalogStats} 
-                onChange={e => setShowOnlyCatalogStats(e.target.checked)} 
+              <input
+                type="checkbox"
+                checked={showOnlyCatalogStats}
+                onChange={e => setShowOnlyCatalogStats(e.target.checked)}
               />
               Show only catalog products
             </label>
           </div>
           <div className="table-wrapper">
             <table>
-              <thead><tr><th>Product</th><th>Enquiries</th><th>Revenue</th><th>Conv. Rate</th></tr></thead>
+              <thead><tr><th>Product</th><th>Enquiries</th><th>Orders</th><th>Confirmed Sales</th><th>Open Quotes</th><th>Conv. Rate</th></tr></thead>
               <tbody>
                 {statsEntries.length === 0 ? (
-                  <tr><td colSpan={4} style={{ textAlign: 'center', padding: '1.5rem', color: 'var(--text-dim)', fontSize: '0.85rem' }}>No matching catalog products with enquiries.</td></tr>
+                  <tr><td colSpan={6} style={{ textAlign: 'center', padding: '1.5rem', color: 'var(--text-dim)', fontSize: '0.85rem' }}>No matching catalog products with enquiries.</td></tr>
                 ) : (
-                  statsEntries.sort((a, b) => b[1].revenue - a[1].revenue).map(([name, stats]) => (
-                    <tr key={name}>
-                      <td style={{ fontWeight: 600 }}>{name}</td>
-                      <td>{stats.enquiries}</td>
-                      <td style={{ fontWeight: 600 }}>₹{stats.revenue.toLocaleString()}</td>
-                      <td>{stats.enquiries > 0 ? ((stats.converted / stats.enquiries) * 100).toFixed(1) : 0}%</td>
+                  statsEntries.map(stats => (
+                    <tr key={stats.name}>
+                      <td>
+                        <div style={{ fontWeight: 600 }}>{stats.name}</div>
+                        {stats.variantCount > 0 && (
+                          <div style={{ fontSize: '0.68rem', color: '#38bdf8' }}>
+                            +{stats.variantCount} unified variant{stats.variantCount > 1 ? 's' : ''}
+                          </div>
+                        )}
+                      </td>
+                      <td>{stats.leadEnquiries}</td>
+                      <td>{stats.salesOrders}</td>
+                      <td style={{ fontWeight: 700, color: stats.salesRevenue > 0 ? '#10b981' : 'var(--text-dim)' }}>
+                        ₹{stats.salesRevenue.toLocaleString('en-IN')}
+                      </td>
+                      <td style={{ color: stats.quoteValue > 0 ? '#c084fc' : 'var(--text-dim)' }}>
+                        ₹{stats.quoteValue.toLocaleString('en-IN')}
+                      </td>
+                      <td>{stats.conversionRate}%</td>
                     </tr>
                   ))
                 )}

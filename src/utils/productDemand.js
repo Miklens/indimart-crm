@@ -5,33 +5,18 @@ import {
   isValidContactPhone,
   stripHtmlTags,
 } from './dataConfig';
-import { normalizeProductKey } from './deduplication';
+import { createProductResolver, cleanProductDisplayName, inferProductCategory } from './productIntelligence';
 import { parseInvoiceYmd } from './salesTeam';
-
-function resolveCatalogProduct(rawName, linkedName, products = []) {
-  const candidates = [linkedName, rawName].map(s => String(s || '').trim()).filter(Boolean);
-  for (const cand of candidates) {
-    const lower = cand.toLowerCase();
-    const exact = products.find(p => String(p?.name || '').trim().toLowerCase() === lower);
-    if (exact) return exact;
-  }
-  for (const cand of candidates) {
-    const clean = normalizeProductKey(cand);
-    if (!clean) continue;
-    const cleanMatch = products.find(p => normalizeProductKey(p?.name || '') === clean);
-    if (cleanMatch) return cleanMatch;
-  }
-  return null;
-}
 
 function getLatestInv(inv) {
   return inv?.versions?.length ? inv.versions[inv.versions.length - 1] : (inv || {});
 }
 
-function createEmptyBucket(name, category = 'Other Products', catalogProduct = null) {
+function createEmptyBucket(name, category = 'Other / Unlinked', catalogProduct = null, categoryInferred = false) {
   return {
     name,
     category,
+    categoryInferred,
     catalogLinked: Boolean(catalogProduct),
     catalogPrice: parseFloat(catalogProduct?.price) || 0,
     unit: catalogProduct?.unit || 'Ltr',
@@ -53,6 +38,7 @@ function createEmptyBucket(name, category = 'Other Products', catalogProduct = n
     cities: new Set(),
     buyerKeys: new Set(),
     paidBuyerCounts: new Map(),
+    rawVariants: new Set(),
     _leadIds: new Set(),
     _quoteInvs: new Set(),
     _saleInvs: new Set(),
@@ -71,8 +57,11 @@ function addBuyer(bucket, rawContact, rawName, isConfirmedSale = false) {
 }
 
 /**
- * Compute realistic product & category demand across Leads, Open Proforma Quotes, and Confirmed Sales.
- * Revenue is sourced primarily from verified confirmed invoices (`invoiceHistory`), never from ₹0/unconverted leads.
+ * Compute realistic, variant-unified product & category demand across
+ * Leads, Open Proforma Quotes, and Confirmed Sales.
+ * Revenue is sourced primarily from verified confirmed invoices (`invoiceHistory`),
+ * while minor spelling/parenthetical variants (`Mikderma - Trichoderma`, `miknmonas`, etc.)
+ * automatically consolidate under canonical product identities.
  */
 export function computeProductDemandAnalytics({
   leads = [],
@@ -85,19 +74,34 @@ export function computeProductDemandAnalytics({
   const safeInvoices = Array.isArray(invoiceHistory) ? invoiceHistory : [];
   const safeProducts = Array.isArray(products) ? products : [];
 
+  const resolver = createProductResolver({
+    products: safeProducts,
+    leads: safeLeads,
+    invoiceHistory: safeInvoices,
+  });
+
   const productMap = new Map();
   const categoryMap = new Map();
 
-  const ensureBuckets = (prodName, category, catProduct) => {
-    const pKey = normalizeProductKey(prodName) || prodName.toLowerCase();
+  const ensureBuckets = (resolved, rawDisplayName = '') => {
+    const pKey = resolved.canonicalKey || resolved.canonicalName.toLowerCase();
+    const cName = resolved.category || inferProductCategory(resolved.canonicalName) || 'Other / Unlinked';
     if (!productMap.has(pKey)) {
-      productMap.set(pKey, createEmptyBucket(prodName, category, catProduct));
+      productMap.set(
+        pKey,
+        createEmptyBucket(resolved.canonicalName, cName, resolved.catalogProduct, resolved.categoryInferred)
+      );
     }
-    const cName = category || 'Other Products';
+    const pb = productMap.get(pKey);
+    const cleanedRaw = cleanProductDisplayName(rawDisplayName);
+    if (cleanedRaw && cleanedRaw.toLowerCase() !== pb.name.toLowerCase()) {
+      pb.rawVariants.add(cleanedRaw);
+    }
+
     if (!categoryMap.has(cName)) {
-      categoryMap.set(cName, createEmptyBucket(cName, cName, null));
+      categoryMap.set(cName, createEmptyBucket(cName, cName, null, false));
     }
-    return [productMap.get(pKey), categoryMap.get(cName)];
+    return [pb, categoryMap.get(cName)];
   };
 
   const wonStatuses = new Set(DATA_CONFIG.getWonStatusLabels());
@@ -138,16 +142,15 @@ export function computeProductDemandAnalytics({
     const invCustomer = latest.customerName || inv.customerName || '';
 
     items.forEach((it, idx) => {
-      const catProduct = resolveCatalogProduct(it.name, it.linkedProduct, safeProducts);
-      const prodName = catProduct ? catProduct.name : stripHtmlTags(it.name).trim();
-      const category = catProduct?.category || 'Other / Unlinked';
+      const resolved = resolver.resolve(it.name, it.linkedProduct);
+      if (!resolved.canonicalName) return;
       const qty = parseFloat(it.qty) || 1;
       const lineRev = sumGross > 0 && invTotal > 0
         ? (itemGrosses[idx] / sumGross) * invTotal
         : itemGrosses[idx];
       const lineCollected = lineRev * collectedRatio;
 
-      const [pb, cb] = ensureBuckets(prodName, category, catProduct);
+      const [pb, cb] = ensureBuckets(resolved, it.name);
       [pb, cb].forEach(b => {
         if (confirmed) {
           if (!b._saleInvs.has(inv.invoiceNumber)) {
@@ -192,15 +195,14 @@ export function computeProductDemandAnalytics({
 
     items.forEach(item => {
       if (!item?.name || !String(item.name).trim()) return;
-      const catProduct = resolveCatalogProduct(item.name, item.linkedProduct || l.linkedProduct, safeProducts);
-      const prodName = catProduct ? catProduct.name : stripHtmlTags(item.name).trim();
-      const category = catProduct?.category || 'Other / Unlinked';
+      const resolved = resolver.resolve(item.name, item.linkedProduct || l.linkedProduct);
+      if (!resolved.canonicalName) return;
       const qty = parseFloat(item.qty) || 1;
       const openVal = isOpen
         ? (item._isTotalOrderValue ? (parseFloat(item.price) || 0) : (parseFloat(item.price) || 0) * qty)
         : 0;
 
-      const [pb, cb] = ensureBuckets(prodName, category, catProduct);
+      const [pb, cb] = ensureBuckets(resolved, item.name);
       [pb, cb].forEach(b => {
         if (!b._leadIds.has(l.id)) {
           b._leadIds.add(l.id);
@@ -237,12 +239,17 @@ export function computeProductDemandAnalytics({
       + (bucket.leadEnquiries * 2)
     );
 
+    const aliasesMerged = Array.from(bucket.rawVariants).sort((a, b) => a.localeCompare(b));
+
     return {
       name: bucket.name,
       category: bucket.category,
+      categoryInferred: bucket.categoryInferred,
       catalogLinked: bucket.catalogLinked,
       catalogPrice: bucket.catalogPrice,
       unit: bucket.unit,
+      aliasesMerged,
+      variantCount: aliasesMerged.length,
       leadEnquiries: bucket.leadEnquiries,
       requestedQty: Math.round(bucket.requestedQty * 10) / 10,
       openPipelineValue: Math.round(bucket.openPipelineValue),
@@ -273,6 +280,7 @@ export function computeProductDemandAnalytics({
     withSalesCount: productsList.filter(p => p.salesOrders > 0 && p.salesRevenue > 0).length,
     quotedOnlyCount: productsList.filter(p => p.salesOrders === 0 && p.quoteCount > 0).length,
     enquiryOnlyCount: productsList.filter(p => p.salesOrders === 0 && p.quoteCount === 0).length,
+    unifiedVariantsCount: productsList.reduce((s, p) => s + p.variantCount, 0),
     totalSalesRevenue: productsList.reduce((s, p) => s + p.salesRevenue, 0),
     totalCollectedRevenue: productsList.reduce((s, p) => s + p.collectedRevenue, 0),
     totalQuoteValue: productsList.reduce((s, p) => s + p.quoteValue, 0),

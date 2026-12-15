@@ -1,5 +1,6 @@
 import { normalizeContact } from './dataConfig';
 import { normalizeDedupPhone, normalizeProductKey, isGenericBuyerName } from './deduplication';
+import { canonicalProductKey, areProductsEquivalent, createProductResolver } from './productIntelligence';
 
 /**
  * Compute a deterministic Firestore-safe customer document ID from contact or name.
@@ -64,7 +65,7 @@ export function buildProductPriceEntriesFromInvoice(invoice, versionOverride = n
   items.forEach(item => {
     const name = String(item?.name || '').trim();
     if (!name) return;
-    const key = normalizeProductKey(name);
+    const key = canonicalProductKey(name) || normalizeProductKey(name);
     if (!key) return;
     const price = parseFloat(item.price);
     const cleanPrice = Number.isFinite(price) && price >= 0 ? price : 0;
@@ -102,14 +103,14 @@ export function mergeProductPrices(existingList = [], newEntries = [], { allowZe
   safeExisting.forEach(raw => {
     const norm = normalizeProductPriceEntry(raw);
     if (!norm) return;
-    const key = normalizeProductKey(norm.productName);
+    const key = canonicalProductKey(norm.productName) || normalizeProductKey(norm.productName);
     if (key) map.set(key, norm);
   });
 
   safeIncoming.forEach(raw => {
     const norm = normalizeProductPriceEntry(raw);
     if (!norm) return;
-    const key = normalizeProductKey(norm.productName);
+    const key = canonicalProductKey(norm.productName) || normalizeProductKey(norm.productName);
     if (!key) return;
     const prev = map.get(key);
     if (prev && norm.price === 0 && prev.price > 0 && !allowZeroOverride) {
@@ -128,8 +129,14 @@ export function mergeProductPrices(existingList = [], newEntries = [], { allowZe
  */
 export function removeProductPriceFromList(existingList = [], productName = '') {
   const targetKey = normalizeProductKey(productName);
-  if (!targetKey || !Array.isArray(existingList)) return Array.isArray(existingList) ? existingList : [];
-  return existingList.filter(item => normalizeProductKey(item?.productName || item?.name) !== targetKey);
+  const targetCanon = canonicalProductKey(productName);
+  if ((!targetKey && !targetCanon) || !Array.isArray(existingList)) return Array.isArray(existingList) ? existingList : [];
+  return existingList.filter(item => {
+    const nm = item?.productName || item?.name;
+    const nk = normalizeProductKey(nm);
+    const ck = canonicalProductKey(nm);
+    return nk !== targetKey && (!targetCanon || ck !== targetCanon);
+  });
 }
 
 /**
@@ -301,7 +308,10 @@ export function resolveClientProductPrice({
   invoiceHistory = [],
   products = [],
 } = {}) {
-  const candidateNames = [linkedProduct, productName]
+  const rawCandidates = [linkedProduct, productName]
+    .map(n => String(n || '').trim())
+    .filter(Boolean);
+  const candidateNames = rawCandidates
     .map(n => normalizeProductKey(n))
     .filter(Boolean);
 
@@ -309,9 +319,21 @@ export function resolveClientProductPrice({
     return { price: 0, unit: 'Ltr', gst: '5', hsn: '', source: 'none' };
   }
 
+  const resolver = createProductResolver({ products, leads, invoiceHistory });
+  const targetResolved = resolver.resolve(productName, linkedProduct);
+  const candidateCanonKeys = new Set([
+    ...rawCandidates.map(n => canonicalProductKey(n)).filter(Boolean),
+    ...(targetResolved.canonicalKey ? [targetResolved.canonicalKey] : []),
+  ]);
+
   const matchesName = (raw) => {
     const key = normalizeProductKey(raw);
-    return key && candidateNames.includes(key);
+    if (key && candidateNames.includes(key)) return true;
+    const ck = canonicalProductKey(raw);
+    if (ck && candidateCanonKeys.has(ck)) return true;
+    const r = resolver.resolve(raw);
+    if (r.canonicalKey && targetResolved.canonicalKey && r.canonicalKey === targetResolved.canonicalKey) return true;
+    return rawCandidates.some(cand => areProductsEquivalent(raw, cand, products));
   };
 
   // 1. Lead's own saved productPrices
@@ -424,9 +446,9 @@ export function resolveClientProductPrice({
     }
   }
 
-  // 5. Catalog product fallback
+  // 5. Catalog product fallback (exact or variant-resolved)
   if (Array.isArray(products)) {
-    const cat = products.find(p => matchesName(p?.name));
+    const cat = products.find(p => matchesName(p?.name)) || targetResolved.catalogProduct || null;
     if (cat) {
       return {
         price: parseFloat(cat.price) || 0,
@@ -475,15 +497,17 @@ export function syncLeadProductsFromInvoice(lead, invoice, versionOverride = nul
       }));
   } else {
     const matchedKeys = new Set();
+    const keyOf = (nm) => canonicalProductKey(nm) || normalizeProductKey(nm);
     nextProductList = existingList.map(item => {
-      const itemKey = normalizeProductKey(item?.name);
-      const linkedKey = normalizeProductKey(item?.linkedProduct);
+      const itemKey = keyOf(item?.name);
+      const linkedKey = keyOf(item?.linkedProduct);
       const invItem = latestItems.find(it => {
-        const k = normalizeProductKey(it?.name);
-        return k && (k === itemKey || (linkedKey && k === linkedKey));
+        const k = keyOf(it?.name);
+        return (k && (k === itemKey || (linkedKey && k === linkedKey)))
+          || areProductsEquivalent(item?.linkedProduct || item?.name, it?.name);
       });
       if (!invItem) return item;
-      matchedKeys.add(normalizeProductKey(invItem.name));
+      matchedKeys.add(keyOf(invItem.name));
       return {
         ...item,
         price: parseFloat(invItem.price) || item.price || 0,
@@ -495,9 +519,9 @@ export function syncLeadProductsFromInvoice(lead, invoice, versionOverride = nul
     });
     // Append any newly added invoice items that weren't in lead.productList yet
     latestItems.forEach(invItem => {
-      const k = normalizeProductKey(invItem?.name);
+      const k = keyOf(invItem?.name);
       if (!k || matchedKeys.has(k)) return;
-      const alreadyInList = nextProductList.some(it => normalizeProductKey(it?.name) === k);
+      const alreadyInList = nextProductList.some(it => keyOf(it?.name) === k);
       if (!alreadyInList) {
         nextProductList.push({
           name: invItem.name.trim(),

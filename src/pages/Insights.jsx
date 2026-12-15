@@ -4,6 +4,7 @@ import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
 import { DATA_CONFIG, parseLocation } from '../utils/dataConfig';
 import { buildCustomerDirectory } from '../utils/customerProfiles';
+import { createProductResolver } from '../utils/productIntelligence';
 import { useEscapeClose } from '../hooks/useModalBackHistory';
 
 export default function Insights() {
@@ -12,6 +13,7 @@ export default function Insights() {
     customers,
     customerNotes,
     invoiceHistory,
+    products,
     syncPastInvoicePricesToProfiles,
     saveCustomerProfile,
     showBanner,
@@ -28,14 +30,24 @@ export default function Insights() {
     customerName: '', companyName: '', contact: '', email: '', gst: '', city: '', state: '', address: '', notes: '',
   });
 
+  const productResolver = useMemo(
+    () => createProductResolver({ products, leads, invoiceHistory }),
+    [products, leads, invoiceHistory]
+  );
+
   const directory = useMemo(
     () => buildCustomerDirectory({ leads, invoiceHistory, customers, customerNotes }),
     [leads, invoiceHistory, customers, customerNotes]
   );
 
+  const [reorderCutoffMs] = useState(() => Date.now() - 30 * 86400000);
   const billedCustomers = useMemo(() => directory.filter(c => c.confirmedCount > 0), [directory]);
   const vipCustomers = useMemo(() => directory.filter(c => c.isVip), [directory]);
   const repeatCustomers = useMemo(() => directory.filter(c => c.isRepeat), [directory]);
+  const reorderDueCustomers = useMemo(
+    () => directory.filter(c => c.confirmedCount > 0 && c.lastActivityMs > 0 && c.lastActivityMs < reorderCutoffMs),
+    [directory, reorderCutoffMs]
+  );
   const dueCustomers = useMemo(() => directory.filter(c => c.totalOutstanding > 0), [directory]);
   const quoteCustomers = useMemo(() => directory.filter(c => c.openQuoteCount > 0), [directory]);
   const rateCustomers = useMemo(() => directory.filter(c => c.savedRatesCount > 0), [directory]);
@@ -45,6 +57,7 @@ export default function Insights() {
     let base = directory;
     if (filterTab === 'vip') base = vipCustomers;
     else if (filterTab === 'repeat') base = repeatCustomers;
+    else if (filterTab === 'reorder') base = reorderDueCustomers;
     else if (filterTab === 'due') base = dueCustomers;
     else if (filterTab === 'quotes') base = quoteCustomers;
     else if (filterTab === 'rates') base = rateCustomers;
@@ -52,16 +65,29 @@ export default function Insights() {
 
     const q = search.trim().toLowerCase();
     if (!q) return base;
-    return base.filter(c =>
-      c.name?.toLowerCase().includes(q) ||
-      (c.contact || '').includes(q) ||
-      c.city?.toLowerCase().includes(q) ||
-      c.state?.toLowerCase().includes(q) ||
-      c.gst?.toLowerCase().includes(q) ||
-      c.email?.toLowerCase().includes(q) ||
-      c.companyName?.toLowerCase().includes(q)
-    );
-  }, [directory, vipCustomers, repeatCustomers, dueCustomers, quoteCustomers, rateCustomers, notedCustomers, filterTab, search]);
+    return base.filter(c => {
+      const productMatched =
+        (c.productPrices || []).some(pp => productResolver.matchesQuery(pp?.productName, q)) ||
+        (c.invoices || []).some(inv => {
+          const lat = inv?.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
+          return (lat?.items || []).some(it => productResolver.matchesQuery(it?.name, q, it?.linkedProduct));
+        }) ||
+        (c.leads || []).some(l =>
+          productResolver.matchesQuery(l?.product, q, l?.linkedProduct) ||
+          (l?.productList || []).some(it => productResolver.matchesQuery(it?.name, q, it?.linkedProduct))
+        );
+      return (
+        c.name?.toLowerCase().includes(q) ||
+        (c.contact || '').includes(q) ||
+        c.city?.toLowerCase().includes(q) ||
+        c.state?.toLowerCase().includes(q) ||
+        c.gst?.toLowerCase().includes(q) ||
+        c.email?.toLowerCase().includes(q) ||
+        c.companyName?.toLowerCase().includes(q) ||
+        productMatched
+      );
+    });
+  }, [directory, vipCustomers, repeatCustomers, reorderDueCustomers, dueCustomers, quoteCustomers, rateCustomers, notedCustomers, filterTab, search, productResolver]);
 
   const activeLeads = leads.filter(l => !DATA_CONFIG.getDeadStatusLabels().includes(l.status)).length;
   const wonCount = leads.filter(l => DATA_CONFIG.getWonStatusLabels().includes(l.status)).length;
@@ -164,7 +190,7 @@ export default function Insights() {
             <input
               value={search}
               onChange={e => { setSearch(e.target.value); setVisibleCount(30); }}
-              placeholder="Search name, phone, city, GSTIN, email..."
+              placeholder="Search name, phone, city, product, GSTIN..."
               style={{ paddingLeft: '2rem', fontSize: '0.82rem' }}
             />
           </div>
@@ -175,6 +201,7 @@ export default function Insights() {
             { id: 'all', label: 'All', count: directory.length },
             { id: 'vip', label: 'VIP', count: vipCustomers.length },
             { id: 'repeat', label: 'Repeat', count: repeatCustomers.length },
+            { id: 'reorder', label: 'Due Reorder (30d+)', count: reorderDueCustomers.length },
             { id: 'due', label: 'Balance Due', count: dueCustomers.length },
             { id: 'quotes', label: 'Open Quotes', count: quoteCustomers.length },
             { id: 'rates', label: 'Saved Rates', count: rateCustomers.length },

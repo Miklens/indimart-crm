@@ -5,18 +5,23 @@ import { useAppUI } from '../context/AppUIContext';
 import { getLocalYmd, normalizeDeliveryStatus } from '../utils/dataConfig';
 import { sanitizeSpreadsheetCell } from '../utils/security';
 import { downloadBlobFile } from '../utils/exportReports';
-import { getSalesTeamMembers, getSalesPersonColor, getInvoiceSalesPerson } from '../utils/salesTeam';
+import { getSalesTeamMembers, getSalesPersonColor, getInvoiceSalesPerson, parseInvoiceYmd } from '../utils/salesTeam';
+import { createProductResolver } from '../utils/productIntelligence';
 import { useModalBackHistory } from '../hooks/useModalBackHistory';
 const InvoiceModal = lazy(() => import('../components/InvoiceModal'));
 import LeadDetails from '../components/LeadDetails';
 
 export default function Invoices() {
-  const { invoiceHistory, leads, customers, companySettings, updateInvoiceField, updateInvoicePayment, deleteInvoice, deleteInvoiceVersion, showBanner } = useApp();
+  const { invoiceHistory, leads, customers, products, companySettings, updateInvoiceField, updateInvoicePayment, deleteInvoice, deleteInvoiceVersion, showBanner } = useApp();
   const { openCustomer360, pendingInvoiceNo, clearPendingInvoiceNo } = useAppUI();
   const [search, setSearch] = useState('');
   const [payFilter, setPayFilter] = useState('all');
   const [deliveryFilter, setDeliveryFilter] = useState('all');
   const [salesPersonFilter, setSalesPersonFilter] = useState('all');
+  const productResolver = useMemo(
+    () => createProductResolver({ products, leads, invoiceHistory }),
+    [products, leads, invoiceHistory]
+  );
   const teamMembers = useMemo(
     () => getSalesTeamMembers(companySettings, invoiceHistory, leads, customers),
     [companySettings, invoiceHistory, leads, customers]
@@ -108,13 +113,14 @@ export default function Invoices() {
       const city = (inv.customerCity || inv.city || '').toLowerCase();
       const leadId = (inv.leadId || '').toLowerCase();
       const itemNames = (latest.items || []).map(it => it?.name || '').join(' ').toLowerCase();
-      return inv.invoiceNumber.toLowerCase().includes(s) || name.includes(s) || contact.includes(s) || city.includes(s) || ps.toLowerCase().includes(s) || ds.toLowerCase().includes(s) || leadId.includes(s) || itemNames.includes(s) || sp.toLowerCase().includes(s);
+      const productMatched = (latest.items || []).some(it => productResolver.matchesQuery(it?.name, s, it?.linkedProduct));
+      return inv.invoiceNumber.toLowerCase().includes(s) || name.includes(s) || contact.includes(s) || city.includes(s) || ps.toLowerCase().includes(s) || ds.toLowerCase().includes(s) || leadId.includes(s) || itemNames.includes(s) || sp.toLowerCase().includes(s) || productMatched;
     })
     .sort((a, b) => {
       const nd = getInvNum(b) - getInvNum(a);
       if (nd !== 0) return nd;
       return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
-    }), [invoiceHistory, payFilter, deliveryFilter, salesPersonFilter, search]);
+    }), [invoiceHistory, payFilter, deliveryFilter, salesPersonFilter, search, productResolver]);
 
   const handlePaymentStatus = (invNo, val) => {
     const inv = invoiceHistory.find(i => i.invoiceNumber === invNo);
@@ -138,6 +144,14 @@ export default function Invoices() {
   };
 
   const payColor = (ps) => ps === 'Paid' ? '#10b981' : ps === 'Partial' ? '#f59e0b' : '#ef4444';
+  const todayMs = useMemo(() => new Date(`${getLocalYmd()}T12:00:00`).getTime(), []);
+  const getOpenAgeDays = (inv, latest) => {
+    if ((latest?.paymentStatus || 'Pending') === 'Paid') return 0;
+    const ymd = parseInvoiceYmd(latest?.invoiceDate || inv?.invoiceDate, inv?.createdAt);
+    if (!ymd) return 0;
+    const diff = Math.floor((todayMs - new Date(`${ymd}T12:00:00`).getTime()) / 86400000);
+    return diff >= 7 ? diff : 0;
+  };
 
   if (viewLeadId) return <LeadDetails leadId={viewLeadId} onBack={() => setViewLeadId(null)} />;
 
@@ -249,6 +263,7 @@ export default function Invoices() {
             const received = parseFloat(latest.receivedAmount) || 0;
             const pending = Math.max(0, total - received);
             const ps = latest.paymentStatus || 'Pending';
+            const openDays = getOpenAgeDays(inv, latest);
 
             return (
               <div 
@@ -300,6 +315,11 @@ export default function Invoices() {
                       }}>
                         {ps}
                       </span>
+                      {openDays > 0 && (
+                        <span style={{ fontSize: '0.62rem', fontWeight: 700, padding: '2px 6px', borderRadius: 999, background: 'rgba(245,158,11,0.14)', color: '#fbbf24', border: '1px solid rgba(245,158,11,0.35)' }}>
+                          {openDays}d open
+                        </span>
+                      )}
                       {hasVersions && (
                         <button
                           onClick={() => toggleVersions(inv.invoiceNumber)}
@@ -517,6 +537,7 @@ export default function Invoices() {
               const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
               const hasVersions = (inv.versions?.length || 0) > 1;
               const isExpanded = expandedVersions.has(inv.invoiceNumber);
+              const openDays = getOpenAgeDays(inv, latest);
 
               return (
                 <React.Fragment key={inv.invoiceNumber}>
@@ -545,7 +566,12 @@ export default function Invoices() {
                         )}
                       </div>
                     </td>
-                    <td style={{ fontSize: '0.8rem', color: 'var(--text-dim)', whiteSpace: 'nowrap' }}>{latest.invoiceDate || '—'}</td>
+                    <td style={{ fontSize: '0.8rem', color: 'var(--text-dim)', whiteSpace: 'nowrap' }}>
+                      <div>{latest.invoiceDate || '—'}</div>
+                      {openDays > 0 && (
+                        <span style={{ fontSize: '0.62rem', fontWeight: 700, color: '#fbbf24' }}>{openDays}d open</span>
+                      )}
+                    </td>
                     <td>
                       <div style={{ fontWeight: 700, color: 'var(--text-main)', cursor: 'pointer' }}
                         onClick={() => openCustomer360({ name: inv.customerName, contact: inv.customerContact, city: inv.customerCity })}>

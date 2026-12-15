@@ -2,6 +2,7 @@ import { useState, useMemo } from 'react';
 import { Tag, Plus, Edit3, Trash2, Check, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { findCustomerProfile, getSavedPricesForClient } from '../utils/customerPricing';
+import { createProductResolver } from '../utils/productIntelligence';
 
 export default function ClientPricingCard({ lead = null, contact = '', customerName = '', city = '', state = '', gst = '', compact = false }) {
   const { customers, invoiceHistory, products, upsertClientProductPrice, removeClientProductPrice, showBanner } = useApp();
@@ -55,7 +56,9 @@ export default function ClientPricingCard({ lead = null, contact = '', customerN
   };
 
   const handleProductNameChange = (val) => {
-    const cat = products.find(p => String(p.name || '').trim().toLowerCase() === val.trim().toLowerCase());
+    const resolver = createProductResolver({ products });
+    const resolved = resolver.resolve(val);
+    const cat = resolved.catalogProduct || null;
     setEditing(prev => ({
       ...prev,
       productName: val,

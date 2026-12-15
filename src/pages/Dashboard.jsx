@@ -22,6 +22,7 @@ import {
   parseInvoiceYmd,
   computeSalespersonAnalytics,
 } from '../utils/salesTeam';
+import { computeProductDemandAnalytics } from '../utils/productDemand';
 import { exportElementToPdf } from '../utils/exportReports';
 
 Chart.register(
@@ -189,6 +190,34 @@ export default function Dashboard() {
     dateFrom: periodRange.from,
     dateTo: periodRange.to,
   }), [teamMembers, invoiceHistory, leads, commissionBasis, commissionEnabled, periodRange.from, periodRange.to]);
+
+  const demandSnapshot = useMemo(() => computeProductDemandAnalytics({
+    leads: periodLeads,
+    invoiceHistory: periodInvoices,
+    products,
+  }), [periodLeads, periodInvoices, products]);
+
+  const overdueFollowUpsCount = useMemo(() => {
+    const deadSet = new Set(DATA_CONFIG.getDeadStatusLabels());
+    return leads.filter(l => l.followUpDate && l.followUpDate < todayStr && !deadSet.has(l.status)).length;
+  }, [leads, todayStr]);
+
+  const agingQuotesCount = useMemo(() => {
+    const todayMs = new Date(`${todayStr}T12:00:00`).getTime();
+    return invoiceHistory.filter(inv => {
+      if (isConfirmedOrderInvoice(inv)) return false;
+      const latest = inv?.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
+      const ymd = parseInvoiceYmd(latest?.invoiceDate || inv?.invoiceDate, inv?.createdAt);
+      if (!ymd) return false;
+      const days = Math.floor((todayMs - new Date(`${ymd}T12:00:00`).getTime()) / 86400000);
+      return days >= 7;
+    }).length;
+  }, [invoiceHistory, todayStr]);
+
+  const topRevenueProduct = useMemo(
+    () => [...demandSnapshot.productsList].sort((a, b) => b.salesRevenue - a.salesRevenue)[0] || null,
+    [demandSnapshot.productsList]
+  );
 
   const todayLeadsCount = leads.filter(l => l.date && l.date.startsWith(todayStr)).length;
   const todayFollowUpsCount = leads.filter(l => l.followUpDate === todayStr && !DATA_CONFIG.getDeadStatusLabels().includes(l.status)).length;
@@ -429,23 +458,13 @@ export default function Dashboard() {
       });
     }
 
-    // 2. Top product categories bar
-    const categoryRevenue = {};
-    const wonLabels = DATA_CONFIG.getWonStatusLabels();
-    periodLeads.filter(l => wonLabels.includes(l.status)).forEach(l => {
-      (l.productList || [{ name: l.product, price: l.orderValue, qty: 1 }]).forEach(item => {
-        if (!item.name) return;
-        const clean = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-        const resolvedName = item.linkedProduct || l.linkedProduct || item.name;
-        const matchedProduct = products.find(p => clean(p.name) === clean(resolvedName))
-          || products.find(p => clean(p.name) === clean(item.name));
-        const category = matchedProduct?.category || 'Other Products';
-        const amount = (parseFloat(item.price) || 0) * (parseFloat(item.qty) || 1);
-        categoryRevenue[category] = (categoryRevenue[category] || 0) + amount;
-      });
-    });
-    if (canvasRefs.product.current && Object.keys(categoryRevenue).length) {
-      const topCats = Object.entries(categoryRevenue).sort((a, b) => b[1] - a[1]).slice(0, 6);
+    // 2. Top product categories bar (sourced from confirmed invoice revenue + variant unification)
+    const topCats = demandSnapshot.categoriesList
+      .filter(c => c.salesRevenue > 0)
+      .sort((a, b) => b.salesRevenue - a.salesRevenue)
+      .slice(0, 6)
+      .map(c => [c.name, c.salesRevenue]);
+    if (canvasRefs.product.current && topCats.length) {
       chartsRef.current.product = new Chart(canvasRefs.product.current, {
         type: 'bar',
         data: {
@@ -671,7 +690,7 @@ export default function Dashboard() {
     }
 
     return () => { Object.values(chartsRef.current).forEach(c => c?.destroy()); };
-  }, [periodLeads, products, paidInvoices, statusBreakdown, canvasRefs, themeMode, periodFilter]);
+  }, [periodLeads, demandSnapshot.categoriesList, paidInvoices, statusBreakdown, canvasRefs, themeMode, periodFilter]);
 
   const exportPDF = useCallback(async () => {
     setExporting(true);
@@ -702,7 +721,17 @@ export default function Dashboard() {
           <div style={{ width: 9, height: 9, borderRadius: '50%', background: '#10b981', boxShadow: '0 0 10px #10b981', animation: 'pulseGlow 2s infinite', flexShrink: 0 }} />
           <span style={{ fontWeight: 800, fontSize: '0.84rem', color: 'var(--text-main)' }}>Today&apos;s CRM Pulse</span>
           <span style={{ fontSize: '0.8rem', color: 'var(--text-dim)' }}>
-            <strong style={{ color: '#10b981' }}>{todayLeadsCount}</strong> new leads • <strong style={{ color: '#f59e0b' }}>{todayFollowUpsCount}</strong> tasks due
+            <strong style={{ color: '#10b981' }}>{todayLeadsCount}</strong> new leads •{' '}
+            <strong style={{ color: '#f59e0b' }}>{todayFollowUpsCount}</strong> due today
+            {overdueFollowUpsCount > 0 && (
+              <> • <strong style={{ color: '#ef4444' }}>{overdueFollowUpsCount} overdue</strong></>
+            )}
+            {agingQuotesCount > 0 && (
+              <> • <strong style={{ color: '#c084fc', cursor: 'pointer' }} onClick={() => setCurrentSection('invoices')}>{agingQuotesCount} aging quotes (7d+)</strong></>
+            )}
+            {topRevenueProduct?.salesRevenue > 0 && (
+              <> • #1 Product: <strong style={{ color: '#38bdf8', cursor: 'pointer' }} onClick={() => setCurrentSection('demand')}>{topRevenueProduct.name} (₹{topRevenueProduct.salesRevenue.toLocaleString('en-IN')})</strong></>
+            )}
           </span>
         </div>
         <button
@@ -975,11 +1004,11 @@ export default function Dashboard() {
           spanClass="dash-span-6"
           height={240}
           title="Top Categories by Revenue"
-          subtitle="Confirmed sales revenue split across product categories"
-          badge="Catalog Mix"
+          subtitle="Confirmed invoice revenue split across unified product categories"
+          badge="Verified Mix"
           badgeColor="#10b981"
           canvasRef={refProduct}
-          hasData={periodLeads.filter(l => DATA_CONFIG.getWonStatusLabels().includes(l.status)).length > 0}
+          hasData={demandSnapshot.categoriesList.some(c => c.salesRevenue > 0)}
         />
 
         {/* Row 2 Right: City-wise Revenue Performance (6 cols) */}

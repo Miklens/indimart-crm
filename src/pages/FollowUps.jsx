@@ -47,7 +47,11 @@ export default function FollowUps() {
       if (filter === 'upcoming') return t.followUpDate > today && t.followUpDate <= next7;
       return true;
     })
-    .sort((a, b) => new Date(a.followUpDate) - new Date(b.followUpDate));
+    .sort((a, b) => {
+      const dateDiff = new Date(a.followUpDate) - new Date(b.followUpDate);
+      if (dateDiff !== 0) return dateDiff;
+      return (parseFloat(b.orderValue) || 0) - (parseFloat(a.orderValue) || 0);
+    });
 
   const formatDateString = (date) => {
     const y = date.getFullYear();
@@ -370,9 +374,17 @@ export default function FollowUps() {
                           {isOvr ? <AlertCircle size={12} /> : <Calendar size={12} />}
                           {normalizeDisplayDate(task.followUpDate)}
                         </div>
-                        <input type="date" className="table-inline-input" value={task.followUpDate || ''}
-                          onChange={e => { updateLead(task.id, { followUpDate: e.target.value }); showBanner(`✅ Follow-up rescheduled`, 'success'); }}
-                          style={{ fontSize: '0.68rem', padding: '2px 4px' }} />
+                        <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
+                          <input type="date" className="table-inline-input" value={task.followUpDate || ''}
+                            onChange={e => { updateLead(task.id, { followUpDate: e.target.value }); showBanner(`✅ Follow-up rescheduled`, 'success'); }}
+                            style={{ fontSize: '0.68rem', padding: '2px 4px', width: 'auto' }} />
+                          <button type="button" onClick={() => { updateLead(task.id, { followUpDate: addDaysToToday(1) }); showBanner('Rescheduled for Tomorrow', 'success'); }}
+                            style={{ fontSize: '0.65rem', padding: '2px 5px', borderRadius: 4, background: 'var(--bg-card2)', border: '1px solid var(--glass-border)', color: 'var(--text-main)', cursor: 'pointer' }}
+                            title="Snooze to Tomorrow">+1d</button>
+                          <button type="button" onClick={() => { updateLead(task.id, { followUpDate: addDaysToToday(3) }); showBanner('Rescheduled +3 Days', 'success'); }}
+                            style={{ fontSize: '0.65rem', padding: '2px 5px', borderRadius: 4, background: 'var(--bg-card2)', border: '1px solid var(--glass-border)', color: 'var(--text-main)', cursor: 'pointer' }}
+                            title="Snooze +3 Days">+3d</button>
+                        </div>
                       </td>
                       <td>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -408,7 +420,14 @@ export default function FollowUps() {
                           <span style={{ fontSize: '0.68rem', color: 'var(--text-dim)' }}>{DATA_CONFIG.getSimpleStatusLabel(task.status)}</span>
                         </div>
                       </td>
-                      <td style={{ fontSize: '0.83rem' }}>{task.product}</td>
+                      <td style={{ fontSize: '0.83rem' }}>
+                        <div>{task.product}</div>
+                        {(parseFloat(task.orderValue) || 0) > 0 && (
+                          <div style={{ fontSize: '0.7rem', color: '#10b981', fontWeight: 700, marginTop: 2 }}>
+                            ₹{Number(task.orderValue).toLocaleString('en-IN')}
+                          </div>
+                        )}
+                      </td>
                       <td>
                         <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
                           {getTelLink(task.contact) && (

@@ -13,11 +13,30 @@
  */
 
 import {
-  collection, doc, setDoc, getDoc, getDocs, updateDoc,
+  collection, doc, setDoc, getDoc, getDocFromCache, getDocs, updateDoc,
   deleteDoc, writeBatch, onSnapshot, serverTimestamp,
-  query, orderBy, limit, runTransaction
+  query, orderBy, limit, runTransaction, waitForPendingWrites
 } from 'firebase/firestore';
 import { getDb } from '../firebase';
+
+async function getDocOfflineSafe(docRef, timeoutMs = 2500) {
+  const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  if (isOffline) {
+    try {
+      return await getDocFromCache(docRef);
+    } catch {
+      return await getDoc(docRef);
+    }
+  }
+  try {
+    return await Promise.race([
+      getDoc(docRef),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('firestore-timeout')), timeoutMs)),
+    ]);
+  } catch {
+    return await getDocFromCache(docRef);
+  }
+}
 
 // ─── Collection refs ────────────────────────────────────────────────────────
 
@@ -44,28 +63,46 @@ export async function fsCreateLeadSafe(leadDataWithoutId, minFallbackNum = 1) {
     const id = 'IM' + String(minFallbackNum).padStart(3, '0');
     return { id, data: { ...leadDataWithoutId, id } };
   }
+  const queueOfflineLead = () => {
+    const fallbackId = 'IM' + String(minFallbackNum).padStart(3, '0');
+    const payload = { ...leadDataWithoutId, id: fallbackId };
+    setDoc(ref('leads', fallbackId), clean({ ...payload, _updatedAt: serverTimestamp() }), { merge: true }).catch(() => {});
+    setDoc(ref('meta', 'app'), { lastLeadNumber: minFallbackNum, _updatedAt: serverTimestamp() }, { merge: true }).catch(() => {});
+    return { id: fallbackId, data: payload, queuedOffline: true };
+  };
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return queueOfflineLead();
+  }
   const metaRef = ref('meta', 'app');
-  return await runTransaction(db, async (tx) => {
-    const metaSnap = await tx.get(metaRef);
-    const cur = metaSnap.exists() ? (parseInt(metaSnap.data()?.lastLeadNumber, 10) || 0) : 0;
-    let candidateNum = Math.max(cur + 1, minFallbackNum);
-    let finalId = 'IM' + String(candidateNum).padStart(3, '0');
-    let leadRef = ref('leads', finalId);
+  try {
+    return await Promise.race([
+      runTransaction(db, async (tx) => {
+        const metaSnap = await tx.get(metaRef);
+        const cur = metaSnap.exists() ? (parseInt(metaSnap.data()?.lastLeadNumber, 10) || 0) : 0;
+        let candidateNum = Math.max(cur + 1, minFallbackNum);
+        let finalId = 'IM' + String(candidateNum).padStart(3, '0');
+        let leadRef = ref('leads', finalId);
 
-    // Verify slot is genuinely unused in Firestore before writing (prevents overwriting/merging into existing leads)
-    for (let attempt = 0; attempt < 25; attempt++) {
-      const existingSnap = await tx.get(leadRef);
-      if (!existingSnap.exists()) break;
-      candidateNum++;
-      finalId = 'IM' + String(candidateNum).padStart(3, '0');
-      leadRef = ref('leads', finalId);
-    }
+        // Verify slot is genuinely unused in Firestore before writing (prevents overwriting/merging into existing leads)
+        for (let attempt = 0; attempt < 25; attempt++) {
+          const existingSnap = await tx.get(leadRef);
+          if (!existingSnap.exists()) break;
+          candidateNum++;
+          finalId = 'IM' + String(candidateNum).padStart(3, '0');
+          leadRef = ref('leads', finalId);
+        }
 
-    const payload = { ...leadDataWithoutId, id: finalId };
-    tx.set(leadRef, clean({ ...payload, _updatedAt: serverTimestamp() }));
-    tx.set(metaRef, { lastLeadNumber: candidateNum, _updatedAt: serverTimestamp() }, { merge: true });
-    return { id: finalId, data: payload };
-  });
+        const payload = { ...leadDataWithoutId, id: finalId };
+        tx.set(leadRef, clean({ ...payload, _updatedAt: serverTimestamp() }));
+        tx.set(metaRef, { lastLeadNumber: candidateNum, _updatedAt: serverTimestamp() }, { merge: true });
+        return { id: finalId, data: payload };
+      }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('tx-offline-timeout')), 3500)),
+    ]);
+  } catch (err) {
+    console.warn('fsCreateLeadSafe offline/timeout fallback, queuing in IndexedDB:', err?.code || err?.message);
+    return queueOfflineLead();
+  }
 }
 
 export async function fsBatchSetInvoices(invoicesList) {
@@ -119,13 +156,18 @@ export async function fsDeleteLead(id) {
   await deleteDoc(ref('leads', id));
 }
 
-export function fsListenLeads(callback, maxDocs = 2000) {
+export function fsListenLeads(callback, maxDocs = 2000, onMeta = null) {
   const q = maxDocs > 0
     ? query(col('leads'), orderBy('timestamp', 'desc'), limit(maxDocs))
     : query(col('leads'), orderBy('timestamp', 'desc'));
   return onSnapshot(
     q,
-    snap => callback(snap.docs.map(d => ({ ...d.data(), _fsId: d.id }))),
+    { includeMetadataChanges: true },
+    snap => {
+      const pendingCount = snap.docs.reduce((c, d) => c + (d.metadata?.hasPendingWrites ? 1 : 0), 0);
+      onMeta?.({ hasPendingWrites: snap.metadata?.hasPendingWrites || pendingCount > 0, pendingCount, fromCache: Boolean(snap.metadata?.fromCache) });
+      callback(snap.docs.map(d => ({ ...d.data(), _fsId: d.id })));
+    },
     err => console.error('leads listener:', err)
   );
 }
@@ -160,13 +202,18 @@ export async function fsDeleteInvoice(invoiceNumber) {
   await deleteDoc(ref('invoices', safeInvoiceId(invoiceNumber)));
 }
 
-export function fsListenInvoices(callback, maxDocs = 2000) {
+export function fsListenInvoices(callback, maxDocs = 2000, onMeta = null) {
   const q = maxDocs > 0
     ? query(col('invoices'), orderBy('createdAt', 'desc'), limit(maxDocs))
     : query(col('invoices'), orderBy('createdAt', 'desc'));
   return onSnapshot(
     q,
-    snap => callback(snap.docs.map(d => ({ ...d.data(), _fsId: d.id }))),
+    { includeMetadataChanges: true },
+    snap => {
+      const pendingCount = snap.docs.reduce((c, d) => c + (d.metadata?.hasPendingWrites ? 1 : 0), 0);
+      onMeta?.({ hasPendingWrites: snap.metadata?.hasPendingWrites || pendingCount > 0, pendingCount, fromCache: Boolean(snap.metadata?.fromCache) });
+      callback(snap.docs.map(d => ({ ...d.data(), _fsId: d.id })));
+    },
     err => console.error('invoices listener:', err)
   );
 }
@@ -315,8 +362,12 @@ export function fsListenSettings(callback, onError = null) {
 export async function fsGetMeta() {
   const db = getDb();
   if (!db) return null;
-  const snap = await getDoc(ref('meta', 'app'));
-  return snap.exists() ? snap.data() : null;
+  try {
+    const snap = await getDocOfflineSafe(ref('meta', 'app'));
+    return snap.exists() ? snap.data() : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function fsSetSettings(settings) {
@@ -342,12 +393,15 @@ export async function fsAllocateNextLeadId(minFallbackNum = 1) {
 export async function fsGetMaxInvoiceNumber(localFallbackMax = 100) {
   let max = Number.isFinite(Number(localFallbackMax)) ? Math.max(100, Number(localFallbackMax)) : 100;
   try {
-    const metaSnap = await getDoc(ref('meta', 'app'));
+    const metaSnap = await getDocOfflineSafe(ref('meta', 'app'), 2000);
     const cachedNum = metaSnap.exists() ? Number(metaSnap.data()?.lastInvoiceNumber) : NaN;
     if (Number.isFinite(cachedNum) && cachedNum > max) {
       return cachedNum;
     }
     if (Number.isFinite(cachedNum) && cachedNum >= 100) {
+      return max;
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       return max;
     }
     // Only backfill from newest 25 invoices if meta/app doesn't have lastInvoiceNumber yet
@@ -366,6 +420,12 @@ export async function fsGetMaxInvoiceNumber(localFallbackMax = 100) {
     fsSetMeta({ lastInvoiceNumber: max }).catch(() => {});
   }
   return max;
+}
+
+export async function fsWaitForPendingWrites() {
+  const db = getDb();
+  if (!db) return;
+  await waitForPendingWrites(db);
 }
 
 // ─── Meta ────────────────────────────────────────────────────────────────────

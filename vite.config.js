@@ -1,9 +1,25 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
+function swPrecacheManifestPlugin() {
+  return {
+    name: 'sw-precache-manifest',
+    generateBundle(_options, bundle) {
+      const assets = Object.keys(bundle)
+        .filter((fileName) => fileName.startsWith('assets/') && /\.(js|css)$/.test(fileName))
+        .map((fileName) => `/${fileName}`);
+      this.emitFile({
+        type: 'asset',
+        fileName: 'sw-precache.json',
+        source: JSON.stringify({ generatedAt: Date.now(), assets }),
+      });
+    },
+  };
+}
+
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), swPrecacheManifestPlugin()],
   build: {
     sourcemap: false,
     rollupOptions: {

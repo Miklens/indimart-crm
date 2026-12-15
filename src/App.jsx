@@ -74,7 +74,7 @@ const MOBILE_NAV = [
 ];
 
 function AuthenticatedShell({ theme, onThemeToggle, onSignOut, onLock }) {
-  const { currentSection, setCurrentSection, leads, gsUrl, gmailSyncing, lastGmailSync, syncGmailLeadsNow, showBanner } = useApp();
+  const { currentSection, setCurrentSection, leads, gsUrl, gmailSyncing, lastGmailSync, syncGmailLeadsNow, showBanner, pendingSyncCount } = useApp();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [customer360, setCustomer360] = useState(null);
@@ -466,7 +466,12 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut, onLock }) {
 
         {!isOnline && (
           <div className="offline-pill" role="status">
-            <WifiOff size={13} /> Offline — reconnect to sync live CRM data
+            <WifiOff size={13} /> Offline Mode — invoices &amp; leads saved locally{pendingSyncCount > 0 ? ` (${pendingSyncCount} queued for Firebase sync)` : ''}
+          </div>
+        )}
+        {isOnline && pendingSyncCount > 0 && (
+          <div className="offline-pill" role="status" style={{ background: 'rgba(16,185,129,0.14)', borderColor: 'rgba(16,185,129,0.35)', color: '#10b981' }}>
+            <RefreshCw size={13} className="spin" /> Syncing {pendingSyncCount} queued change{pendingSyncCount !== 1 ? 's' : ''} to Firebase...
           </div>
         )}
 

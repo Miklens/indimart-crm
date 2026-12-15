@@ -153,13 +153,13 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
   const completeQuickUnlock = useCallback(async (cfg, methodLabel) => {
     clearMfaFailures(uid);
     if (cfg) {
-      await touchTrustedDevice(cfg, device).catch(() => {});
-      await fsRecordSecurityEvent(cfg, {
+      touchTrustedDevice(cfg, device).catch(() => {});
+      fsRecordSecurityEvent(cfg, {
         type: 'QUICK_UNLOCK',
         deviceId: device.deviceId,
         deviceLabel: device.label,
         detail: `${methodLabel} (${userEmail})`,
-      });
+      }).catch(() => {});
     }
     saveMfaTabSession(uid, device.deviceId);
     saveMfaTrustedPass(uid, device.deviceId);
@@ -309,14 +309,14 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
         // 3. Trusted device without launch-lock (or brand-new device when 2FA/OTP not enabled yet) -> trust & alert
         if (newDev) {
           const hadPriorDevices = Array.isArray(cfg.trustedDevices) && cfg.trustedDevices.length > 0;
-          await trustDeviceInMfa(cfg, device);
-          await fsRecordSecurityEvent(cfg, {
+          trustDeviceInMfa(cfg, device).catch(() => {});
+          fsRecordSecurityEvent(cfg, {
             type: hadPriorDevices ? 'NEW_DEVICE_LOGIN' : 'DEVICE_REGISTERED',
             deviceId: device.deviceId,
             deviceLabel: device.label,
             detail: hadPriorDevices ? `New device signed in (${userEmail})` : `Initial device registered (${userEmail})`,
-          });
-          if (hadPriorDevices && meta?.gsUrl) {
+          }).catch(() => {});
+          if (hadPriorDevices && meta?.gsUrl && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
             gsSendSecurityAlert(meta.gsUrl, meta.gsApiSecret || '', {
               alertEmail: cfg.securityAlertEmail || userEmail,
               deviceId: device.deviceId,
@@ -326,7 +326,7 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
             }).catch(() => {});
           }
         } else {
-          await touchTrustedDevice(cfg, device);
+          touchTrustedDevice(cfg, device).catch(() => {});
         }
 
         clearMfaFailures(uid);

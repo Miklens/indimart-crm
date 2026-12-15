@@ -3,7 +3,7 @@
  * Reads/writes /security/mfa in Firestore and communicates with Apps Script for Email OTPs.
  */
 
-import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
+import { doc, getDoc, getDocFromCache, setDoc, serverTimestamp } from 'firebase/firestore';
 import { getDb, getCurrentUser } from '../firebase';
 import { isValidAppsScriptUrl } from '../utils/security';
 import { sha256Hex, normalizeBackupCode } from '../utils/totp';
@@ -154,25 +154,56 @@ function cleanObj(obj) {
   return JSON.parse(JSON.stringify(obj));
 }
 
+async function getDocOfflineSafe(docRef, timeoutMs = 2500) {
+  const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  if (isOffline) {
+    try {
+      return await getDocFromCache(docRef);
+    } catch {
+      return await getDoc(docRef);
+    }
+  }
+  try {
+    return await Promise.race([
+      getDoc(docRef),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('firestore-timeout')), timeoutMs)),
+    ]);
+  } catch {
+    return await getDocFromCache(docRef);
+  }
+}
+
 export async function fsGetMfaConfig() {
   const db = getDb();
   if (!db) return { ...DEFAULT_MFA_CONFIG };
-  const snap = await getDoc(doc(db, 'security', 'mfa'));
-  if (!snap.exists()) return { ...DEFAULT_MFA_CONFIG };
-  return { ...DEFAULT_MFA_CONFIG, ...snap.data() };
+  try {
+    const snap = await getDocOfflineSafe(doc(db, 'security', 'mfa'));
+    if (!snap.exists()) return { ...DEFAULT_MFA_CONFIG };
+    return { ...DEFAULT_MFA_CONFIG, ...snap.data() };
+  } catch {
+    return { ...DEFAULT_MFA_CONFIG };
+  }
 }
 
 export async function fsSaveMfaConfig(patch) {
   const db = getDb();
   if (!db) throw new Error('Firebase not configured');
-  await setDoc(doc(db, 'security', 'mfa'), cleanObj({ ...patch, _updatedAt: serverTimestamp() }), { merge: true });
+  const writePromise = setDoc(doc(db, 'security', 'mfa'), cleanObj({ ...patch, _updatedAt: serverTimestamp() }), { merge: true });
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    writePromise.catch(() => {});
+    return;
+  }
+  await Promise.race([
+    writePromise,
+    new Promise(resolve => setTimeout(resolve, 3500)),
+  ]);
 }
 
 export async function fsGetAppMetaForAuth() {
   const db = getDb();
   if (!db) return null;
   try {
-    const snap = await getDoc(doc(db, 'meta', 'app'));
+    const snap = await getDocOfflineSafe(doc(db, 'meta', 'app'));
     return snap.exists() ? snap.data() : null;
   } catch {
     return null;

@@ -1,29 +1,34 @@
 /**
- * Security-First PWA Service Worker for IndiaMART CRM
+ * Offline-Resilient, Security-First PWA Service Worker for IndiaMART CRM
  *
  * Security model:
- * - Caches ONLY immutable Vite static JS/CSS bundles (/assets/*) and static app icons.
- * - NEVER caches HTML/navigation responses, Firebase/Firestore requests, Auth tokens,
- *   Google Apps Script endpoints, or any dynamic CRM data.
- * - Provides a branded offline reconnect fallback page when offline navigation fails.
+ * - Caches static app shell (HTML shell, manifest, icons, and Vite JS/CSS bundles)
+ *   so the CRM opens and generates invoices even with zero mobile network.
+ * - NEVER caches Firebase/Firestore network responses, Auth tokens, Google Apps Script
+ *   endpoints, or any dynamic API payloads.
+ * - Live CRM data & offline writes live inside Firebase Auth + Firestore's authenticated
+ *   IndexedDB persistentLocalCache and remain gated by Biometric / PIN / 2FA lock.
  */
 
-const SHELL_CACHE = 'indimart-shell-v5';
-const STATIC_ASSET_PATHS = new Set([
+const SHELL_CACHE = 'indimart-shell-v6';
+const CORE_SHELL_PATHS = [
+  '/',
+  '/index.html',
+  '/manifest.json',
   '/favicon.svg',
   '/apple-touch-icon.png',
   '/icon-192.png',
   '/icon-512.png',
   '/icon-maskable-512.png',
-]);
+];
 
 function isImmutableStaticAsset(url) {
   if (url.origin !== self.location.origin) return false;
   if (url.pathname.startsWith('/assets/')) return true;
-  return STATIC_ASSET_PATHS.has(url.pathname);
+  return CORE_SHELL_PATHS.includes(url.pathname) || url.pathname === '/qrcode.min.js';
 }
 
-const OFFLINE_HTML = `<!doctype html>
+const OFFLINE_FALLBACK_HTML = `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -57,18 +62,48 @@ const OFFLINE_HTML = `<!doctype html>
 <body>
   <div class="card">
     <div class="badge">IM</div>
-    <h1>You Are Offline</h1>
-    <p>IndiaMART CRM stays zero-cache for data security. Reconnect to mobile data or Wi-Fi to load your live Firebase leads &amp; invoices.</p>
-    <a class="btn" href="">Retry Connection</a>
+    <h1>First-Time Setup Needs Network</h1>
+    <p>Open the app once while connected to Wi-Fi or mobile data so your offline app shell and encrypted database can initialize.</p>
+    <a class="btn" href="/">Retry Connection</a>
   </div>
 </body>
 </html>`;
 
+async function precacheShellAndAssets() {
+  const cache = await caches.open(SHELL_CACHE);
+  await Promise.allSettled(
+    CORE_SHELL_PATHS.map(async (path) => {
+      try {
+        const res = await fetch(path, { cache: 'reload' });
+        if (res && res.ok) await cache.put(path, res);
+      } catch { /* ignore individual failures */ }
+    })
+  );
+
+  try {
+    const manifestRes = await fetch('/sw-precache.json', { cache: 'no-store' });
+    if (manifestRes && manifestRes.ok) {
+      const data = await manifestRes.json();
+      const assets = Array.isArray(data?.assets) ? data.assets : [];
+      await Promise.allSettled(
+        assets.map(async (assetUrl) => {
+          try {
+            const existing = await cache.match(assetUrl);
+            if (existing) return;
+            const res = await fetch(assetUrl);
+            if (res && res.ok && res.type === 'basic') {
+              await cache.put(assetUrl, res);
+            }
+          } catch { /* ignore */ }
+        })
+      );
+    }
+  } catch { /* ignore in dev or missing manifest */ }
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(SHELL_CACHE)
-      .then((cache) => cache.addAll(['/favicon.svg', '/icon-192.png', '/icon-512.png']).catch(() => {}))
-      .then(() => self.skipWaiting())
+    precacheShellAndAssets().then(() => self.skipWaiting())
   );
 });
 
@@ -86,18 +121,30 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Navigation requests: strictly network-only for fresh auth/HTML, branded offline fallback on failure
+  // Navigation requests: Network-First for fresh HTML deployments, falling back to cached SPA shell offline
   if (event.request.mode === 'navigate') {
-    event.respondWith(
-      fetch(event.request).catch(() => new Response(OFFLINE_HTML, {
-        status: 503,
-        headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
-      }))
-    );
+    event.respondWith((async () => {
+      try {
+        const networkRes = await fetch(event.request);
+        if (networkRes && networkRes.ok && networkRes.type === 'basic') {
+          const cache = await caches.open(SHELL_CACHE);
+          cache.put('/', networkRes.clone()).catch(() => {});
+        }
+        return networkRes;
+      } catch {
+        const cache = await caches.open(SHELL_CACHE);
+        const cachedShell = (await cache.match('/')) || (await cache.match('/index.html'));
+        if (cachedShell) return cachedShell;
+        return new Response(OFFLINE_FALLBACK_HTML, {
+          status: 503,
+          headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+        });
+      }
+    })());
     return;
   }
 
-  // Immutable hashed JS/CSS chunks & app icons only (zero CRM/API data)
+  // Static hashed JS/CSS chunks & app icons only (zero CRM/API data)
   if (isImmutableStaticAsset(url)) {
     event.respondWith(
       caches.match(event.request).then((cached) => {
@@ -111,9 +158,5 @@ self.addEventListener('fetch', (event) => {
         });
       })
     );
-    return;
   }
-
-  // All API/Firebase/Apps Script/other requests pass straight to network
-  event.respondWith(fetch(event.request));
 });

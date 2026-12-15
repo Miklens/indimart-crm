@@ -20,7 +20,7 @@ import {
   fsSetProduct, fsDeleteProduct, fsListenProducts,
   fsSetTemplate, fsDeleteTemplate, fsListenTemplates,
   fsSetSettings, fsListenSettings, fsGetMaxInvoiceNumber,
-  fsSetMeta, fsListenMeta, fsMigrateAll,
+  fsSetMeta, fsListenMeta, fsMigrateAll, fsWaitForPendingWrites,
 } from '../services/firestoreService';
 import { scheduleGsBackup, flushGsBackupNow, gsTestConnection, gsSyncAll, gsSyncFirebaseConfig, gsTriggerGmailSync } from '../services/gsBackupService';
 import { isValidAppsScriptUrl, sanitizeJsonObject, purgeAllSensitiveBrowserCaches } from '../utils/security';
@@ -231,6 +231,11 @@ export function AppProvider({ children, authUser }) {
   const [customerNotesLoaded, setCustomerNotesLoaded] = useState(!fbEnabled);
   const [catalogLoaded, setCatalogLoaded] = useState(!fbEnabled);
   const [syncStatus, setSyncStatus] = useState({ status: fbEnabled ? 'syncing' : 'idle', text: fbEnabled ? 'Connecting...' : 'No Firebase' });
+  const [pendingSyncCount, setPendingSyncCount] = useState(0);
+  const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
+  const pendingLeadsWritesRef = useRef(0);
+  const pendingInvoicesWritesRef = useRef(0);
+  const wasOfflineWithQueueRef = useRef(false);
   const [syncBanner, setSyncBanner] = useState(null);
   const [isSyncing, setIsSyncing] = useState(false);
   const [gmailSyncing, setGmailSyncing] = useState(false);
@@ -352,17 +357,32 @@ export function AppProvider({ children, authUser }) {
     }
     try { initFirebaseIfConfigured(); } catch (e) { console.error('Firebase init:', e); return; }
 
+    const refreshPendingSyncState = () => {
+      const totalPending = pendingLeadsWritesRef.current + pendingInvoicesWritesRef.current;
+      setPendingSyncCount(totalPending);
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        updateSyncStatus('offline', totalPending > 0 ? `Offline (${totalPending} queued)` : 'Offline Mode');
+      } else if (totalPending > 0) {
+        updateSyncStatus('syncing', `Syncing ${totalPending}...`);
+      } else {
+        updateSyncStatus('connected', 'Live ✓');
+      }
+    };
+
     // Leads listener
     unsubLeadsRef.current = fsListenLeads((fsLeads) => {
       setLeads(fsLeads);
       setLeadsLoaded(true);
-      updateSyncStatus('connected', 'Live ✓');
+      refreshPendingSyncState();
       // Keep the ref-based counter in sync with real-time Firestore leads
       const maxNum = fsLeads.reduce((m, l) => {
         const n = parseInt((l.id || '').replace('IM', ''));
         return (!isNaN(n) && n > m) ? n : m;
       }, 0);
       if (maxNum + 1 > nextLeadNumRef.current) nextLeadNumRef.current = maxNum + 1;
+    }, 2000, (meta) => {
+      pendingLeadsWritesRef.current = meta?.pendingCount || 0;
+      refreshPendingSyncState();
     });
 
     // Customers listener (per-client latest product pricing & profile)
@@ -399,6 +419,10 @@ export function AppProvider({ children, authUser }) {
       const sanitized = sanitizeInvoiceNumbers(fsInvoices);
       setInvoiceHistory(sanitized);
       setInvoicesLoaded(true);
+      refreshPendingSyncState();
+    }, 2000, (meta) => {
+      pendingInvoicesWritesRef.current = meta?.pendingCount || 0;
+      refreshPendingSyncState();
     });
 
     // Meta listener (keeps Google Apps Script URL, API secret & auto-sync preferences synced via Firebase across all devices)
@@ -2787,9 +2811,48 @@ export function AppProvider({ children, authUser }) {
     return { invoices: changedInvoices.length, leads: leadBatch.length, customers: changedCusts.length };
   }, [persist, fbEnabled]);
 
+  // Monitor online/offline transitions & flush queued Firestore offline writes on reconnect
+  useEffect(() => {
+    const onOffline = () => {
+      setIsOnline(false);
+      const total = pendingLeadsWritesRef.current + pendingInvoicesWritesRef.current;
+      wasOfflineWithQueueRef.current = true;
+      updateSyncStatus('offline', total > 0 ? `Offline (${total} queued)` : 'Offline Mode');
+    };
+    const onOnline = async () => {
+      setIsOnline(true);
+      if (!fbEnabled || !authUser) return;
+      const total = pendingLeadsWritesRef.current + pendingInvoicesWritesRef.current;
+      if (total > 0 || wasOfflineWithQueueRef.current) {
+        updateSyncStatus('syncing', total > 0 ? `Syncing ${total}...` : 'Reconnecting...');
+        try {
+          await fsWaitForPendingWrites();
+          pendingLeadsWritesRef.current = 0;
+          pendingInvoicesWritesRef.current = 0;
+          setPendingSyncCount(0);
+          updateSyncStatus('connected', 'Live ✓');
+          if (total > 0) {
+            showBanner(`✅ Synced ${total} offline change${total !== 1 ? 's' : ''} to Firebase!`, 'success');
+          }
+        } catch {
+          updateSyncStatus('connected', 'Live ✓');
+        } finally {
+          wasOfflineWithQueueRef.current = false;
+        }
+      }
+    };
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [fbEnabled, authUser, updateSyncStatus, showBanner]);
+
   const value = {
     leads, customers, customerNotes, products, invoiceHistory, companySettings, messageTemplates,
     gsUrl, gsApiSecret, autoSyncEnabled, lastGsBackup, syncStatus, syncBanner, isSyncing, currentSection,
+    pendingSyncCount, isOnline,
     fbEnabled, gmailSyncing, lastGmailSync,
     setCurrentSection, addLead, updateLead, updateLeadStatus, updateLeadDeliveryStatus, deleteLead,
     addProduct, updateProduct, deleteProduct,

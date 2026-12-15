@@ -5,12 +5,14 @@ import { DATA_CONFIG, COUNTRIES, detectCountry, normalizeContact, getLocalYmd } 
 import { findDuplicateLeadInList } from '../utils/deduplication';
 import { resolveClientProductPrice } from '../utils/customerPricing';
 import { useEscapeClose } from '../hooks/useModalBackHistory';
+import { getSalesTeamMembers } from '../utils/salesTeam';
 
 const EMPTY_ROW = { name: '', qty: 1, price: 0, gst: '5', hsn: '', _lastHint: null };
 
 export default function LeadModal({ leadId, onClose }) {
   useEscapeClose(true, onClose);
-  const { leads, customers, invoiceHistory, products, addLead, updateLead, showBanner } = useApp();
+  const { leads, customers, invoiceHistory, products, companySettings, addLead, updateLead, showBanner } = useApp();
+  const teamMembers = getSalesTeamMembers(companySettings, invoiceHistory, leads, customers);
   const [autofillToast, setAutofillToast] = useState(false);
   const [allowDuplicateAnyway, setAllowDuplicateAnyway] = useState(false);
   const existing = leadId ? leads.find(l => l.id === leadId) : null;
@@ -29,6 +31,7 @@ export default function LeadModal({ leadId, onClose }) {
         source: existing.source || 'IndiaMART Direct',
         status: existing.status || 'New Enquiry',
         followUpDate: existing.followUpDate || '',
+        salesPerson: existing.salesPerson || '',
         remarks: existing.remarks || '',
         lostReason: existing.lostReason || '',
       };
@@ -37,7 +40,7 @@ export default function LeadModal({ leadId, onClose }) {
       date: getLocalYmd(),
       customerName: '', contact: '', city: '', state: '', country: 'India', gst: '',
       source: 'IndiaMART Direct', status: 'New Enquiry',
-      followUpDate: '', remarks: '', lostReason: '',
+      followUpDate: '', salesPerson: companySettings?.defaultSalesPerson || '', remarks: '', lostReason: '',
     };
   });
 
@@ -269,11 +272,22 @@ export default function LeadModal({ leadId, onClose }) {
             </div>
           </div>
 
-          <div className="form-group" style={{ marginBottom: '0.75rem' }}>
-            <label>Lead Source</label>
-            <select value={form.source} onChange={e => setForm(f => ({ ...f, source: e.target.value }))}>
-              {DATA_CONFIG.sources.map(s => <option key={s}>{s}</option>)}
-            </select>
+          <div className="form-row" style={{ marginBottom: '0.75rem' }}>
+            <div className="form-group" style={{ marginBottom: 0 }}>
+              <label>Lead Source</label>
+              <select value={form.source} onChange={e => setForm(f => ({ ...f, source: e.target.value }))}>
+                {DATA_CONFIG.sources.map(s => <option key={s}>{s}</option>)}
+              </select>
+            </div>
+            <div className="form-group" style={{ marginBottom: 0 }}>
+              <label>Sales Person (Internal)</label>
+              <select value={form.salesPerson} onChange={e => setForm(f => ({ ...f, salesPerson: e.target.value }))}>
+                <option value="">Unassigned</option>
+                {teamMembers.map(m => (
+                  <option key={m.id || m.name} value={m.name}>{m.name}</option>
+                ))}
+              </select>
+            </div>
           </div>
 
           {/* Product Rows */}

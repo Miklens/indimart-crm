@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { LayoutDashboard, Users, ShoppingBag, Package, FileText, Repeat, ListChecks, MessageSquare, BarChart2, ShieldCheck, Settings, ChevronLeft, ChevronRight, Bell, Upload, Sun, Moon, Search, LogOut, X, FileSpreadsheet, Mail, RefreshCw, Lock, Download } from 'lucide-react';
+import { LayoutDashboard, Users, ShoppingBag, Package, FileText, Repeat, ListChecks, MessageSquare, BarChart2, ShieldCheck, Settings, ChevronLeft, ChevronRight, Bell, Upload, Sun, Moon, Search, LogOut, X, FileSpreadsheet, Mail, RefreshCw, Lock, Download, Award } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
 import { getCurrentUser } from '../firebase';
@@ -16,6 +16,7 @@ const NAV_ITEMS = [
   { id: 'products', label: 'Product Demand', icon: Package },
   { id: 'sales', label: 'Sales History', icon: Repeat },
   { id: 'invoices', label: 'Invoices', icon: FileText },
+  { id: 'commissions', label: 'Sales Team', icon: Award },
   { id: 'bulk', label: 'Bulk Tools', icon: ListChecks },
   { id: 'templates', label: 'Templates', icon: MessageSquare },
   { id: 'segments', label: 'Insights', icon: BarChart2 },

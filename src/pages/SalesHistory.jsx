@@ -1,16 +1,22 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { RefreshCw, Search, Phone } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
 import { normalizeContact, isValidContactPhone, isConfirmedOrderInvoice, normalizeDeliveryStatus, getTelLink, getLocalYmd } from '../utils/dataConfig';
+import { getSalesTeamMembers, getSalesPersonColor, getInvoiceSalesPerson } from '../utils/salesTeam';
 
 const nowTimestamp = () => Date.now();
 
 export default function SalesHistory() {
-  const { invoiceHistory, leads, addLead, showBanner } = useApp();
+  const { invoiceHistory, leads, customers: customerProfiles, companySettings, addLead, showBanner } = useApp();
   const { openCustomer360, openInvoice } = useAppUI() || {};
   const [search, setSearch] = useState('');
+  const [salesPersonFilter, setSalesPersonFilter] = useState('all');
   const [visibleCount, setVisibleCount] = useState(50);
+  const teamMembers = useMemo(
+    () => getSalesTeamMembers(companySettings, invoiceHistory, leads, customerProfiles),
+    [companySettings, invoiceHistory, leads, customerProfiles]
+  );
 
   const normC = (r) => normalizeContact(r) || String(r || '').trim();
   const handleReorder = (contact, name) => {
@@ -63,6 +69,9 @@ export default function SalesHistory() {
     if (!isConfirmedOrderInvoice(inv)) {
       return;
     }
+    const sp = getInvoiceSalesPerson(inv);
+    if (salesPersonFilter === '__unassigned__' && sp) return;
+    if (salesPersonFilter !== 'all' && salesPersonFilter !== '__unassigned__' && sp.toLowerCase() !== salesPersonFilter) return;
 
     const rawContact = inv.customerContact || inv.contact || '';
     const contact = isValidContactPhone(rawContact) ? normalizeContact(rawContact) : '';
@@ -104,14 +113,28 @@ export default function SalesHistory() {
         </div>
       </div>
 
-      <div style={{ marginBottom: '1.5rem', position: 'relative', maxWidth: 320 }}>
-        <Search size={14} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-dim)' }} />
-        <input 
-          value={search} 
-          onChange={e => { setSearch(e.target.value); setVisibleCount(50); }} 
-          placeholder="Search customer, contact, product, invoice..." 
-          style={{ paddingLeft: '2rem' }} 
-        />
+      <div style={{ marginBottom: '1.5rem', display: 'flex', gap: '0.65rem', flexWrap: 'wrap', alignItems: 'center' }}>
+        <div style={{ position: 'relative', flex: '1 1 240px', maxWidth: 340 }}>
+          <Search size={14} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-dim)' }} />
+          <input 
+            value={search} 
+            onChange={e => { setSearch(e.target.value); setVisibleCount(50); }} 
+            placeholder="Search customer, contact, product, invoice..." 
+            style={{ paddingLeft: '2rem' }} 
+          />
+        </div>
+        <select
+          value={salesPersonFilter}
+          onChange={e => { setSalesPersonFilter(e.target.value); setVisibleCount(50); }}
+          style={{ width: 'auto', minWidth: 165, flex: '0 1 auto' }}
+          title="Filter Sales History by Sales Person"
+        >
+          <option value="all">All Salespeople</option>
+          {teamMembers.map(m => (
+            <option key={m.id || m.name} value={m.name.toLowerCase()}>{m.name}</option>
+          ))}
+          <option value="__unassigned__">Unassigned Only</option>
+        </select>
       </div>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
@@ -156,10 +179,12 @@ export default function SalesHistory() {
               <div style={{ background: 'var(--bg-card2)', borderRadius: '0.5rem', padding: '1rem', border: '1px solid var(--glass-border)' }}>
                 {c.invoices.map(inv => {
                   const deliv = normalizeDeliveryStatus(inv.latest.deliveryStatus ?? inv.deliveryStatus);
+                  const invSp = getInvoiceSalesPerson(inv);
+                  const spColor = getSalesPersonColor(invSp, teamMembers);
                   return (
                   <div key={inv.invoiceNumber} style={{ marginBottom: '0.75rem' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.4rem', paddingBottom: '0.4rem', borderBottom: '1px solid var(--glass-border)' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                         <span
                           style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--primary)', cursor: openInvoice ? 'pointer' : 'default' }}
                           onClick={() => openInvoice?.(inv.invoiceNumber)}
@@ -167,6 +192,11 @@ export default function SalesHistory() {
                         >
                           📄 {inv.invoiceNumber}
                         </span>
+                        {invSp && (
+                          <span style={{ fontSize: '0.62rem', fontWeight: 700, padding: '1px 7px', borderRadius: 999, background: `${spColor}20`, color: spColor, border: `1px solid ${spColor}44` }}>
+                            {invSp}
+                          </span>
+                        )}
                         {deliv === 'Material Reached' && <span style={{ fontSize: '0.62rem', color: '#10b981', fontWeight: 700 }}>📦 Delivered</span>}
                         {deliv === 'Material Dispatched' && <span style={{ fontSize: '0.62rem', color: '#38bdf8', fontWeight: 700 }}>🚚 In Transit</span>}
                       </div>

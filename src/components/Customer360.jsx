@@ -2,7 +2,7 @@ import { useMemo, useState, lazy, Suspense } from 'react';
 import {
   X, Phone, MapPin, TrendingUp, FileText, Clock, MessageCircle,
   ChevronDown, ChevronUp, ExternalLink, Edit3, Check, Plus,
-  RefreshCw, Mail, Building2, Eye, Copy, Share2, NotebookPen,
+  RefreshCw, Mail, Building2, Eye, Copy, Share2, NotebookPen, UserCheck,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
@@ -23,6 +23,7 @@ import {
 } from '../utils/dataConfig';
 import { findCustomerProfile, compareInvoicesChronological, getCustomerProfileId } from '../utils/customerPricing';
 import { parseFlexibleDateMs, summarizeCustomerFinancials, getNotesForCustomer } from '../utils/customerProfiles';
+import { getSalesTeamMembers, getSalesPersonColor } from '../utils/salesTeam';
 import { useEscapeClose } from '../hooks/useModalBackHistory';
 const InvoiceModal = lazy(() => import('./InvoiceModal'));
 import ClientPricingCard from './ClientPricingCard';
@@ -46,7 +47,7 @@ function StatPill({ label, value, sub, color = 'var(--primary)' }) {
 const PAY_COLOR = { Paid: '#10b981', Partial: '#f59e0b', Pending: '#ef4444' };
 
 export default function Customer360({ customer, onClose }) {
-  const { leads, customers, customerNotes, invoiceHistory, saveCustomerProfile, addLead, showBanner } = useApp();
+  const { leads, customers, customerNotes, invoiceHistory, companySettings, saveCustomerProfile, batchAssignSalesPerson, addLead, showBanner } = useApp();
   useEscapeClose(true, onClose);
   const { openLead, openCustomer360 } = useAppUI() || {};
   const [expandedLead, setExpandedLead] = useState(null);
@@ -55,6 +56,12 @@ export default function Customer360({ customer, onClose }) {
   const [duplicateInvoice, setDuplicateInvoice] = useState(null);
   const [editingProfile, setEditingProfile] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
+  const [assignExistingOrders, setAssignExistingOrders] = useState(false);
+
+  const salesTeamMembers = useMemo(
+    () => getSalesTeamMembers(companySettings, invoiceHistory, leads, customers),
+    [companySettings, invoiceHistory, leads, customers]
+  );
 
   const custContactRaw = customer?.contact || '';
   const custHasPhone = isValidContactPhone(custContactRaw);
@@ -110,6 +117,11 @@ export default function Customer360({ customer, onClose }) {
   const displayCompany = storedProfile?.companyName || customer?.companyName || '';
   const displayAddress = storedProfile?.address || customer?.address || custInvoices.map(i => (i.versions?.[i.versions.length - 1]?.consigneeAddr || i.consigneeAddr)).find(Boolean) || '';
   const displayNotes = storedProfile?.notes || customer?.notes || '';
+  const displaySalesPerson = storedProfile?.salesPerson
+    || custLeads.find(l => l.salesPerson)?.salesPerson
+    || custInvoices.map(i => (i.versions?.[i.versions.length - 1]?.salesPerson ?? i.salesPerson)).find(Boolean)
+    || customer?.salesPerson
+    || '';
 
   const [form, setForm] = useState({
     customerName: displayName,
@@ -121,6 +133,7 @@ export default function Customer360({ customer, onClose }) {
     state: displayState,
     address: displayAddress,
     notes: displayNotes,
+    salesPerson: displaySalesPerson,
   });
 
   const openEditProfile = () => {
@@ -134,7 +147,9 @@ export default function Customer360({ customer, onClose }) {
       state: displayState,
       address: displayAddress,
       notes: displayNotes,
+      salesPerson: displaySalesPerson,
     });
+    setAssignExistingOrders(false);
     setEditingProfile(true);
   };
 
@@ -182,6 +197,12 @@ export default function Customer360({ customer, onClose }) {
         previousContact: displayContact,
         ...form,
       });
+      if (assignExistingOrders && custInvoices.length > 0 && batchAssignSalesPerson) {
+        await batchAssignSalesPerson({
+          invoiceNumbers: custInvoices.map(i => i.invoiceNumber),
+          salesPerson: form.salesPerson || '',
+        });
+      }
       const meta = saved?._mergeMeta || {};
       if (meta.mergedExisting) {
         const parts = [];
@@ -198,7 +219,7 @@ export default function Customer360({ customer, onClose }) {
         const detail = parts.length ? ` across ${parts.join(', ')}` : '';
         showBanner(`✅ Updated phone to ${saved.contact}${detail}`, 'success');
       } else {
-        showBanner('✅ Customer profile updated', 'success');
+        showBanner(assignExistingOrders && custInvoices.length > 0 ? '✅ Profile & existing orders rep updated' : '✅ Customer profile updated', 'success');
       }
       setEditingProfile(false);
       if (saved && (meta.phoneChanged || meta.mergedExisting)) {
@@ -214,6 +235,7 @@ export default function Customer360({ customer, onClose }) {
           companyName: saved.companyName,
           address: saved.address,
           notes: saved.notes,
+          salesPerson: saved.salesPerson || form.salesPerson || '',
         });
       }
     } catch (err) {
@@ -249,6 +271,7 @@ export default function Customer360({ customer, onClose }) {
       deliveryStatus: 'Pending',
       followUpDate: '',
       lostReason: '',
+      salesPerson: displaySalesPerson || baseLead.salesPerson || '',
       remarks: latestLead ? `Reorder from ${latestLead.id} (Customer 360)` : 'Reorder from Customer 360',
     });
     showBanner(`✅ Created new enquiry / reorder for ${displayName}`, 'success');
@@ -331,6 +354,11 @@ export default function Customer360({ customer, onClose }) {
                     {(custLeads.length > 1 || financials.confirmedCount > 1) && (
                       <span style={{ fontSize: '0.64rem', background: 'rgba(59,130,246,0.16)', color: '#60a5fa', padding: '2px 8px', borderRadius: 999, fontWeight: 700, border: '1px solid rgba(59,130,246,0.3)' }}>
                         🔁 Repeat
+                      </span>
+                    )}
+                    {displaySalesPerson && (
+                      <span style={{ fontSize: '0.64rem', background: `${getSalesPersonColor(displaySalesPerson, salesTeamMembers)}22`, color: getSalesPersonColor(displaySalesPerson, salesTeamMembers), padding: '2px 8px', borderRadius: 999, fontWeight: 700, border: `1px solid ${getSalesPersonColor(displaySalesPerson, salesTeamMembers)}44`, display: 'inline-flex', alignItems: 'center', gap: 4 }} title="Internal Account Owner (never printed on invoices)">
+                        <UserCheck size={10} /> {displaySalesPerson}
                       </span>
                     )}
                     <button
@@ -439,6 +467,28 @@ export default function Customer360({ customer, onClose }) {
                 <label style={{ fontSize: '0.7rem' }}>Quick Profile Summary (header)</label>
                 <input value={form.notes} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))} placeholder="Short header summary (preferred transport, terms...)" />
               </div>
+            </div>
+            <div className="form-row" style={{ gap: '0.6rem', marginTop: '0.6rem', alignItems: 'end' }}>
+              <div>
+                <label style={{ fontSize: '0.7rem', color: '#34d399', fontWeight: 700 }}>Assigned Sales Person (Internal Only)</label>
+                <select value={form.salesPerson || ''} onChange={e => setForm(f => ({ ...f, salesPerson: e.target.value }))}>
+                  <option value="">Unassigned</option>
+                  {salesTeamMembers.map(m => (
+                    <option key={m.id || m.name} value={m.name}>{m.name}</option>
+                  ))}
+                </select>
+              </div>
+              {custInvoices.length > 0 && (
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.73rem', color: 'var(--text-dim)', cursor: 'pointer', paddingBottom: '0.45rem' }}>
+                  <input
+                    type="checkbox"
+                    checked={assignExistingOrders}
+                    onChange={e => setAssignExistingOrders(e.target.checked)}
+                    style={{ width: 15, height: 15, accentColor: '#10b981' }}
+                  />
+                  <span>Also attribute all {custInvoices.length} existing invoice{custInvoices.length !== 1 ? 's' : ''} to this rep</span>
+                </label>
+              )}
             </div>
             {phoneEditInfo?.invalid && (
               <div style={{ marginTop: '0.6rem', padding: '0.5rem 0.75rem', borderRadius: '0.5rem', background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.35)', color: '#fca5a5', fontSize: '0.74rem' }}>

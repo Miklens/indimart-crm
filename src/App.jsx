@@ -29,6 +29,7 @@ const BulkTools = lazy(() => import('./pages/BulkTools'));
 const Templates = lazy(() => import('./pages/Templates'));
 const Insights = lazy(() => import('./pages/Insights'));
 const SecurityPage = lazy(() => import('./pages/SecurityPage'));
+const Commissions = lazy(() => import('./pages/Commissions'));
 
 import { AppUIContext } from './context/AppUIContext';
 
@@ -40,6 +41,7 @@ const PAGES = {
   products: ProductDemand,
   sales: SalesHistory,
   invoices: Invoices,
+  commissions: Commissions,
   bulk: BulkTools,
   templates: Templates,
   segments: Insights,
@@ -55,6 +57,7 @@ const SECTION_TITLES = {
   products: 'Product Demand',
   sales: 'Sales History',
   invoices: 'Invoices & Billing',
+  commissions: 'Sales Team & Commissions',
   bulk: 'Bulk Sync Tools',
   templates: 'Message Templates',
   segments: 'Customer Insights',
@@ -494,7 +497,7 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut, onLock }) {
       {/* Mobile bottom navigation dock */}
       <nav className="mobile-nav">
         {MOBILE_NAV.map(({ id, label, icon: Icon }) => {
-          const drawerSections = ['catalog', 'products', 'sales', 'bulk', 'templates', 'segments', 'security', 'settings'];
+          const drawerSections = ['catalog', 'products', 'sales', 'commissions', 'bulk', 'templates', 'segments', 'security', 'settings'];
           const isActive = id === 'settings' ? (drawerOpen || drawerSections.includes(currentSection)) : currentSection === id;
           return (
             <button key={id} className={`mobile-nav-item${isActive ? ' active' : ''}`} onClick={() => handleMobileNav(id)}>

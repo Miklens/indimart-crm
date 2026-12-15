@@ -10,6 +10,7 @@ import {
   stripHtmlTags,
 } from './dataConfig';
 import { sanitizeSpreadsheetCell } from './security';
+import { getSalesTeamMembers, getInvoiceSalesPerson, computeSalespersonAnalytics } from './salesTeam';
 
 const INDIAN_STATES = [
   'andhra pradesh', 'arunachal pradesh', 'assam', 'bihar', 'chhattisgarh', 'goa', 'gujarat',
@@ -504,6 +505,77 @@ export async function exportExecutiveExcel({
     });
   });
 
+  const teamMembers = getSalesTeamMembers(companySettings, safeInvoices, safeLeads);
+  const commissionBasis = companySettings?.commissionBasis === 'billed' ? 'billed' : 'collected';
+  const pctByLower = new Map(teamMembers.map(m => [m.name.toLowerCase(), m.commissionPct || 0]));
+  const salesAnalytics = computeSalespersonAnalytics({
+    teamMembers,
+    invoiceHistory: safeInvoices,
+    leads: safeLeads,
+    commissionBasis,
+  });
+
+  // ── 1b. Sales Team Commissions Sheet (Internal Attribution) ───────────────
+  const stWs = wb.addWorksheet('Sales Team Commissions');
+  stWs.columns = [
+    { header: 'Sales Person', width: 22 },
+    { header: 'Commission %', width: 14 },
+    { header: 'Confirmed Orders', width: 17 },
+    { header: 'Unique Clients', width: 15 },
+    { header: 'Confirmed Billed (₹)', width: 19 },
+    { header: 'Collected Revenue (₹)', width: 20 },
+    { header: 'Pending Due (₹)', width: 17 },
+    { header: 'Open Quotes', width: 14 },
+    { header: 'Proforma Value (₹)', width: 18 },
+    { header: `Earned Commission (${commissionBasis === 'billed' ? 'Billed' : 'Collected'}) (₹)`, width: 28 },
+    { header: 'Potential Commission (Full Billed) (₹)', width: 28 },
+  ];
+  styleTableHeader(stWs.getRow(1), 'FF0F766E');
+
+  const stRows = salesAnalytics.memberStats.filter(m => !m.isUnassigned || m.invoices.length > 0);
+  stRows.forEach(m => {
+    const r = stWs.addRow([
+      sanitizeSpreadsheetCell(m.name),
+      m.isUnassigned ? '-' : `${m.commissionPct || 0}%`,
+      m.confirmedOrders,
+      m.uniqueClients,
+      m.confirmedBilled,
+      m.collectedRevenue,
+      m.pendingDue,
+      m.openQuotes,
+      m.proformaTotal,
+      m.earnedCommission,
+      m.potentialCommission,
+    ]);
+    [2, 3, 4, 8].forEach(c => { r.getCell(c).alignment = { vertical: 'middle', horizontal: 'center' }; });
+    [5, 6, 7, 9].forEach(c => {
+      r.getCell(c).numFmt = '"₹"#,##0';
+      r.getCell(c).alignment = { vertical: 'middle', horizontal: 'right' };
+    });
+    [10, 11].forEach(c => {
+      r.getCell(c).numFmt = '"₹"#,##0.00';
+      r.getCell(c).alignment = { vertical: 'middle', horizontal: 'right' };
+    });
+    r.getCell(1).font = { bold: true };
+    if (m.isUnassigned) {
+      r.getCell(1).font = { bold: true, color: { argb: 'FFB45309' } };
+    }
+  });
+  const stTot = stWs.addRow([
+    'TOTAL', '', salesAnalytics.totals.confirmedOrders, '',
+    salesAnalytics.totals.confirmedBilled,
+    salesAnalytics.totals.collectedRevenue,
+    salesAnalytics.totals.pendingDue,
+    salesAnalytics.totals.openQuotes,
+    salesAnalytics.totals.proformaTotal,
+    salesAnalytics.totals.earnedCommission,
+    salesAnalytics.totals.potentialCommission,
+  ]);
+  styleTotalsRow(stTot, [5, 6, 7, 9, 10, 11]);
+  [10, 11].forEach(c => { stTot.getCell(c).numFmt = '"₹"#,##0.00'; });
+  stWs.autoFilter = { from: 'A1', to: `K${Math.max(1, stRows.length + 1)}` };
+  stWs.views = [{ state: 'frozen', ySplit: 1 }];
+
   // ── 2. Order-Wise Sales Sheet (Confirmed Orders, newest first) ────────────
   const os = wb.addWorksheet('Order-Wise Sales');
   os.columns = [
@@ -521,6 +593,8 @@ export async function exportExecutiveExcel({
     { header: 'Payment Status', width: 15 },
     { header: 'Delivery Status', width: 18 },
     { header: 'Lead ID', width: 11 },
+    { header: 'Sales Person', width: 18 },
+    { header: 'Commission (₹)', width: 16 },
   ];
   styleTableHeader(os.getRow(1), 'FF10B981');
 
@@ -528,6 +602,7 @@ export async function exportExecutiveExcel({
   let osTotalRec = 0;
   let osTotalDue = 0;
   let osTotalQty = 0;
+  let osTotalComm = 0;
 
   paidInvoices.forEach(inv => {
     const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
@@ -538,11 +613,16 @@ export async function exportExecutiveExcel({
     const receivedAmt = parseFloat(latest.receivedAmount) || 0;
     const balanceDue = Math.max(0, totalAmt - receivedAmt);
     const deliv = normalizeDeliveryStatus(latest.deliveryStatus ?? inv.deliveryStatus);
+    const spName = getInvoiceSalesPerson(inv);
+    const spPct = spName ? (pctByLower.get(spName.toLowerCase()) || 0) : 0;
+    const commBase = commissionBasis === 'billed' ? totalAmt : receivedAmt;
+    const commAmt = spName ? Math.round(((commBase * spPct) / 100) * 100) / 100 : 0;
 
     osTotalAmt += totalAmt;
     osTotalRec += receivedAmt;
     osTotalDue += balanceDue;
     osTotalQty += qtySum;
+    osTotalComm += commAmt;
 
     const row = os.addRow([
       sanitizeSpreadsheetCell(inv.invoiceNumber),
@@ -559,14 +639,18 @@ export async function exportExecutiveExcel({
       sanitizeSpreadsheetCell(latest.paymentStatus || 'Pending'),
       sanitizeSpreadsheetCell(deliv),
       sanitizeSpreadsheetCell(inv.leadId || latest.leadId || ''),
+      sanitizeSpreadsheetCell(spName || 'Unassigned'),
+      commAmt,
     ]);
     row.getCell(8).alignment = { vertical: 'middle', horizontal: 'center' };
     [9, 10, 11].forEach(c => {
       row.getCell(c).numFmt = '"₹"#,##0';
       row.getCell(c).alignment = { vertical: 'middle', horizontal: 'right' };
     });
+    row.getCell(16).numFmt = '"₹"#,##0.00';
+    row.getCell(16).alignment = { vertical: 'middle', horizontal: 'right' };
     row.eachCell((cell, col) => {
-      if (![8, 9, 10, 11].includes(col)) {
+      if (![8, 9, 10, 11, 16].includes(col)) {
         cell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
       }
     });
@@ -575,12 +659,13 @@ export async function exportExecutiveExcel({
   if (paidInvoices.length > 0) {
     const totRow = os.addRow([
       `TOTAL (${paidInvoices.length} Orders)`, '', '', '', '', '', '', osTotalQty,
-      osTotalAmt, osTotalRec, osTotalDue, '', '', '',
+      osTotalAmt, osTotalRec, osTotalDue, '', '', '', '', Math.round(osTotalComm * 100) / 100,
     ]);
-    styleTotalsRow(totRow, [9, 10, 11]);
+    styleTotalsRow(totRow, [9, 10, 11, 16]);
     totRow.getCell(8).alignment = { vertical: 'middle', horizontal: 'center' };
+    totRow.getCell(16).numFmt = '"₹"#,##0.00';
   }
-  os.autoFilter = { from: 'A1', to: `N${Math.max(1, paidInvoices.length + 1)}` };
+  os.autoFilter = { from: 'A1', to: `P${Math.max(1, paidInvoices.length + 1)}` };
   os.views = [{ state: 'frozen', ySplit: 1 }];
 
   // ── 3. Customer Summary Sheet (Matches Sales History UI, highest billed first) ─
@@ -602,9 +687,12 @@ export async function exportExecutiveExcel({
         totalBilled: 0,
         totalReceived: 0,
         deliveredOrders: 0,
+        salesPerson: '',
       });
     }
     const entry = customerMap.get(key);
+    const invSp = getInvoiceSalesPerson(inv);
+    if (invSp && !entry.salesPerson) entry.salesPerson = invSp;
     const totalAmt = parseFloat(latest.totalAmount) || 0;
     const recAmt = parseFloat(latest.receivedAmount) || 0;
     const deliv = normalizeDeliveryStatus(latest.deliveryStatus ?? inv.deliveryStatus);
@@ -632,6 +720,7 @@ export async function exportExecutiveExcel({
       { header: 'Balance Due (₹)', width: 16 },
       { header: 'Delivered Orders', width: 16 },
       { header: 'VIP Tier', width: 12 },
+      { header: 'Account Owner', width: 18 },
     ];
     styleTableHeader(cs.getRow(1), 'FF3B82F6');
     let csBilled = 0;
@@ -655,6 +744,7 @@ export async function exportExecutiveExcel({
         due,
         c.deliveredOrders,
         isVip ? 'VIP' : 'Standard',
+        sanitizeSpreadsheetCell(c.salesPerson || 'Unassigned'),
       ]);
       [5, 6, 10, 11].forEach(col => { r.getCell(col).alignment = { vertical: 'middle', horizontal: 'center' }; });
       [7, 8, 9].forEach(col => {
@@ -667,10 +757,10 @@ export async function exportExecutiveExcel({
       sortedCustomerRows.reduce((s, c) => s + c.confirmedOrders, 0),
       sortedCustomerRows.reduce((s, c) => s + c.openQuotes, 0),
       csBilled, csRec, csDue,
-      sortedCustomerRows.reduce((s, c) => s + c.deliveredOrders, 0), '',
+      sortedCustomerRows.reduce((s, c) => s + c.deliveredOrders, 0), '', '',
     ]);
     styleTotalsRow(csTot, [7, 8, 9]);
-    cs.autoFilter = { from: 'A1', to: `K${sortedCustomerRows.length + 1}` };
+    cs.autoFilter = { from: 'A1', to: `L${sortedCustomerRows.length + 1}` };
     cs.views = [{ state: 'frozen', ySplit: 1 }];
   }
 
@@ -693,12 +783,15 @@ export async function exportExecutiveExcel({
       { header: 'Delivery Status', width: 18 },
       { header: 'Items', width: 36 },
       { header: 'Lead ID', width: 11 },
+      { header: 'Sales Person', width: 18 },
+      { header: 'Commission (₹)', width: 16 },
     ];
     styleTableHeader(is.getRow(1), 'FF8B5CF6');
 
     let isAmt = 0;
     let isRec = 0;
     let isDue = 0;
+    let isComm = 0;
     sortedInvoices.forEach(inv => {
       const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
       const confirmed = isConfirmedOrderInvoice(inv);
@@ -706,6 +799,10 @@ export async function exportExecutiveExcel({
       const rec = parseFloat(latest.receivedAmount) || 0;
       const due = Math.max(0, amt - rec);
       const deliv = normalizeDeliveryStatus(latest.deliveryStatus ?? inv.deliveryStatus);
+      const spName = getInvoiceSalesPerson(inv);
+      const spPct = spName ? (pctByLower.get(spName.toLowerCase()) || 0) : 0;
+      const commBase = commissionBasis === 'billed' ? amt : rec;
+      const commAmt = (confirmed && spName) ? Math.round(((commBase * spPct) / 100) * 100) / 100 : 0;
       const itemsText = (Array.isArray(latest.items) ? latest.items : [])
         .filter(it => it?.name)
         .map(it => `${it.name}${it.qty ? ` × ${it.qty}` : ''}`)
@@ -714,6 +811,7 @@ export async function exportExecutiveExcel({
       isAmt += amt;
       isRec += rec;
       isDue += due;
+      isComm += commAmt;
 
       const row = is.addRow([
         sanitizeSpreadsheetCell(inv.invoiceNumber),
@@ -731,13 +829,17 @@ export async function exportExecutiveExcel({
         sanitizeSpreadsheetCell(deliv),
         sanitizeSpreadsheetCell(itemsText || '-'),
         sanitizeSpreadsheetCell(inv.leadId || latest.leadId || ''),
+        sanitizeSpreadsheetCell(spName || 'Unassigned'),
+        commAmt,
       ]);
       [9, 10, 11].forEach(c => {
         row.getCell(c).numFmt = '"₹"#,##0';
         row.getCell(c).alignment = { vertical: 'middle', horizontal: 'right' };
       });
+      row.getCell(17).numFmt = '"₹"#,##0.00';
+      row.getCell(17).alignment = { vertical: 'middle', horizontal: 'right' };
       row.eachCell((cell, col) => {
-        if (![9, 10, 11].includes(col)) {
+        if (![9, 10, 11, 17].includes(col)) {
           cell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
         }
       });
@@ -745,10 +847,11 @@ export async function exportExecutiveExcel({
 
     const isTot = is.addRow([
       `TOTAL (${sortedInvoices.length} Records)`, '', '', '', '', '', '', '',
-      isAmt, isRec, isDue, '', '', '', '',
+      isAmt, isRec, isDue, '', '', '', '', '', Math.round(isComm * 100) / 100,
     ]);
-    styleTotalsRow(isTot, [9, 10, 11]);
-    is.autoFilter = { from: 'A1', to: `O${sortedInvoices.length + 1}` };
+    styleTotalsRow(isTot, [9, 10, 11, 17]);
+    isTot.getCell(17).numFmt = '"₹"#,##0.00';
+    is.autoFilter = { from: 'A1', to: `Q${sortedInvoices.length + 1}` };
     is.views = [{ state: 'frozen', ySplit: 1 }];
   }
 
@@ -771,6 +874,7 @@ export async function exportExecutiveExcel({
     { header: 'Delivery Status', width: 18 },
     { header: 'Lost Reason', width: 20 },
     { header: 'Remarks', width: 34 },
+    { header: 'Sales Person', width: 18 },
   ];
   styleTableHeader(ws.getRow(1), 'FF10B981');
 
@@ -810,6 +914,7 @@ export async function exportExecutiveExcel({
       sanitizeSpreadsheetCell(effDelivery),
       sanitizeSpreadsheetCell(l.lostReason || ''),
       sanitizeSpreadsheetCell(l.remarks || ''),
+      sanitizeSpreadsheetCell(l.salesPerson || 'Unassigned'),
     ]);
     row.getCell(11).numFmt = '"₹"#,##0';
     row.getCell(11).alignment = { vertical: 'middle', horizontal: 'right' };
@@ -831,11 +936,11 @@ export async function exportExecutiveExcel({
   if (sortedLeads.length > 0) {
     const lTot = ws.addRow([
       `TOTAL (${sortedLeads.length} Leads)`, '', '', '', '', '', '', '', '', '',
-      totalLeadVal, '', '', '', '', '',
+      totalLeadVal, '', '', '', '', '', '',
     ]);
     styleTotalsRow(lTot, [11]);
   }
-  ws.autoFilter = { from: 'A1', to: `P${Math.max(1, sortedLeads.length + 1)}` };
+  ws.autoFilter = { from: 'A1', to: `Q${Math.max(1, sortedLeads.length + 1)}` };
   ws.views = [{ state: 'frozen', ySplit: 1 }];
 
   const buf = await wb.xlsx.writeBuffer();

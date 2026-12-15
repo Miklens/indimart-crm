@@ -4,6 +4,7 @@ import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
 import { DATA_CONFIG, detectCountry, getWhatsAppLink, getTelLink, stripHtmlTags, getLocalYmd, getEffectiveLeadDeliveryStatus } from '../utils/dataConfig';
 import { safeOpenExternalUrl } from '../utils/security';
+import { getSalesTeamMembers, getSalesPersonColor } from '../utils/salesTeam';
 const InvoiceModal = lazy(() => import('./InvoiceModal'));
 import ProductPicker from './ProductPicker';
 import LeadModal from './LeadModal';
@@ -14,7 +15,8 @@ const STATUS_OPTIONS = DATA_CONFIG.getSimpleStatusOptions();
 const nowTimestamp = () => Date.now();
 
 export default function LeadDetails({ leadId, onBack, onEdit }) {
-  const { leads, invoiceHistory, updateLeadStatus, updateLeadDeliveryStatus, updateLead, addLead, showBanner } = useApp();
+  const { leads, customers, invoiceHistory, companySettings, updateLeadStatus, updateLeadDeliveryStatus, updateLead, addLead, showBanner } = useApp();
+  const teamMembers = getSalesTeamMembers(companySettings, invoiceHistory, leads, customers);
   const { openCustomer360 } = useAppUI() || {};
   const [showInvoice, setShowInvoice] = useState(false);
   const [viewInvoice, setViewInvoice] = useState(null);
@@ -183,6 +185,20 @@ export default function LeadDetails({ leadId, onBack, onEdit }) {
             <div>
               <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)', marginBottom: 3 }}>Lead Source</div>
               <div style={{ fontWeight: 600 }}>{lead.source || '-'}</div>
+            </div>
+            <div>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)', marginBottom: 3 }}>Sales Person (Internal)</div>
+              <select
+                value={lead.salesPerson || ''}
+                onChange={e => { updateLead(leadId, { salesPerson: e.target.value }); showBanner(`Sales rep → ${e.target.value || 'Unassigned'}`, 'success'); }}
+                className="table-inline-select"
+                style={{ width: '100%', fontWeight: 700, color: getSalesPersonColor(lead.salesPerson, teamMembers) }}
+              >
+                <option value="">Unassigned</option>
+                {teamMembers.map(m => (
+                  <option key={m.id || m.name} value={m.name}>{m.name}</option>
+                ))}
+              </select>
             </div>
             <div>
               <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)', marginBottom: 3 }}>Transaction ID</div>

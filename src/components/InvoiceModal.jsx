@@ -1,10 +1,11 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
-import { X, Printer, Save, Edit3, Download, FileDown, MessageCircle, Tag, SlidersHorizontal } from 'lucide-react';
+import { X, Printer, Save, Edit3, Download, FileDown, MessageCircle, Tag, SlidersHorizontal, UserCheck } from 'lucide-react';
 import QRCode from 'qrcode';
 import { useApp } from '../context/AppContext';
 import { useEscapeClose } from '../hooks/useModalBackHistory';
 import { numberToWords, formatDate, getWhatsAppLink } from '../utils/dataConfig';
 import { resolveClientProductPrice, findCustomerProfile } from '../utils/customerPricing';
+import { getSalesTeamMembers, getSalesPersonColor } from '../utils/salesTeam';
 import { sanitizeSpreadsheetCell, safeOpenExternalUrl } from '../utils/security';
 import { downloadBlobFile, shareOrDownloadBlobFile } from '../utils/exportReports';
 
@@ -257,6 +258,18 @@ export default function InvoiceModal(props) {
   const [showBankDetails, setShowBankDetails] = useState(() => Boolean(activeVersion?.showBankDetails ?? latest?.showBankDetails ?? true));
   const [saveClientPrices, setSaveClientPrices] = useState(true);
   const [showOptions, setShowOptions] = useState(false);
+  const teamMembers = useMemo(
+    () => getSalesTeamMembers(c, invoiceHistory, leads, customers),
+    [c, invoiceHistory, leads, customers]
+  );
+  const resolvedProfile = useMemo(
+    () => findCustomerProfile(customers, { contact: buyerContact || cust.contact, customerName: buyerName || cust.customerName, lead }),
+    [customers, buyerContact, cust.contact, buyerName, cust.customerName, lead]
+  );
+  const [salesPerson, setSalesPerson] = useState(() => {
+    const raw = activeVersion?.salesPerson ?? latest?.salesPerson ?? inv?.salesPerson ?? lead?.salesPerson ?? resolvedProfile?.salesPerson ?? c?.defaultSalesPerson ?? '';
+    return String(raw || '').trim();
+  });
   const [quickPickName, setQuickPickName] = useState('');
   const [compVat, setCompVat] = useState(() => activeVersion?.companyVat || latest?.companyVat || c.vat || '');
   const [compCst, setCompCst] = useState(() => activeVersion?.companyCst || latest?.companyCst || c.cst || '');
@@ -313,6 +326,7 @@ export default function InvoiceModal(props) {
     if (v.despatchedThrough !== undefined) setDespatchedThrough(v.despatchedThrough || '');
     if (v.destination !== undefined) setDestination(v.destination || '');
     if (v.termsOfDelivery !== undefined) setTermsOfDelivery(v.termsOfDelivery || '');
+    if (v.salesPerson !== undefined) setSalesPerson(v.salesPerson || '');
     setIsDirty(false);
   };
 
@@ -414,6 +428,7 @@ export default function InvoiceModal(props) {
           paymentStatus: isDuplicate ? 'Pending' : (activeVersion?.paymentStatus || 'Pending'),
           deliveryStatus: activeVersion?.deliveryStatus || 'Pending',
           status: 'Sent',
+          salesPerson: String(salesPerson || '').trim(),
           consigneeName,
           consigneeAddr,
           consigneeState,
@@ -462,7 +477,7 @@ export default function InvoiceModal(props) {
     } finally {
       setSaving(false);
     }
-  }, [saving, invNo, invDate, buyerName, buyerContact, buyerGst, buyerCity, buyerState, cust, targetLeadId, rawItems, grandTotal, freight, freightGst, roundOff, isDuplicate, activeVersion, consigneeName, consigneeAddr, consigneeState, consigneeMob, consigneeGst, compName, compAddress, compGst, compMobile, compEmail, compBankName, compAccNo, compBranch, compIfsc, compUpiId, showUpiQr, showBankDetails, compVat, compCst, compPan, deliveryNote, paymentTerms, supplierRef, otherRef, buyerOrderNo, buyerOrderDate, despatchedThrough, destination, termsOfDelivery, saveClientPrices, saveInvoiceToHistory, showBanner, allVersions.length]);
+  }, [saving, invNo, invDate, buyerName, buyerContact, buyerGst, buyerCity, buyerState, cust, targetLeadId, rawItems, grandTotal, freight, freightGst, roundOff, isDuplicate, activeVersion, salesPerson, consigneeName, consigneeAddr, consigneeState, consigneeMob, consigneeGst, compName, compAddress, compGst, compMobile, compEmail, compBankName, compAccNo, compBranch, compIfsc, compUpiId, showUpiQr, showBankDetails, compVat, compCst, compPan, deliveryNote, paymentTerms, supplierRef, otherRef, buyerOrderNo, buyerOrderDate, despatchedThrough, destination, termsOfDelivery, saveClientPrices, saveInvoiceToHistory, showBanner, allVersions.length]);
 
   const handleQuickAddCatalogProduct = (prodName) => {
     const clean = String(prodName || '').trim();
@@ -1126,6 +1141,43 @@ export default function InvoiceModal(props) {
                 </select>
               </div>
             )}
+            <div
+              className="no-print"
+              title="Internal Sales Person (commission attribution only — never printed or exported on customer invoice)"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.35rem',
+                background: 'rgba(0,0,0,0.3)',
+                padding: '2px 8px',
+                borderRadius: '0.45rem',
+                border: `1px solid ${salesPerson ? `${getSalesPersonColor(salesPerson, teamMembers)}55` : 'var(--glass-border)'}`,
+              }}
+            >
+              <UserCheck size={13} style={{ color: getSalesPersonColor(salesPerson, teamMembers), flexShrink: 0 }} />
+              <span style={{ fontSize: '0.68rem', color: 'var(--text-dim)', fontWeight: 700, whiteSpace: 'nowrap' }}>Rep:</span>
+              <select
+                value={salesPerson}
+                onChange={e => { markDirty(); setSalesPerson(e.target.value); }}
+                style={{
+                  width: 'auto',
+                  minWidth: 110,
+                  padding: '0.15rem 0.35rem',
+                  fontSize: '0.76rem',
+                  fontWeight: 800,
+                  borderRadius: '0.3rem',
+                  background: 'var(--bg-input)',
+                  color: getSalesPersonColor(salesPerson, teamMembers),
+                  border: '1px solid var(--glass-border)',
+                  cursor: 'pointer',
+                }}
+              >
+                <option value="">Unassigned</option>
+                {teamMembers.map(m => (
+                  <option key={m.id || m.name} value={m.name}>{m.name}</option>
+                ))}
+              </select>
+            </div>
           </div>
           <button
             type="button"

@@ -260,6 +260,7 @@ function loadFirestoreLeadsRaw_(cfg) {
           history: getArr('history'),
           productList: getArr('productList'),
           productPrices: getArr('productPrices'),
+          salesPerson: getStr('salesPerson'),
           updatedAt: getStr('updatedAt')
         });
       });
@@ -292,7 +293,7 @@ function setupSheets() {
     'status', 'paymentStatus', 'paymentReceivedAmount', 'transactionId', 'orderValue',
     'dispatchDate', 'dispatchMethod', 'trackingId', 'materialReachedDate',
     'followUpDate', 'lostReason', 'remarks', 'customerFeedback', 'customerRating',
-    'source', 'timestamp', 'history', 'productList', 'productPrices', 'updatedAt'
+    'source', 'timestamp', 'history', 'productList', 'productPrices', 'salesPerson', 'updatedAt'
   ];
   ensureHeaderRow(leadsSheet, leadsHeaders, '#1a73e8', '#ffffff');
   leadsSheet.setColumnWidth(1, 80);
@@ -308,7 +309,7 @@ function setupSheets() {
   let customersSheet = ss.getSheetByName(SHEET_NAMES.CUSTOMERS);
   if (!customersSheet) customersSheet = ss.insertSheet(SHEET_NAMES.CUSTOMERS);
   const customersHeaders = [
-    'id', 'customerName', 'contact', 'city', 'state', 'gst',
+    'id', 'customerName', 'contact', 'city', 'state', 'gst', 'salesPerson',
     'priceSummary', 'productPrices', 'latestInvoiceNumber', 'latestInvoiceDate', 'updatedAt'
   ];
   ensureHeaderRow(customersSheet, customersHeaders, '#0ea5e9', '#ffffff');
@@ -372,7 +373,7 @@ function setupSheets() {
   if (!invoicesSheet) invoicesSheet = ss.insertSheet(SHEET_NAMES.INVOICES);
   const invoiceHeaders = [
     'id', 'invoiceNumber', 'invoiceDate', 'customerName', 'customerContact',
-    'customerGst', 'customerCity', 'customerState', 'leadId', 'items',
+    'customerGst', 'customerCity', 'customerState', 'leadId', 'salesPerson', 'items',
     'totalAmount', 'otherCharges', 'roundOff', 'receivedAmount', 'paymentStatus', 'status', 'versions', 'latestVersion', 'createdAt', 'updatedAt'
   ];
   ensureHeaderRow(invoicesSheet, invoiceHeaders, '#9334e6', '#ffffff');
@@ -1537,7 +1538,7 @@ function syncAll(data) {
         'status', 'paymentStatus', 'paymentReceivedAmount', 'transactionId', 'orderValue',
         'dispatchDate', 'dispatchMethod', 'trackingId', 'materialReachedDate',
         'followUpDate', 'lostReason', 'remarks', 'customerFeedback', 'customerRating',
-        'source', 'timestamp', 'history', 'productList', 'productPrices', 'updatedAt'
+        'source', 'timestamp', 'history', 'productList', 'productPrices', 'salesPerson', 'updatedAt'
       ], '#1a73e8');
     }
 
@@ -1549,7 +1550,7 @@ function syncAll(data) {
         return Object.assign({}, c, { priceSummary: summary });
       });
       updateSheet(ss, SHEET_NAMES.CUSTOMERS, sortedCustomers, [
-        'id', 'customerName', 'contact', 'city', 'state', 'gst',
+        'id', 'customerName', 'contact', 'city', 'state', 'gst', 'salesPerson',
         'priceSummary', 'productPrices', 'latestInvoiceNumber', 'latestInvoiceDate', 'updatedAt'
       ], '#0ea5e9');
 
@@ -1635,7 +1636,7 @@ function syncAll(data) {
       const sortedInvoices = data.invoices.slice().sort(naturalSortDesc('invoiceNumber'));
       updateSheet(ss, SHEET_NAMES.INVOICES, sortedInvoices, [
         'id', 'invoiceNumber', 'invoiceDate', 'customerName', 'customerContact',
-        'customerGst', 'customerCity', 'customerState', 'leadId', 'items',
+        'customerGst', 'customerCity', 'customerState', 'leadId', 'salesPerson', 'items',
         'totalAmount', 'otherCharges', 'roundOff', 'receivedAmount', 'paymentStatus', 'status', 'versions', 'latestVersion', 'createdAt', 'updatedAt'
       ], '#9334e6');
     }
@@ -3083,7 +3084,7 @@ function appendLeadToSheet_(ss, leadPayload) {
     'status', 'paymentStatus', 'paymentReceivedAmount', 'transactionId', 'orderValue',
     'dispatchDate', 'dispatchMethod', 'trackingId', 'materialReachedDate',
     'followUpDate', 'lostReason', 'remarks', 'customerFeedback', 'customerRating',
-    'source', 'timestamp', 'history', 'productList', 'productPrices', 'updatedAt'
+    'source', 'timestamp', 'history', 'productList', 'productPrices', 'salesPerson', 'updatedAt'
   ];
   const row = leadsHeaders.map(h => safeCellValue(leadPayload[h]));
   sheet.appendRow(row);

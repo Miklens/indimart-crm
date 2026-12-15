@@ -5,16 +5,22 @@ import { useAppUI } from '../context/AppUIContext';
 import { getLocalYmd, normalizeDeliveryStatus } from '../utils/dataConfig';
 import { sanitizeSpreadsheetCell } from '../utils/security';
 import { downloadBlobFile } from '../utils/exportReports';
+import { getSalesTeamMembers, getSalesPersonColor, getInvoiceSalesPerson } from '../utils/salesTeam';
 import { useModalBackHistory } from '../hooks/useModalBackHistory';
 const InvoiceModal = lazy(() => import('../components/InvoiceModal'));
 import LeadDetails from '../components/LeadDetails';
 
 export default function Invoices() {
-  const { invoiceHistory, updateInvoiceField, updateInvoicePayment, deleteInvoice, deleteInvoiceVersion, showBanner } = useApp();
+  const { invoiceHistory, leads, customers, companySettings, updateInvoiceField, updateInvoicePayment, deleteInvoice, deleteInvoiceVersion, showBanner } = useApp();
   const { openCustomer360, pendingInvoiceNo, clearPendingInvoiceNo } = useAppUI();
   const [search, setSearch] = useState('');
   const [payFilter, setPayFilter] = useState('all');
   const [deliveryFilter, setDeliveryFilter] = useState('all');
+  const [salesPersonFilter, setSalesPersonFilter] = useState('all');
+  const teamMembers = useMemo(
+    () => getSalesTeamMembers(companySettings, invoiceHistory, leads, customers),
+    [companySettings, invoiceHistory, leads, customers]
+  );
   const [viewInvoice, setViewInvoice] = useState(null);
   const [duplicateInvoice, setDuplicateInvoice] = useState(null);
   const [viewLeadId, setViewLeadId] = useState(null);
@@ -92,6 +98,9 @@ export default function Invoices() {
       const ds = normalizeDeliveryStatus(latest.deliveryStatus ?? inv.deliveryStatus);
       if (payFilter !== 'all' && ps !== payFilter) return false;
       if (deliveryFilter !== 'all' && ds !== deliveryFilter) return false;
+      const sp = getInvoiceSalesPerson(inv);
+      if (salesPersonFilter === '__unassigned__' && sp) return false;
+      if (salesPersonFilter !== 'all' && salesPersonFilter !== '__unassigned__' && sp.toLowerCase() !== salesPersonFilter) return false;
       if (!search) return true;
       const s = search.toLowerCase();
       const name = (inv.customerName || '').toLowerCase();
@@ -99,13 +108,13 @@ export default function Invoices() {
       const city = (inv.customerCity || inv.city || '').toLowerCase();
       const leadId = (inv.leadId || '').toLowerCase();
       const itemNames = (latest.items || []).map(it => it?.name || '').join(' ').toLowerCase();
-      return inv.invoiceNumber.toLowerCase().includes(s) || name.includes(s) || contact.includes(s) || city.includes(s) || ps.toLowerCase().includes(s) || ds.toLowerCase().includes(s) || leadId.includes(s) || itemNames.includes(s);
+      return inv.invoiceNumber.toLowerCase().includes(s) || name.includes(s) || contact.includes(s) || city.includes(s) || ps.toLowerCase().includes(s) || ds.toLowerCase().includes(s) || leadId.includes(s) || itemNames.includes(s) || sp.toLowerCase().includes(s);
     })
     .sort((a, b) => {
       const nd = getInvNum(b) - getInvNum(a);
       if (nd !== 0) return nd;
       return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
-    }), [invoiceHistory, payFilter, deliveryFilter, search]);
+    }), [invoiceHistory, payFilter, deliveryFilter, salesPersonFilter, search]);
 
   const handlePaymentStatus = (invNo, val) => {
     const inv = invoiceHistory.find(i => i.invoiceNumber === invNo);
@@ -140,7 +149,7 @@ export default function Invoices() {
           <div style={{ fontSize: '0.78rem', color: 'var(--text-dim)', marginTop: 2 }}>{invoiceHistory.length} invoice{invoiceHistory.length !== 1 ? 's' : ''} total</div>
         </div>
         <div style={{ display: 'flex', gap: '0.5rem' }}>
-          <button className="btn btn-secondary" onClick={() => { setSearch(''); setPayFilter('all'); setDeliveryFilter('all'); setVisibleCount(50); }}><RefreshCw size={14} /> Refresh</button>
+          <button className="btn btn-secondary" onClick={() => { setSearch(''); setPayFilter('all'); setDeliveryFilter('all'); setSalesPersonFilter('all'); setVisibleCount(50); }}><RefreshCw size={14} /> Refresh</button>
           <button className="btn btn-secondary" onClick={exportCSV}><Download size={14} /> Export CSV</button>
         </div>
       </div>
@@ -205,9 +214,23 @@ export default function Invoices() {
         ))}
       </div>
 
-      <div style={{ marginBottom: '1.25rem', position: 'relative', maxWidth: 360 }}>
-        <Search size={15} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-dim)' }} />
-        <input value={search} onChange={e => { setSearch(e.target.value); setVisibleCount(50); }} placeholder="Search invoice #, customer, phone, status..." style={{ paddingLeft: '2.25rem' }} />
+      <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', marginBottom: '1.25rem', alignItems: 'center' }}>
+        <div style={{ position: 'relative', flex: '1 1 240px', maxWidth: 380 }}>
+          <Search size={15} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-dim)' }} />
+          <input value={search} onChange={e => { setSearch(e.target.value); setVisibleCount(50); }} placeholder="Search invoice #, customer, phone, sales rep..." style={{ paddingLeft: '2.25rem' }} />
+        </div>
+        <select
+          value={salesPersonFilter}
+          onChange={e => { setSalesPersonFilter(e.target.value); setVisibleCount(50); }}
+          style={{ width: 'auto', minWidth: 165, flex: '0 1 auto' }}
+          title="Filter by Internal Sales Person"
+        >
+          <option value="all">All Salespeople</option>
+          {teamMembers.map(m => (
+            <option key={m.id || m.name} value={m.name.toLowerCase()}>{m.name}</option>
+          ))}
+          <option value="__unassigned__">Unassigned Only</option>
+        </select>
       </div>
 
       {/* ── MOBILE TOUCH CARDS (Invoices) ── */}
@@ -383,6 +406,28 @@ export default function Invoices() {
                     </select>
                   </div>
                 </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.66rem', color: 'var(--text-dim)', marginBottom: 2, fontWeight: 700 }}>SALES PERSON (INTERNAL)</label>
+                  <select
+                    value={getInvoiceSalesPerson(inv)}
+                    onChange={e => {
+                      updateInvoiceField(inv.invoiceNumber, 'salesPerson', e.target.value);
+                      showBanner(`${inv.invoiceNumber} → ${e.target.value || 'Unassigned'}`, 'success');
+                    }}
+                    style={{
+                      fontSize: '0.82rem',
+                      padding: '0.42rem 0.6rem',
+                      minHeight: 34,
+                      fontWeight: 700,
+                      color: getSalesPersonColor(getInvoiceSalesPerson(inv), teamMembers),
+                    }}
+                  >
+                    <option value="">Unassigned</option>
+                    {teamMembers.map(m => (
+                      <option key={m.id || m.name} value={m.name}>{m.name}</option>
+                    ))}
+                  </select>
+                </div>
 
                 {/* Action Buttons */}
                 <div style={{ display: 'flex', gap: '6px', borderTop: '1px solid var(--glass-border)', paddingTop: '0.65rem' }}>
@@ -461,12 +506,12 @@ export default function Invoices() {
           <thead>
             <tr>
               <th>Invoice #</th><th>Date</th><th>Customer</th><th>Contact</th><th>City</th>
-              <th>Amount</th><th>Received</th><th style={{ minWidth: 96 }}>Payment</th><th style={{ minWidth: 112 }}>Delivery</th><th>Status</th><th>Actions</th>
+              <th>Amount</th><th>Received</th><th style={{ minWidth: 96 }}>Payment</th><th style={{ minWidth: 112 }}>Delivery</th><th style={{ minWidth: 125 }}>Sales Rep</th><th>Status</th><th>Actions</th>
             </tr>
           </thead>
           <tbody>
             {filtered.length === 0 && (
-              <tr><td colSpan={11} style={{ textAlign: 'center', padding: '3rem', color: 'var(--text-dim)' }}>No invoices found</td></tr>
+              <tr><td colSpan={12} style={{ textAlign: 'center', padding: '3rem', color: 'var(--text-dim)' }}>No invoices found</td></tr>
             )}
             {filtered.slice(0, visibleCount).map(inv => {
               const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
@@ -536,6 +581,26 @@ export default function Invoices() {
                         <option value="Pending">Pending</option>
                         <option value="Material Dispatched">Dispatched</option>
                         <option value="Material Reached">Reached</option>
+                      </select>
+                    </td>
+                    <td style={{ minWidth: 125 }}>
+                      <select
+                        className="table-inline-select"
+                        value={getInvoiceSalesPerson(inv)}
+                        onChange={e => {
+                          updateInvoiceField(inv.invoiceNumber, 'salesPerson', e.target.value);
+                          showBanner(`${inv.invoiceNumber} assigned to ${e.target.value || 'Unassigned'}`, 'success');
+                        }}
+                        style={{
+                          minWidth: 116,
+                          fontWeight: 700,
+                          color: getSalesPersonColor(getInvoiceSalesPerson(inv), teamMembers),
+                        }}
+                      >
+                        <option value="">Unassigned</option>
+                        {teamMembers.map(m => (
+                          <option key={m.id || m.name} value={m.name}>{m.name}</option>
+                        ))}
                       </select>
                     </td>
                     <td><span className="badge" style={{ background: 'var(--bg-input)', color: 'var(--text-dim)' }}>{latest.status || 'Active'}</span></td>

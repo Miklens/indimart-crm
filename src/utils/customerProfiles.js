@@ -134,6 +134,7 @@ export function buildCustomerDirectory({ leads = [], invoiceHistory = [], custom
         address: '',
         companyName: '',
         notes: '',
+        salesPerson: '',
         profile: null,
         leads: [],
         invoices: [],
@@ -172,6 +173,7 @@ export function buildCustomerDirectory({ leads = [], invoiceHistory = [], custom
     if (cust.address && !entry.address) entry.address = cust.address;
     if (cust.companyName && !entry.companyName) entry.companyName = cust.companyName;
     if (cust.notes && !entry.notes) entry.notes = cust.notes;
+    if (cust.salesPerson && !entry.salesPerson) entry.salesPerson = cust.salesPerson;
     if (Array.isArray(cust.productPrices) && cust.productPrices.length > 0) {
       entry.productPrices = mergeProductPrices(entry.productPrices, cust.productPrices);
     }
@@ -190,6 +192,7 @@ export function buildCustomerDirectory({ leads = [], invoiceHistory = [], custom
     if (lead.state && !entry.state) entry.state = stripHtmlTags(lead.state);
     if (lead.gst && lead.gst !== '-' && !entry.gst) entry.gst = lead.gst;
     if (lead.email && !entry.email) entry.email = lead.email;
+    if (lead.salesPerson && !entry.salesPerson) entry.salesPerson = lead.salesPerson;
     if (Array.isArray(lead.productPrices) && lead.productPrices.length > 0) {
       entry.productPrices = mergeProductPrices(entry.productPrices, lead.productPrices);
     }
@@ -215,6 +218,10 @@ export function buildCustomerDirectory({ leads = [], invoiceHistory = [], custom
     if (inv.customerGst && inv.customerGst !== '-' && !entry.gst) entry.gst = inv.customerGst;
     if ((inv.consigneeAddr || latest?.consigneeAddr) && !entry.address) {
       entry.address = inv.consigneeAddr || latest.consigneeAddr;
+    }
+    const invSalesPerson = latest?.salesPerson ?? inv.salesPerson;
+    if (invSalesPerson && !entry.salesPerson) {
+      entry.salesPerson = invSalesPerson;
     }
     const ts = parseFlexibleDateMs(latest.invoiceDate || inv.invoiceDate, inv.updatedAt || inv.createdAt);
     if (ts > entry.lastActivityMs) {

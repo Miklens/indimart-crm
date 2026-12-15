@@ -27,12 +27,20 @@ import { isValidAppsScriptUrl, sanitizeJsonObject, purgeAllSensitiveBrowserCache
 
 const AppContext = createContext(null);
 
+const DEFAULT_SALES_TEAM = [
+  { id: 'rep_1', name: 'Sales Person 1', commissionPct: 2, color: '#10b981', active: true },
+  { id: 'rep_2', name: 'Sales Person 2', commissionPct: 2, color: '#38bdf8', active: true },
+];
+
 const DEFAULT_SETTINGS = {
   name: '', gst: '', companyGst: '', vat: '', cst: '', pan: '',
   state: '', address: '', email: '', mobile: '',
   bankName: '', accNo: '', branch: '', ifsc: '', upiId: '', upiMode: 'personal', paymentQr: '', logo: '',
   invoicePrefix: '', invoiceFormat: 'standard', seal: '',
-  invoiceFinYear: 'auto', invoiceStartNumber: ''
+  invoiceFinYear: 'auto', invoiceStartNumber: '',
+  salesTeam: DEFAULT_SALES_TEAM,
+  commissionBasis: 'collected',
+  defaultSalesPerson: '',
 };
 
 export function sanitizeInvoiceNumbers(history) {
@@ -179,6 +187,7 @@ export function sanitizeInvoiceNumbers(history) {
         receivedAmount: parseFloat(latest.receivedAmount) || 0,
         paymentStatus: latest.paymentStatus || 'Pending',
         status: latest.status || 'Pending',
+        salesPerson: latest.salesPerson ?? inv.salesPerson ?? '',
         deliveryStatus: latest.deliveryStatus ?? inv.deliveryStatus ?? 'Converted',
         versions: fixedVersions,
         latestVersion: fixedVersions.length,
@@ -221,7 +230,7 @@ export function AppProvider({ children, authUser }) {
   const [currentSection, setCurrentSection] = useState(() => {
     try {
       const sec = new URLSearchParams(window.location.search).get('section');
-      const allowed = ['dashboard', 'leads', 'followups', 'catalog', 'products', 'sales', 'invoices', 'bulk', 'templates', 'segments', 'security', 'settings'];
+      const allowed = ['dashboard', 'leads', 'followups', 'catalog', 'products', 'sales', 'invoices', 'commissions', 'bulk', 'templates', 'segments', 'security', 'settings'];
       return allowed.includes(sec) ? sec : 'dashboard';
     } catch {
       return 'dashboard';
@@ -984,6 +993,7 @@ export function AppProvider({ children, authUser }) {
       city: invoiceObj.customerCity || existingCust?.city || '',
       state: invoiceObj.customerState || existingCust?.state || '',
       gst: (invoiceObj.customerGst && invoiceObj.customerGst !== '-') ? invoiceObj.customerGst : (existingCust?.gst || ''),
+      salesPerson: existingCust?.salesPerson || invoiceObj.salesPerson || '',
       productPrices: nextProductPrices,
       removedProductPriceKeys: nextRemovedKeys,
       latestInvoiceNumber: invoiceObj.invoiceNumber || existingCust?.latestInvoiceNumber || '',
@@ -1264,6 +1274,55 @@ export function AppProvider({ children, authUser }) {
     }
   }, [persist, fbEnabled]);
 
+  const propagateSalesPersonToLeadAndCustomer = useCallback((invoiceObj, salesPersonRaw) => {
+    const cleanSp = String(salesPersonRaw || '').trim();
+    if (!cleanSp || !invoiceObj) return;
+
+    const matchedLead = getLeadForInvoice(invoiceObj, leadsRef.current);
+    if (matchedLead && !String(matchedLead.salesPerson || '').trim()) {
+      const nextLeads = leadsRef.current.map(l => (l.id === matchedLead.id ? { ...l, salesPerson: cleanSp } : l));
+      leadsRef.current = nextLeads;
+      setLeads(nextLeads);
+      persist('indimart_leads', nextLeads);
+      if (fbEnabled) fsUpdateLead(matchedLead.id, { salesPerson: cleanSp }).catch(console.error);
+    }
+
+    const rawContact = invoiceObj.customerContact || invoiceObj.contact || '';
+    const normPhone = isValidContactPhone(rawContact) ? normalizeContact(rawContact) : '';
+    const customerId = getCustomerProfileId({ contact: normPhone, customerName: invoiceObj.customerName || '' });
+    if (customerId) {
+      const prevCustomers = customersRef.current;
+      const existingCust = prevCustomers.find(c => c.id === customerId)
+        || (normPhone ? prevCustomers.find(c => isValidContactPhone(c?.contact) && normalizeContact(c.contact) === normPhone) : null);
+      if (existingCust && !String(existingCust.salesPerson || '').trim()) {
+        const updatedCust = { ...existingCust, salesPerson: cleanSp, updatedAt: new Date().toISOString() };
+        const nextCustomers = prevCustomers.map(c => (c.id === existingCust.id ? updatedCust : c));
+        customersRef.current = nextCustomers;
+        setCustomers(nextCustomers);
+        persist('indimart_customers', nextCustomers);
+        if (fbEnabled) fsSetCustomer(updatedCust).catch(console.error);
+      } else if (!existingCust && String(invoiceObj.customerName || '').trim()) {
+        const newCust = {
+          id: customerId,
+          customerName: String(invoiceObj.customerName || '').trim(),
+          contact: normPhone,
+          city: invoiceObj.customerCity || '',
+          state: invoiceObj.customerState || '',
+          gst: (invoiceObj.customerGst && invoiceObj.customerGst !== '-') ? invoiceObj.customerGst : '',
+          salesPerson: cleanSp,
+          productPrices: [],
+          removedProductPriceKeys: [],
+          updatedAt: new Date().toISOString(),
+        };
+        const nextCustomers = [...prevCustomers, newCust];
+        customersRef.current = nextCustomers;
+        setCustomers(nextCustomers);
+        persist('indimart_customers', nextCustomers);
+        if (fbEnabled) fsSetCustomer(newCust).catch(console.error);
+      }
+    }
+  }, [persist, fbEnabled]);
+
   const saveInvoiceToHistory = useCallback((invoiceData, options = {}) => {
     const shouldSaveClientPrices = options.saveClientPrices !== false;
     const invPayload = { ...invoiceData };
@@ -1336,6 +1395,7 @@ export function AppProvider({ children, authUser }) {
         receivedAmount: invPayload.receivedAmount,
         paymentStatus: invPayload.paymentStatus,
         status: invPayload.status,
+        salesPerson: invPayload.salesPerson ?? existing.salesPerson ?? '',
         companyName: invPayload.companyName || '',
         companyAddress: invPayload.companyAddress || '',
         companyGst: invPayload.companyGst || '',
@@ -1387,6 +1447,7 @@ export function AppProvider({ children, authUser }) {
         receivedAmount: invPayload.receivedAmount,
         paymentStatus: invPayload.paymentStatus,
         status: invPayload.status,
+        salesPerson: invPayload.salesPerson ?? '',
         companyName: invPayload.companyName || '',
         companyAddress: invPayload.companyAddress || '',
         companyGst: invPayload.companyGst || '',
@@ -1425,7 +1486,10 @@ export function AppProvider({ children, authUser }) {
     if (shouldSaveClientPrices) {
       syncCustomerProfileFromInvoice(upserted);
     }
-  }, [persist, fbEnabled, syncPaymentToLead, syncCustomerProfileFromInvoice]);
+    if (invPayload.salesPerson) {
+      propagateSalesPersonToLeadAndCustomer(upserted, invPayload.salesPerson);
+    }
+  }, [persist, fbEnabled, syncPaymentToLead, syncCustomerProfileFromInvoice, propagateSalesPersonToLeadAndCustomer]);
 
   const updateInvoiceField = useCallback((invoiceNumber, field, value) => {
     let upserted = null;
@@ -1440,6 +1504,10 @@ export function AppProvider({ children, authUser }) {
     setInvoiceHistory(updated);
     persist('indimart_invoice_history', updated);
     if (fbEnabled && upserted) fsSetInvoice(upserted).catch(console.error);
+
+    if (field === 'salesPerson' && upserted && value) {
+      propagateSalesPersonToLeadAndCustomer(upserted, value);
+    }
 
     if (field === 'deliveryStatus' && upserted) {
       const matchedLead = getLeadForInvoice(upserted, leadsRef.current);
@@ -1498,7 +1566,7 @@ export function AppProvider({ children, authUser }) {
       }
     }
     syncPaymentToLead(updated, invoiceNumber);
-  }, [persist, fbEnabled, syncPaymentToLead]);
+  }, [persist, fbEnabled, syncPaymentToLead, propagateSalesPersonToLeadAndCustomer]);
 
   const updateInvoicePayment = useCallback((invoiceNumber, receivedAmount, totalAmount) => {
     const amt = parseFloat(receivedAmount) || 0;
@@ -2202,6 +2270,7 @@ export function AppProvider({ children, authUser }) {
       address: pickMergedField(profileData.address, targetCust?.address, sourceCust?.address),
       companyName: pickMergedField(profileData.companyName, targetCust?.companyName, sourceCust?.companyName),
       notes: pickMergedField(profileData.notes, targetCust?.notes, sourceCust?.notes),
+      salesPerson: pickMergedField(profileData.salesPerson, targetCust?.salesPerson, sourceCust?.salesPerson),
       productPrices: mergedPrices,
       removedProductPriceKeys: mergedRemovedKeys,
       updatedAt: new Date().toISOString(),
@@ -2559,6 +2628,142 @@ export function AppProvider({ children, authUser }) {
     return updated;
   }, [persist, fbEnabled]);
 
+  const batchAssignSalesPerson = useCallback(async ({
+    invoiceNumbers = [],
+    salesPerson = '',
+    linkMatchingLeadsAndCustomers = true,
+  } = {}) => {
+    const cleanSp = String(salesPerson || '').trim();
+    const invSet = new Set((Array.isArray(invoiceNumbers) ? invoiceNumbers : []).filter(Boolean));
+    if (invSet.size === 0) return { updatedInvoices: 0 };
+
+    const changedInvoices = [];
+    const nextInvoices = invoiceHistoryRef.current.map(inv => {
+      if (!inv || !invSet.has(inv.invoiceNumber)) return inv;
+      const versions = Array.isArray(inv.versions) && inv.versions.length > 0
+        ? inv.versions.map((v, idx) => (idx === inv.versions.length - 1 ? { ...v, salesPerson: cleanSp } : v))
+        : inv.versions;
+      const nextInv = { ...inv, salesPerson: cleanSp, versions, updatedAt: new Date().toISOString() };
+      changedInvoices.push(nextInv);
+      return nextInv;
+    });
+
+    if (changedInvoices.length > 0) {
+      invoiceHistoryRef.current = nextInvoices;
+      setInvoiceHistory(nextInvoices);
+      persist('indimart_invoice_history', nextInvoices);
+      if (fbEnabled) {
+        await fsBatchSetInvoices(changedInvoices).catch(console.error);
+      }
+      if (cleanSp && linkMatchingLeadsAndCustomers) {
+        const leadBatch = [];
+        const matchedPhones = new Set();
+        const nextLeads = leadsRef.current.map(l => {
+          const matchedInv = changedInvoices.find(inv => getLeadForInvoice(inv, [l])?.id === l.id);
+          if (!matchedInv) return l;
+          const p = isValidContactPhone(l.contact) ? normalizeContact(l.contact) : '';
+          if (p) matchedPhones.add(p);
+          if (String(l.salesPerson || '').trim()) return l;
+          leadBatch.push({ id: l.id, data: { salesPerson: cleanSp } });
+          return { ...l, salesPerson: cleanSp };
+        });
+        if (leadBatch.length > 0) {
+          leadsRef.current = nextLeads;
+          setLeads(nextLeads);
+          persist('indimart_leads', nextLeads);
+          if (fbEnabled) await fsBatchUpdateLeads(leadBatch).catch(console.error);
+        }
+
+        changedInvoices.forEach(inv => {
+          const p = isValidContactPhone(inv.customerContact || inv.contact) ? normalizeContact(inv.customerContact || inv.contact) : '';
+          if (p) matchedPhones.add(p);
+        });
+        if (matchedPhones.size > 0) {
+          const changedCusts = [];
+          const nextCusts = customersRef.current.map(c => {
+            const cp = isValidContactPhone(c?.contact) ? normalizeContact(c.contact) : '';
+            if (!cp || !matchedPhones.has(cp) || String(c.salesPerson || '').trim()) return c;
+            const upd = { ...c, salesPerson: cleanSp, updatedAt: new Date().toISOString() };
+            changedCusts.push(upd);
+            return upd;
+          });
+          if (changedCusts.length > 0) {
+            customersRef.current = nextCusts;
+            setCustomers(nextCusts);
+            persist('indimart_customers', nextCusts);
+            if (fbEnabled) {
+              for (const cu of changedCusts) {
+                await fsSetCustomer(cu).catch(console.error);
+              }
+            }
+          }
+        }
+      }
+    }
+    return { updatedInvoices: changedInvoices.length };
+  }, [persist, fbEnabled]);
+
+  const renameSalesPersonRecords = useCallback(async (oldName, newName) => {
+    const oldClean = String(oldName || '').trim();
+    const newClean = String(newName || '').trim();
+    if (!oldClean || !newClean || oldClean.toLowerCase() === newClean.toLowerCase()) return { invoices: 0, leads: 0, customers: 0 };
+    const oldLower = oldClean.toLowerCase();
+
+    const changedInvoices = [];
+    const nextInvoices = invoiceHistoryRef.current.map(inv => {
+      if (!inv) return inv;
+      const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
+      const topSp = String(inv.salesPerson || '').trim().toLowerCase();
+      const verSp = String(latest?.salesPerson || '').trim().toLowerCase();
+      if (topSp !== oldLower && verSp !== oldLower) return inv;
+      const versions = Array.isArray(inv.versions)
+        ? inv.versions.map(v => (String(v?.salesPerson || '').trim().toLowerCase() === oldLower ? { ...v, salesPerson: newClean } : v))
+        : inv.versions;
+      const nextInv = { ...inv, salesPerson: newClean, versions, updatedAt: new Date().toISOString() };
+      changedInvoices.push(nextInv);
+      return nextInv;
+    });
+    if (changedInvoices.length > 0) {
+      invoiceHistoryRef.current = nextInvoices;
+      setInvoiceHistory(nextInvoices);
+      persist('indimart_invoice_history', nextInvoices);
+      if (fbEnabled) await fsBatchSetInvoices(changedInvoices).catch(console.error);
+    }
+
+    const leadBatch = [];
+    const nextLeads = leadsRef.current.map(l => {
+      if (String(l?.salesPerson || '').trim().toLowerCase() !== oldLower) return l;
+      leadBatch.push({ id: l.id, data: { salesPerson: newClean } });
+      return { ...l, salesPerson: newClean };
+    });
+    if (leadBatch.length > 0) {
+      leadsRef.current = nextLeads;
+      setLeads(nextLeads);
+      persist('indimart_leads', nextLeads);
+      if (fbEnabled) await fsBatchUpdateLeads(leadBatch).catch(console.error);
+    }
+
+    const changedCusts = [];
+    const nextCusts = customersRef.current.map(c => {
+      if (String(c?.salesPerson || '').trim().toLowerCase() !== oldLower) return c;
+      const upd = { ...c, salesPerson: newClean, updatedAt: new Date().toISOString() };
+      changedCusts.push(upd);
+      return upd;
+    });
+    if (changedCusts.length > 0) {
+      customersRef.current = nextCusts;
+      setCustomers(nextCusts);
+      persist('indimart_customers', nextCusts);
+      if (fbEnabled) {
+        for (const cu of changedCusts) {
+          await fsSetCustomer(cu).catch(console.error);
+        }
+      }
+    }
+
+    return { invoices: changedInvoices.length, leads: leadBatch.length, customers: changedCusts.length };
+  }, [persist, fbEnabled]);
+
   const value = {
     leads, customers, customerNotes, products, invoiceHistory, companySettings, messageTemplates,
     gsUrl, gsApiSecret, autoSyncEnabled, lastGsBackup, syncStatus, syncBanner, isSyncing, currentSection,
@@ -2567,6 +2772,7 @@ export function AppProvider({ children, authUser }) {
     addProduct, updateProduct, deleteProduct,
     saveTemplate, deleteTemplate,
     saveInvoiceToHistory, updateInvoiceField, updateInvoicePayment, deleteInvoice, deleteInvoiceVersion,
+    batchAssignSalesPerson, renameSalesPersonRecords,
     upsertClientProductPrice, removeClientProductPrice, syncPastInvoicePricesToProfiles, saveCustomerProfile,
     saveCustomerScratchpad, saveCustomerNote, deleteCustomerNote, togglePinCustomerNote,
     saveSettings, saveGsUrl, saveGsApiSecret, toggleAutoSync, getNextInvoiceNumber,

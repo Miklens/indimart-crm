@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { Save, Upload, X, Wifi, Download, RefreshCw, Trash2, Flame, CheckCircle, AlertCircle, Settings2, Eye, EyeOff, Bookmark, Mail, ChevronDown, ChevronUp } from 'lucide-react';
+import { Save, Upload, X, Wifi, Download, RefreshCw, Trash2, Flame, CheckCircle, AlertCircle, Settings2, Eye, EyeOff, Bookmark, Mail, ChevronDown, ChevronUp, Award } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { clearFirebaseConfig, reinitFirebase, isFirebaseConfigured, getFirebaseConfig, getCurrentUser } from '../firebase';
 import MigrationWizard from '../components/MigrationWizard';
@@ -8,11 +8,12 @@ import { gsSyncFirebaseConfig, gsGetBookmarkletToken } from '../services/gsBacku
 import { isValidAppsScriptUrl } from '../utils/security';
 import { downloadBlobFile, exportExecutiveExcel } from '../utils/exportReports';
 import { getLocalYmd } from '../utils/dataConfig';
+import { getSalesTeamMembers } from '../utils/salesTeam';
 import firestoreRulesRaw from '../../firestore.rules?raw';
 import appsScriptRaw from '../../google-apps-script.js?raw';
 
 export default function Settings() {
-  const { companySettings, saveSettings, gsUrl, saveGsUrl, gsApiSecret, saveGsApiSecret, autoSyncEnabled, lastGsBackup, toggleAutoSync, testConnection, pushToSheets, clearLocalCache, isSyncing, showBanner, leads, customers, customerNotes, invoiceHistory, products, importCompleteData, messageTemplates, gmailSyncing, lastGmailSync, syncGmailLeadsNow } = useApp();
+  const { companySettings, saveSettings, setCurrentSection, gsUrl, saveGsUrl, gsApiSecret, saveGsApiSecret, autoSyncEnabled, lastGsBackup, toggleAutoSync, testConnection, pushToSheets, clearLocalCache, isSyncing, showBanner, leads, customers, customerNotes, invoiceHistory, products, importCompleteData, messageTemplates, gmailSyncing, lastGmailSync, syncGmailLeadsNow } = useApp();
   const [formDraft, setFormDraft] = useState(null);
   const form = { ...companySettings, ...(formDraft || {}) };
   const setForm = (updater) => {
@@ -845,6 +846,36 @@ export default function Settings() {
               </ol>
             </div>
           )}
+        </div>
+
+        {/* Sales Team & Commissions Quick Card */}
+        <div className="glass-card" style={{ gridColumn: '1 / -1', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem', borderLeft: '4px solid #10b981' }}>
+          <div style={{ flex: '1 1 320px' }}>
+            <h3 style={{ marginBottom: '0.35rem', fontSize: '1rem', color: '#34d399', display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Award size={18} /> Sales Team &amp; Commission Setup (Internal Only)
+            </h3>
+            <p style={{ margin: '0 0 0.6rem', fontSize: '0.78rem', color: 'var(--text-dim)', lineHeight: 1.5 }}>
+              Configure salesperson names, individual commission percentages, default rep, and payout basis. Attribution is stored internally and never printed inside customer invoices or PDFs.
+            </p>
+            <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', alignItems: 'center' }}>
+              {getSalesTeamMembers(companySettings, invoiceHistory, leads, customers).filter(m => !m.isLegacy).map(m => (
+                <span key={m.id || m.name} style={{ fontSize: '0.74rem', padding: '0.2rem 0.6rem', borderRadius: 999, background: `${m.color}1e`, color: m.color, border: `1px solid ${m.color}44`, fontWeight: 700 }}>
+                  {m.name} · {m.commissionPct || 0}%
+                </span>
+              ))}
+              <span style={{ fontSize: '0.72rem', color: 'var(--text-dim)', paddingLeft: 4 }}>
+                Basis: <strong style={{ color: 'var(--text-main)' }}>{companySettings?.commissionBasis === 'billed' ? 'Billed Total' : 'Collected Payment'}</strong>
+              </span>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => setCurrentSection('commissions')}
+            style={{ background: 'linear-gradient(135deg,#10b981,#0284c7)', border: 'none' }}
+          >
+            <Award size={15} /> Open Sales Team &amp; Commissions
+          </button>
         </div>
 
         {/* Data Management */}

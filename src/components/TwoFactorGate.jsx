@@ -249,16 +249,6 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
         const reqEmail = Boolean(cfg.emailOtpEnabled && meta?.gsUrl && (newDev || cfg.requireOtpEveryLogin));
         const reqTotp = Boolean(hasTotpConfigured && (newDev || cfg.requireTotpEveryLogin));
 
-        // If tab already verified AND device is still trusted and policy doesn't require per-login challenge, allow cleanly
-        if (lockReason === 'boot' && !newDev && !reqEmail && !reqTotp && hasValidMfaTabSession(uid, device.deviceId)) {
-          onVerified();
-          return;
-        }
-        if (newDev) {
-          clearMfaTabSession();
-          clearMfaTrustedPass();
-        }
-
         const bioEnrolledHere = Boolean(
           getLocalBiometricCred(uid, device.deviceId) &&
           isBiometricEnrolledForDevice(cfg, device.deviceId)
@@ -270,6 +260,22 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
 
         const hasPin = Boolean(cfg.quickPinHash);
         const canQuickUnlock = bioSupportedNow || hasPin;
+
+        // Only skip quick-unlock via tab session on an explicit in-tab page reload;
+        // fresh app/PWA launches always prompt Fingerprint / PIN when requireUnlockOnLaunch is active.
+        const navType = typeof performance !== 'undefined'
+          ? performance.getEntriesByType?.('navigation')?.[0]?.type
+          : '';
+        const allowTabPass = navType === 'reload' && (!canQuickUnlock || cfg.requireUnlockOnLaunch === false);
+
+        if (lockReason === 'boot' && allowTabPass && !newDev && !reqEmail && !reqTotp && hasValidMfaTabSession(uid, device.deviceId)) {
+          onVerified();
+          return;
+        }
+        if (newDev) {
+          clearMfaTabSession();
+          clearMfaTrustedPass();
+        }
 
         setMfaConfig(cfg);
         setAppMeta(meta);
@@ -361,13 +367,13 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
   const registerFailure = async (reason) => {
     recordMfaFailure(uid);
     if (mfaConfig) {
-      await fsRecordSecurityEvent(mfaConfig, {
+      fsRecordSecurityEvent(mfaConfig, {
         type: 'MFA_FAILED',
         deviceId: device.deviceId,
         deviceLabel: device.label,
         detail: reason,
         status: 'FAILED',
-      });
+      }).catch(() => {});
     }
     const secs = getMfaLockoutRemainingSeconds(uid);
     if (secs > 0) {
@@ -408,19 +414,17 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
     clearMfaFailures(uid);
     let latestCfg = mfaConfig;
     if (trustDevice && !mfaConfig?.requireOtpEveryLogin) {
-      const trustedDevices = await trustDeviceInMfa(mfaConfig, device);
-      latestCfg = { ...mfaConfig, trustedDevices };
+      trustDeviceInMfa(mfaConfig, device).catch(() => {});
     } else if (!isNewDevice) {
-      const trustedDevices = await touchTrustedDevice(mfaConfig, device);
-      latestCfg = { ...mfaConfig, trustedDevices };
+      touchTrustedDevice(mfaConfig, device).catch(() => {});
     }
 
-    await fsRecordSecurityEvent(latestCfg, {
+    fsRecordSecurityEvent(latestCfg, {
       type: isNewDevice ? 'NEW_DEVICE_VERIFIED' : 'LOGIN_VERIFIED',
       deviceId: device.deviceId,
       deviceLabel: device.label,
       detail: `${methodsUsed.join(' + ')} (${userEmail})`,
-    });
+    }).catch(() => {});
 
     if (isNewDevice && appMeta?.gsUrl) {
       gsSendSecurityAlert(appMeta.gsUrl, appMeta.gsApiSecret || '', {

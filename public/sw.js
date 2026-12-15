@@ -10,7 +10,7 @@
  *   IndexedDB persistentLocalCache and remain gated by Biometric / PIN / 2FA lock.
  */
 
-const SHELL_CACHE = 'indimart-shell-v6';
+const SHELL_CACHE = 'indimart-shell-v7';
 const CORE_SHELL_PATHS = [
   '/',
   '/index.html',

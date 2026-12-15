@@ -336,7 +336,7 @@ export default function ProductDemand() {
               <select
                 value={categoryFilter}
                 onChange={e => setCategoryFilter(e.target.value)}
-                style={{ width: 'auto', minWidth: 150, maxWidth: '100%', flex: '0 1 auto' }}
+                style={{ width: 'auto', minWidth: 0, maxWidth: '100%', flex: '1 1 140px' }}
               >
                 <option value="all">All Categories</option>
                 {categoryChoices.map(cat => (
@@ -345,12 +345,12 @@ export default function ProductDemand() {
               </select>
             )}
 
-            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, maxWidth: '100%' }}>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, maxWidth: '100%', flex: '1 1 210px', minWidth: 0 }}>
               <ArrowUpDown size={14} style={{ color: 'var(--primary)', flexShrink: 0 }} />
               <select
                 value={sortBy}
                 onChange={e => setSortBy(e.target.value)}
-                style={{ width: 'auto', minWidth: 210, maxWidth: '100%', flex: '0 1 auto', fontWeight: 700 }}
+                style={{ width: '100%', minWidth: 0, maxWidth: '100%', flex: 1, fontWeight: 700 }}
                 title="Sort demand by revenue, quotes, leads, quantity, conversion, or reach"
               >
                 <option value="sales_revenue">Sort: Confirmed Sales Revenue (High → Low)</option>

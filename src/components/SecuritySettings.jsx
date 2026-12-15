@@ -865,7 +865,7 @@ export default function SecuritySettings() {
         {setupSecret && (
           <div style={{ marginTop: '0.85rem', padding: '0.9rem', background: 'rgba(16,185,129,0.06)', border: '1px solid rgba(16,185,129,0.25)', borderRadius: '0.6rem', display: 'flex', gap: '1rem', flexWrap: 'wrap', alignItems: 'center' }}>
             {qrDataUrl && <img src={qrDataUrl} alt="2FA QR Code" style={{ width: 140, height: 140, borderRadius: '0.5rem', background: '#fff', padding: 4 }} />}
-            <div style={{ flex: 1, minWidth: 220 }}>
+            <div style={{ flex: '1 1 200px', minWidth: 0 }}>
               <div style={{ fontSize: '0.78rem', fontWeight: 700, marginBottom: 4 }}>1. Scan QR Code in your Authenticator App</div>
               <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)', marginBottom: 8 }}>
                 Or enter secret manually: <code style={{ color: '#10b981', userSelect: 'all' }}>{setupSecret}</code>

@@ -132,7 +132,7 @@ export default function LeadDetails({ leadId, onBack, onEdit }) {
         {/* Inline status update */}
         <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap', borderTop: '1px solid var(--glass-border)', paddingTop: '0.75rem' }}>
           <label style={{ fontSize: '0.72rem', color: 'var(--text-dim)', whiteSpace: 'nowrap' }}>Update Status:</label>
-          <select value={currentSimpleStatus} style={{ width: 'auto', minWidth: 185, maxWidth: '100%' }} onChange={e => {
+          <select value={currentSimpleStatus} style={{ width: 'auto', minWidth: 0, maxWidth: '100%', flex: '1 1 170px' }} onChange={e => {
             const resolved = DATA_CONFIG.resolveStatusFromSimple(e.target.value);
             updateLeadStatus(leadId, resolved);
             showBanner(`✅ Updated status to ${e.target.value}`, 'success');

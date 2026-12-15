@@ -321,7 +321,7 @@ export default function Catalog() {
       )}
 
       <div style={{ display: 'flex', gap: '0.65rem', marginBottom: '1rem', flexWrap: 'wrap' }}>
-        <div style={{ position: 'relative', flex: 1, minWidth: 180 }}>
+        <div style={{ position: 'relative', flex: '1 1 180px', minWidth: 0 }}>
           <Search size={14} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-dim)' }} />
           <input
             value={search}
@@ -330,13 +330,56 @@ export default function Catalog() {
             style={{ paddingLeft: '2.2rem' }}
           />
         </div>
-        <select value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)} style={{ minWidth: 165, width: 'auto' }}>
+        <select value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)} style={{ minWidth: 0, width: 'auto', flex: '0 1 180px' }}>
           <option value="all">All Categories</option>
           {allCategoryChoices.map(c => <option key={c} value={c}>{c}</option>)}
         </select>
       </div>
 
-      <div className="table-wrapper" style={{ marginBottom: '1.5rem' }}>
+      {/* Mobile Touch Cards for Catalog */}
+      <div className="mobile-only" style={{ marginBottom: '1.25rem' }}>
+        {filteredProducts.length === 0 ? (
+          <div className="glass-card" style={{ textAlign: 'center', padding: '1.75rem 1rem', color: 'var(--text-dim)', fontSize: '0.84rem' }}>
+            {products.length === 0 ? 'No products yet. Add products to auto-fill in lead forms.' : 'No products matching search/filter.'}
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+            {filteredProducts.map(p => {
+              const aliases = normalizeCatalogAliases(p.aliases);
+              return (
+                <div key={p.id} className="glass-card" style={{ padding: '0.85rem', display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontWeight: 700, fontSize: '0.94rem', color: 'var(--text-main)', overflowWrap: 'anywhere' }}>{p.name}</div>
+                      <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)', marginTop: 2 }}>
+                        {p.category || 'Uncategorized'} · HSN: {p.hsn || '-'} · GST: {p.gst || '5'}%
+                      </div>
+                    </div>
+                    <div style={{ fontWeight: 800, fontSize: '1rem', color: 'var(--primary)', flexShrink: 0 }}>
+                      ₹{(p.price || 0).toLocaleString()}
+                    </div>
+                  </div>
+                  {aliases.length > 0 && (
+                    <div style={{ fontSize: '0.68rem', color: '#38bdf8', display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+                      <Layers size={10} /> Aliases: {aliases.join(', ')}
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, paddingTop: '0.35rem', borderTop: '1px solid var(--glass-border)' }}>
+                    <button className="btn btn-secondary" style={{ fontSize: '0.74rem', minHeight: 30, padding: '0.25rem 0.65rem', color: 'var(--primary)' }} onClick={() => setEditProduct(p)}>
+                      <Edit3 size={13} /> Edit
+                    </button>
+                    <button className="btn btn-danger" style={{ fontSize: '0.74rem', minHeight: 30, padding: '0.25rem 0.65rem' }} onClick={() => { if (window.confirm('Delete product?')) { deleteProduct(p.id); showBanner('Product deleted.', 'info'); } }}>
+                      <Trash2 size={13} /> Delete
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      <div className="table-wrapper desktop-only" style={{ marginBottom: '1.5rem' }}>
         <table>
           <thead><tr><th>Product Name</th><th>Category</th><th>HSN</th><th>GST</th><th>Price</th><th>Actions</th></tr></thead>
           <tbody>

@@ -522,7 +522,7 @@ export default function Customer360({ customer, onClose }) {
             <div style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--primary)', marginBottom: '0.65rem' }}>
               Edit Customer Profile Details
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.6rem' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(180px, 100%), 1fr))', gap: '0.6rem' }}>
               <div>
                 <label style={{ fontSize: '0.7rem' }}>Customer Name *</label>
                 <input required value={form.customerName} onChange={e => setForm(f => ({ ...f, customerName: e.target.value }))} />

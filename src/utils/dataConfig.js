@@ -49,8 +49,8 @@ export const DATA_CONFIG = {
   getSimpleStatusLabel(status) {
     const map = {
       'New Enquiry': 'New Enquiry',
-      'Contacted': 'Contacted',
-      'Requirement Discussed': 'Contacted',
+      'Contacted': 'New Enquiry',
+      'Requirement Discussed': 'New Enquiry',
       'Quotation Requested': 'Quoted',
       'Quotation Sent': 'Quoted',
       'Negotiation': 'Quoted',
@@ -61,15 +61,15 @@ export const DATA_CONFIG = {
       'Material Dispatched': 'Won',
       'Material Reached': 'Won',
       'Won': 'Won',
-      'No Response': 'Not Responding',
-      'Not Responding': 'Not Responding',
-      'Not Interested': 'Not Interested',
+      'No Response': 'Lost',
+      'Not Responding': 'Lost',
+      'Not Interested': 'Lost',
       'No Current Requirement': 'Lost',
       'Invalid Lead': 'Lost',
       'Closed Lost': 'Lost',
       'Lost': 'Lost',
     };
-    return map[status] || status || 'New Enquiry';
+    return map[status] || 'New Enquiry';
   },
   resolveStatusFromSimple(status) {
     return status;
@@ -89,21 +89,18 @@ export const DATA_CONFIG = {
   getStatusFilterOptions() {
     return [
       { id: 'all', label: 'All Statuses' },
-      { id: 'pipeline', label: 'Pipeline' },
+      { id: 'pipeline', label: 'New Enquiry' },
       { id: 'quoted', label: 'Quoted' },
       { id: 'won', label: 'Won' },
-      { id: 'lost', label: 'Lost / Closed' },
+      { id: 'lost', label: 'Lost' },
     ];
   },
   getSimpleStatusOptions() {
     return [
       { label: 'New Enquiry', value: 'New Enquiry' },
-      { label: 'Contacted', value: 'Contacted' },
       { label: 'Quoted', value: 'Quoted' },
-      { label: 'Not Responding', value: 'Not Responding' },
       { label: 'Won', value: 'Won' },
       { label: 'Lost', value: 'Lost' },
-      { label: 'Not Interested', value: 'Not Interested' },
     ];
   },
   sources: [
@@ -115,7 +112,7 @@ export const DATA_CONFIG = {
     'Competitor Selected', 'Product Not Available', 'Location Issue', 'Invalid Contact', 'Other'
   ],
   allStatusLabels() {
-    return ['New Enquiry', 'Contacted', 'Quoted', 'Not Responding', 'Won', 'Lost', 'Not Interested'];
+    return ['New Enquiry', 'Quoted', 'Won', 'Lost'];
   }
 };
 
@@ -129,6 +126,60 @@ export function getLocalYmd(date = new Date()) {
   const m = String(date.getMonth() + 1).padStart(2, '0');
   const d = String(date.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+function parseLeadDateMs(lead) {
+  const raw = String(lead?.date || '').trim();
+  if (raw) {
+    if (/^\d{4}-\d{2}-\d{2}/.test(raw)) {
+      const t = new Date(`${raw.slice(0, 10)}T12:00:00`).getTime();
+      if (Number.isFinite(t)) return t;
+    }
+    const dmy = raw.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/);
+    if (dmy) {
+      const t = new Date(`${dmy[3]}-${dmy[2]}-${dmy[1]}T12:00:00`).getTime();
+      if (Number.isFinite(t)) return t;
+    }
+    const parsed = new Date(raw).getTime();
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  const ts = Number(lead?.timestamp);
+  return Number.isFinite(ts) && ts > 0 ? ts : 0;
+}
+
+/**
+ * Compute automatic lead status from invoice presence, payment status, and 14-day ageing:
+ * - Manual overrides (`lead.manualStatus === true`) are always preserved.
+ * - Linked invoice Paid -> 'Won'.
+ * - Linked invoice not Paid -> 'Quoted' (never auto-marked Lost).
+ * - No linked invoice & age > 14 days -> 'Lost'.
+ * - Otherwise -> 'New Enquiry'.
+ */
+export function computeAutoLeadStatus({ lead, leadInvoices = [], todayYmd = getLocalYmd() } = {}) {
+  if (!lead) return 'New Enquiry';
+  if (lead.manualStatus) {
+    return DATA_CONFIG.getSimpleStatusLabel(lead.status);
+  }
+  if (Array.isArray(leadInvoices) && leadInvoices.length > 0) {
+    let totalReceived = 0;
+    let totalValue = 0;
+    let anyPaid = false;
+    leadInvoices.forEach(inv => {
+      const latest = inv?.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
+      totalReceived += parseFloat(latest?.receivedAmount) || 0;
+      totalValue += parseFloat(latest?.totalAmount) || 0;
+      if (latest?.paymentStatus === 'Paid') anyPaid = true;
+    });
+    const isPaid = anyPaid || (totalValue > 0 && totalReceived >= totalValue);
+    return isPaid ? 'Won' : 'Quoted';
+  }
+  const leadMs = parseLeadDateMs(lead);
+  const todayMs = new Date(`${todayYmd}T12:00:00`).getTime();
+  if (leadMs > 0 && Number.isFinite(todayMs)) {
+    const ageDays = Math.floor((todayMs - leadMs) / 86400000);
+    if (ageDays > 14) return 'Lost';
+  }
+  return 'New Enquiry';
 }
 
 export function formatDate(date) {

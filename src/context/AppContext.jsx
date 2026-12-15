@@ -1,6 +1,6 @@
 /* eslint-disable react-hooks/set-state-in-effect, react-refresh/only-export-components */
 import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
-import { generateInvoiceNumber, DATA_CONFIG, normalizeContact, isValidContactPhone, getLeadForInvoice, getLocalYmd, normalizeDeliveryStatus, getEffectiveLeadDeliveryStatus } from '../utils/dataConfig';
+import { generateInvoiceNumber, DATA_CONFIG, computeAutoLeadStatus, normalizeContact, isValidContactPhone, getLeadForInvoice, getLocalYmd, normalizeDeliveryStatus, getEffectiveLeadDeliveryStatus } from '../utils/dataConfig';
 import { findDuplicateLeadInList, mergeLeadEnrichment, normalizeProductKey, isGenericBuyerName } from '../utils/deduplication';
 import {
   getCustomerProfileId,
@@ -504,65 +504,50 @@ export function AppProvider({ children, authUser }) {
       invoicesByLeadId[matchedLead.id].push(inv);
     });
 
+    const todayYmd = getLocalYmd();
     let needsUpdate = false;
     const fsUpdates = [];
 
     const updatedLeadsList = leads.map(l => {
       const leadInvoices = invoicesByLeadId[l.id] || [];
-      
-      if (leadInvoices.length === 0) {
-        const isWon = DATA_CONFIG.getWonStatusLabels().includes(l.status);
-        const isQuoted = DATA_CONFIG.getStatusGroupStatuses('quoted').includes(l.status);
-        const hasPayment = l.paymentStatus !== 'Pending' || l.paymentReceivedAmount > 0;
-        
-        // Guard: never auto-demote leads whose status was manually set by the user
-        // (e.g. cash deals without an invoice) or newly auto-synced Gmail leads.
-        const isAutoSyncedNewLead = (
-          l.source === 'IndiaMART Gmail' &&
-          ['New Enquiry', 'Contacted'].includes(l.status)
-        );
 
-        if ((isWon || isQuoted || hasPayment) && !isAutoSyncedNewLead && !l.manualStatus) {
+      if (leadInvoices.length === 0) {
+        if (l.manualStatus) return l;
+
+        const targetStatus = computeAutoLeadStatus({ lead: l, leadInvoices: [], todayYmd });
+        const hasLegacyPayment = l.paymentStatus !== 'Pending' || (Number(l.paymentReceivedAmount) || 0) > 0;
+        const statusChanged = targetStatus !== l.status;
+
+        if (statusChanged || hasLegacyPayment) {
           needsUpdate = true;
-          let newStatus = l.status;
-          
-          if (isWon || isQuoted) {
-            let fallback = 'Contacted';
-            const nonWonQuotedHistory = (l.history || [])
-              .slice()
-              .reverse()
-              .find(h => h.status && 
-                !DATA_CONFIG.getWonStatusLabels().includes(h.status) && 
-                !DATA_CONFIG.getStatusGroupStatuses('quoted').includes(h.status)
-              );
-            if (nonWonQuotedHistory) {
-              fallback = nonWonQuotedHistory.status;
-            }
-            newStatus = fallback;
-          }
-          
           const history = [...(l.history || [])];
-          if (newStatus !== l.status) {
-            history.push({ 
-              status: newStatus, 
-              timestamp: Date.now(), 
-              note: `Demoted because no linked invoices exist` 
+          if (statusChanged) {
+            history.push({
+              status: targetStatus,
+              timestamp: Date.now(),
+              note: targetStatus === 'Lost'
+                ? 'Auto-marked Lost: no invoice generated within 14 days'
+                : 'Auto-synced to New Enquiry (no linked invoice)',
             });
           }
-          
           const updatedLead = {
             ...l,
             paymentReceivedAmount: 0,
             paymentStatus: 'Pending',
-            status: newStatus,
-            history
+            status: targetStatus,
+            ...(targetStatus === 'Lost' && !l.lostReason ? { lostReason: 'No invoice within 14 days' } : {}),
+            history,
           };
-          fsUpdates.push({ id: l.id, data: {
-            status: updatedLead.status,
-            paymentReceivedAmount: updatedLead.paymentReceivedAmount,
-            paymentStatus: updatedLead.paymentStatus,
-            history: updatedLead.history
-          }});
+          fsUpdates.push({
+            id: l.id,
+            data: {
+              status: updatedLead.status,
+              paymentReceivedAmount: updatedLead.paymentReceivedAmount,
+              paymentStatus: updatedLead.paymentStatus,
+              ...(updatedLead.lostReason ? { lostReason: updatedLead.lostReason } : {}),
+              history: updatedLead.history,
+            },
+          });
           return updatedLead;
         }
         return l;
@@ -590,33 +575,21 @@ export function AppProvider({ children, authUser }) {
           ? 'Material Reached'
           : 'Pending';
 
-      let newStatus = l.status;
-      if (totalReceived > 0) {
-        // Payment received -> auto-sync to 'Won' only if it's not already in a Won status category
-        if (!DATA_CONFIG.getWonStatusLabels().includes(l.status)) {
-          newStatus = 'Won';
-        }
-      } else {
-        // If payment is pending/0, set it to Quoted if it was in early pipeline stages
-        if (['New Enquiry', 'Contacted', 'Requirement Discussed'].includes(l.status)) {
-          newStatus = 'Quoted';
-        }
-      }
+      const newStatus = l.manualStatus
+        ? l.status
+        : computeAutoLeadStatus({ lead: l, leadInvoices, todayYmd });
 
-      // Reconcile delivery status from linked invoices whenever lead has not recorded delivery yet
+      // Reconcile delivery status from linked invoices without altering lead pipeline status
       let nextDeliveryStatus = l.deliveryStatus;
       let nextDispatchDate = l.dispatchDate;
       let nextReachedDate = l.materialReachedDate;
-      const todayYmd = getLocalYmd();
       if (normalizeDeliveryStatus(nextDeliveryStatus) === 'Pending') {
         if (invDelivery !== 'Pending') {
           nextDeliveryStatus = invDelivery;
           if (invDelivery === 'Material Reached') {
-            newStatus = 'Material Reached';
             if (!nextDispatchDate) nextDispatchDate = todayYmd;
             if (!nextReachedDate) nextReachedDate = todayYmd;
-          } else if (invDelivery === 'Material Dispatched' && newStatus !== 'Material Reached') {
-            newStatus = 'Material Dispatched';
+          } else if (invDelivery === 'Material Dispatched') {
             if (!nextDispatchDate) nextDispatchDate = todayYmd;
           }
         } else if (l.status === 'Material Reached' || l.status === 'Material Dispatched') {
@@ -638,9 +611,7 @@ export function AppProvider({ children, authUser }) {
           history.push({
             status: newStatus,
             timestamp: Date.now(),
-            note: (newStatus === 'Material Dispatched' || newStatus === 'Material Reached')
-              ? `Delivery status synced from invoice (${newStatus})`
-              : `Status auto-synced to ${newStatus} based on invoice payments`,
+            note: `Status auto-synced to ${newStatus} based on invoice${paymentStatus === 'Paid' ? ' (Paid)' : ''}`,
           });
         }
         const updatedLead = {
@@ -864,13 +835,8 @@ export function AppProvider({ children, authUser }) {
         inv.leadId ? inv.leadId === id : (getLeadForInvoice(inv, leadsRef.current)?.id === id)
       );
       let nextStatus = l.status;
-      if (nextDelivery === 'Material Dispatched') {
-        nextStatus = 'Material Dispatched';
-      } else if (nextDelivery === 'Material Reached') {
-        nextStatus = 'Material Reached';
-      } else if (l.status === 'Material Dispatched' || l.status === 'Material Reached') {
-        const hasPayment = (parseFloat(l.paymentReceivedAmount) || 0) > 0 || l.paymentStatus === 'Paid' || l.paymentStatus === 'Partial';
-        nextStatus = hasPayment ? 'Won' : (hasLinkedInvoice ? 'Quoted' : 'Won');
+      if (l.status === 'Material Dispatched' || l.status === 'Material Reached') {
+        nextStatus = l.paymentStatus === 'Paid' ? 'Won' : (hasLinkedInvoice ? 'Quoted' : 'New Enquiry');
       }
 
       const history = [...(l.history || [])];
@@ -888,7 +854,6 @@ export function AppProvider({ children, authUser }) {
         ...l,
         deliveryStatus: nextDelivery,
         status: nextStatus,
-        manualStatus: true,
         history,
         ...extra,
       };
@@ -1265,14 +1230,28 @@ export function AppProvider({ children, authUser }) {
     let fsPayload = null;
     const nextLeads = prevLeads.map(l => {
       if (l.id !== matchedLead.id) return l;
+      const targetAutoStatus = newPayStatus === 'Paid' ? 'Won' : 'Quoted';
       let newStatus = l.status;
-      if (totalReceived > 0 && !DATA_CONFIG.getWonStatusLabels().includes(l.status)) {
+      const simpleCur = DATA_CONFIG.getSimpleStatusLabel(l.status);
+      if (newPayStatus === 'Paid') {
         newStatus = 'Won';
+      } else if (!l.manualStatus || simpleCur === 'New Enquiry' || simpleCur === 'Lost') {
+        newStatus = targetAutoStatus;
       }
       const extra = {};
       if (newStatus !== l.status) {
         extra.status = newStatus;
-        extra.history = [...(l.history || []), { status: newStatus, timestamp: Date.now(), note: `Status auto-synced to ${newStatus} based on invoice payments` }];
+        extra.manualStatus = false;
+        extra.history = [
+          ...(l.history || []),
+          {
+            status: newStatus,
+            timestamp: Date.now(),
+            note: newPayStatus === 'Paid'
+              ? 'Status auto-synced to Won (invoice marked Paid)'
+              : 'Status auto-synced to Quoted (invoice generated)',
+          },
+        ];
       }
       const pricePatch = invoiceForPrices ? syncLeadProductsFromInvoice(l, invoiceForPrices) : null;
       const nextRemoved = pricePatch?.productPrices?.length
@@ -1560,13 +1539,8 @@ export function AppProvider({ children, authUser }) {
         const nextLeads = leadsRef.current.map(l => {
           if (l.id !== matchedLead.id) return l;
           let nextStatus = l.status;
-          if (nextDelivery === 'Material Dispatched') {
-            nextStatus = 'Material Dispatched';
-          } else if (nextDelivery === 'Material Reached') {
-            nextStatus = 'Material Reached';
-          } else if (l.status === 'Material Dispatched' || l.status === 'Material Reached') {
-            const hasPayment = (parseFloat(l.paymentReceivedAmount) || 0) > 0 || l.paymentStatus === 'Paid' || l.paymentStatus === 'Partial';
-            nextStatus = hasPayment ? 'Won' : 'Quoted';
+          if (l.status === 'Material Dispatched' || l.status === 'Material Reached') {
+            nextStatus = l.paymentStatus === 'Paid' ? 'Won' : 'Quoted';
           }
           const history = [...(l.history || [])];
           if (nextStatus !== l.status) {
@@ -1582,7 +1556,6 @@ export function AppProvider({ children, authUser }) {
             ...l,
             deliveryStatus: nextDelivery,
             status: nextStatus,
-            manualStatus: true,
             history,
             ...extra,
           };

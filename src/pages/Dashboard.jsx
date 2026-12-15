@@ -323,7 +323,7 @@ export default function Dashboard() {
   const statusBreakdown = useMemo(() => {
     const counts = {};
     periodLeads.forEach(l => {
-      const label = l.status || 'New Enquiry';
+      const label = DATA_CONFIG.getSimpleStatusLabel(l.status);
       counts[label] = (counts[label] || 0) + 1;
     });
     return Object.entries(counts)

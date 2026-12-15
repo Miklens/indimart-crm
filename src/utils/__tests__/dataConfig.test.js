@@ -8,6 +8,8 @@ import {
   getLeadForInvoice,
   getTelLink,
   parseLocation,
+  DATA_CONFIG,
+  computeAutoLeadStatus,
 } from '../dataConfig';
 
 describe('resolveFinancialYearCode & generateInvoiceNumber', () => {
@@ -104,5 +106,52 @@ describe('getTelLink & parseLocation', () => {
 
   it('normalizes composite city strings consistently', () => {
     expect(parseLocation('Bengaluru, Karnataka, India').city).toBe('Bengaluru');
+  });
+});
+
+describe('simplified 4-status workflow & computeAutoLeadStatus', () => {
+  it('exposes only New Enquiry, Quoted, Won, Lost options', () => {
+    expect(DATA_CONFIG.getSimpleStatusOptions().map(o => o.value)).toEqual([
+      'New Enquiry', 'Quoted', 'Won', 'Lost',
+    ]);
+    expect(DATA_CONFIG.getSimpleStatusLabel('Contacted')).toBe('New Enquiry');
+    expect(DATA_CONFIG.getSimpleStatusLabel('Not Responding')).toBe('Lost');
+    expect(DATA_CONFIG.getSimpleStatusLabel('Material Dispatched')).toBe('Won');
+  });
+
+  it('auto-syncs status: unpaid invoice -> Quoted, Paid -> Won, >14d without invoice -> Lost, manual -> preserved', () => {
+    expect(computeAutoLeadStatus({
+      lead: { id: 'IM1', date: '2026-12-10', status: 'New Enquiry' },
+      leadInvoices: [],
+      todayYmd: '2026-12-15',
+    })).toBe('New Enquiry');
+
+    // > 14 days old with no invoice -> Lost
+    expect(computeAutoLeadStatus({
+      lead: { id: 'IM2', date: '2026-11-25', status: 'New Enquiry' },
+      leadInvoices: [],
+      todayYmd: '2026-12-15',
+    })).toBe('Lost');
+
+    // > 14 days old WITH unpaid invoice -> Quoted (never auto-marked Lost)
+    expect(computeAutoLeadStatus({
+      lead: { id: 'IM3', date: '2026-11-01', status: 'New Enquiry' },
+      leadInvoices: [{ versions: [{ totalAmount: 5000, receivedAmount: 0, paymentStatus: 'Pending' }] }],
+      todayYmd: '2026-12-15',
+    })).toBe('Quoted');
+
+    // Paid invoice -> Won
+    expect(computeAutoLeadStatus({
+      lead: { id: 'IM4', date: '2026-11-01', status: 'Quoted' },
+      leadInvoices: [{ versions: [{ totalAmount: 5000, receivedAmount: 5000, paymentStatus: 'Paid' }] }],
+      todayYmd: '2026-12-15',
+    })).toBe('Won');
+
+    // Manual override -> preserved
+    expect(computeAutoLeadStatus({
+      lead: { id: 'IM5', date: '2026-11-01', status: 'Won', manualStatus: true },
+      leadInvoices: [],
+      todayYmd: '2026-12-15',
+    })).toBe('Won');
   });
 });

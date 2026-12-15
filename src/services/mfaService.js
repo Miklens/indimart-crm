@@ -176,13 +176,9 @@ async function getDocOfflineSafe(docRef, timeoutMs = 2500) {
 export async function fsGetMfaConfig() {
   const db = getDb();
   if (!db) return { ...DEFAULT_MFA_CONFIG };
-  try {
-    const snap = await getDocOfflineSafe(doc(db, 'security', 'mfa'));
-    if (!snap.exists()) return { ...DEFAULT_MFA_CONFIG };
-    return { ...DEFAULT_MFA_CONFIG, ...snap.data() };
-  } catch {
-    return { ...DEFAULT_MFA_CONFIG };
-  }
+  const snap = await getDocOfflineSafe(doc(db, 'security', 'mfa'));
+  if (!snap.exists()) return { ...DEFAULT_MFA_CONFIG };
+  return { ...DEFAULT_MFA_CONFIG, ...snap.data() };
 }
 
 export async function fsSaveMfaConfig(patch) {

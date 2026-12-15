@@ -335,8 +335,21 @@ export default function TwoFactorGate({ authUser, lockReason = 'boot', onVerifie
         onVerified();
       } catch (err) {
         if (!cancelled) {
-          setError('Security check failed: ' + (err.message || 'Please retry.'));
-          setPhase('challenge');
+          const hasLocalBio = Boolean(getLocalBiometricCred(uid, device.deviceId)) && await isBiometricSupported().catch(() => false);
+          if (hasLocalBio) {
+            setBioAvailable(true);
+            setPhase('unlock');
+            setError('Offline mode: verify with Fingerprint to unlock.');
+            if (!bioAutoTriggeredRef.current) {
+              bioAutoTriggeredRef.current = true;
+              setTimeout(() => {
+                if (!cancelled) handleBiometricUnlock(null);
+              }, 150);
+            }
+          } else {
+            setError('Security check failed: ' + (err.message || 'Please reconnect and retry.'));
+            setPhase('challenge');
+          }
         }
       }
     }

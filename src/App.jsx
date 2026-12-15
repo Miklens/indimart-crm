@@ -580,9 +580,9 @@ export default function App() {
 
   const toggleTheme = () => setTheme(t => t === 'dark' ? 'light' : 'dark');
 
-  // Scrub any legacy plaintext caches on initial boot & prevent bfcache exposure
+  // Scrub any legacy plaintext caches on initial boot & prevent bfcache exposure (keep offline Firestore DB while signed in)
   useEffect(() => {
-    purgeAllSensitiveBrowserCaches({ preserveSessionAuth: true });
+    purgeAllSensitiveBrowserCaches({ preserveSessionAuth: true, preserveOfflineDb: true });
     const handlePageShow = (e) => {
       if (e.persisted) {
         window.location.reload();
@@ -599,7 +599,7 @@ export default function App() {
     const unsub = onAuthStateChanged((user) => {
       if (!user) {
         clearMfaTabSession();
-        purgeAllSensitiveBrowserCaches({ preserveSessionAuth: true });
+        purgeAllSensitiveBrowserCaches({ preserveSessionAuth: true, preserveOfflineDb: false });
         setMfaVerified(false);
         setAuthUser(false);
       } else {

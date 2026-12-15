@@ -28,7 +28,7 @@ const SENSITIVE_STORAGE_KEYS = [
  * Purges all sensitive CRM data from browser caches (localStorage, sessionStorage,
  * IndexedDB, and CacheStorage) so nothing remains accessible on disk or cache.
  */
-export async function purgeAllSensitiveBrowserCaches({ preserveSessionAuth = false } = {}) {
+export async function purgeAllSensitiveBrowserCaches({ preserveSessionAuth = false, preserveOfflineDb = preserveSessionAuth } = {}) {
   try {
     for (const key of SENSITIVE_STORAGE_KEYS) {
       try { localStorage.removeItem(key); } catch { /* ignore */ }
@@ -102,9 +102,9 @@ export async function purgeAllSensitiveBrowserCaches({ preserveSessionAuth = fal
       } catch { /* ignore */ }
     }
 
-    // Purge Firestore IndexedDB caches (never cache CRM docs on disk);
-    // only delete Firebase Auth IndexedDB when explicitly signing out.
-    if (typeof indexedDB !== 'undefined') {
+    // Purge Firestore IndexedDB caches on sign-out or when unauthenticated;
+    // keep Firestore persistentLocalCache intact across reloads when signed in so offline mode & MFA work.
+    if (!preserveOfflineDb && typeof indexedDB !== 'undefined') {
       const deleteDb = (name) => new Promise((resolve) => {
         try {
           const req = indexedDB.deleteDatabase(name);

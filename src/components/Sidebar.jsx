@@ -25,7 +25,7 @@ const NAV_ITEMS = [
 ];
 
 export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onThemeToggle, onSignOut, onLock }) {
-  const { currentSection, setCurrentSection, leads, addLead, showBanner, invoiceHistory, products, companySettings, gsUrl, gmailSyncing, lastGmailSync, syncGmailLeadsNow, syncStatus } = useApp();
+  const { currentSection, setCurrentSection, leads, addLead, showBanner, invoiceHistory, products, companySettings, gsUrl, gmailSyncing, lastGmailSync, syncGmailLeadsNow, syncStatus, pendingSyncCount } = useApp();
   const { navigateToSection } = useAppUI() || {};
   const goToSection = (sec) => (navigateToSection ? navigateToSection(sec) : setCurrentSection(sec));
   const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
@@ -141,8 +141,16 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, theme, onTh
               </div>
               <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)', display: 'flex', alignItems: 'center', gap: '4px' }}>
                 {(() => {
-                  const dotColor = !isOnline ? '#ef4444' : syncStatus?.status === 'error' ? '#ef4444' : syncStatus?.status === 'syncing' ? '#f59e0b' : '#10b981';
-                  const statusLabel = !isOnline ? 'Offline' : syncStatus?.status === 'error' ? 'Sync Error' : syncStatus?.status === 'syncing' ? 'Syncing...' : 'Live Connected';
+                  const dotColor = !isOnline ? '#f59e0b' : syncStatus?.status === 'error' ? '#ef4444' : (syncStatus?.status === 'syncing' || pendingSyncCount > 0) ? '#f59e0b' : '#10b981';
+                  const statusLabel = !isOnline
+                    ? (pendingSyncCount > 0 ? `Offline · ${pendingSyncCount} queued` : 'Offline Mode')
+                    : syncStatus?.status === 'error'
+                      ? 'Sync Error'
+                      : pendingSyncCount > 0
+                        ? `Syncing ${pendingSyncCount}...`
+                        : syncStatus?.status === 'syncing'
+                          ? 'Syncing...'
+                          : 'Live Connected';
                   return (
                     <>
                       <span style={{ width: 6, height: 6, borderRadius: '50%', background: dotColor, boxShadow: `0 0 6px ${dotColor}` }} />

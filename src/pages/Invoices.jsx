@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useMemo, lazy, Suspense } from 'react';
-import { Search, Trash2, Download, RefreshCw, Eye, Copy, MessageCircle } from 'lucide-react';
+import { Search, Trash2, Download, RefreshCw, Eye, Copy, MessageCircle, Plus, Bell } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
-import { getLocalYmd, normalizeDeliveryStatus } from '../utils/dataConfig';
-import { sanitizeSpreadsheetCell } from '../utils/security';
+import { getLocalYmd, normalizeDeliveryStatus, getWhatsAppLink } from '../utils/dataConfig';
+import { sanitizeSpreadsheetCell, safeOpenExternalUrl } from '../utils/security';
 import { downloadBlobFile } from '../utils/exportReports';
 import { getSalesTeamMembers, getSalesPersonColor, getInvoiceSalesPerson, parseInvoiceYmd } from '../utils/salesTeam';
 import { createProductResolver } from '../utils/productIntelligence';
@@ -28,6 +28,7 @@ export default function Invoices() {
   );
   const [viewInvoice, setViewInvoice] = useState(null);
   const [duplicateInvoice, setDuplicateInvoice] = useState(null);
+  const [newInvoiceOpen, setNewInvoiceOpen] = useState(false);
   const [viewLeadId, setViewLeadId] = useState(null);
   const [expandedVersions, setExpandedVersions] = useState(new Set());
   const [visibleCount, setVisibleCount] = useState(50);
@@ -44,7 +45,7 @@ export default function Invoices() {
     };
   }, [viewInvoice, pendingInvoiceNo, invoiceHistory]);
 
-  const restoreModalHistory = useModalBackHistory(Boolean(activeViewInvoice || duplicateInvoice || viewLeadId));
+  const restoreModalHistory = useModalBackHistory(Boolean(activeViewInvoice || duplicateInvoice || newInvoiceOpen || viewLeadId));
 
   // ── System Back Button / Gesture Navigation Listener ──
   useEffect(() => {
@@ -52,10 +53,14 @@ export default function Invoices() {
       if (activeViewInvoice) {
         setViewInvoice(null);
         clearPendingInvoiceNo();
-        if (duplicateInvoice || viewLeadId) restoreModalHistory();
+        if (duplicateInvoice || newInvoiceOpen || viewLeadId) restoreModalHistory();
         e.preventDefault();
       } else if (duplicateInvoice) {
         setDuplicateInvoice(null);
+        if (newInvoiceOpen || viewLeadId) restoreModalHistory();
+        e.preventDefault();
+      } else if (newInvoiceOpen) {
+        setNewInvoiceOpen(false);
         if (viewLeadId) restoreModalHistory();
         e.preventDefault();
       } else if (viewLeadId) {
@@ -65,7 +70,7 @@ export default function Invoices() {
     };
     window.addEventListener('app:system-back', handleBack);
     return () => window.removeEventListener('app:system-back', handleBack);
-  }, [activeViewInvoice, clearPendingInvoiceNo, duplicateInvoice, viewLeadId, restoreModalHistory]);
+  }, [activeViewInvoice, clearPendingInvoiceNo, duplicateInvoice, newInvoiceOpen, viewLeadId, restoreModalHistory]);
 
   const toggleVersions = (invNo) => setExpandedVersions(prev => {
     const next = new Set(prev);
@@ -153,6 +158,37 @@ export default function Invoices() {
     return diff >= 7 ? diff : 0;
   };
 
+  const filteredSummary = useMemo(() => {
+    let billed = 0;
+    let received = 0;
+    filtered.forEach(inv => {
+      const lat = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
+      billed += parseFloat(lat?.totalAmount) || 0;
+      received += parseFloat(lat?.receivedAmount) || 0;
+    });
+    return {
+      count: filtered.length,
+      billed: Math.round(billed),
+      received: Math.round(received),
+      due: Math.max(0, Math.round(billed - received)),
+    };
+  }, [filtered]);
+
+  const sendPaymentReminder = (inv, latest) => {
+    const phone = inv.customerContact || inv.contact || '';
+    const link = getWhatsAppLink(phone);
+    if (!link) {
+      showBanner('⚠️ No valid customer phone number on this invoice.', 'warning');
+      return;
+    }
+    const total = Math.round(parseFloat(latest?.totalAmount) || 0);
+    const received = Math.round(parseFloat(latest?.receivedAmount) || 0);
+    const due = Math.max(0, total - received);
+    const comp = companySettings?.name || 'our team';
+    const msg = `Hello ${inv.customerName || 'Sir/Madam'},\nGentle payment reminder from *${comp}* for Proforma Invoice *${inv.invoiceNumber}*.\n• Invoice Total: ₹${total.toLocaleString('en-IN')}\n${received > 0 ? `• Received: ₹${received.toLocaleString('en-IN')}\n` : ''}• *Balance Due: ₹${due.toLocaleString('en-IN')}*\n\nKindly share payment confirmation when processed. Thank you!`;
+    safeOpenExternalUrl(getWhatsAppLink(phone, msg));
+  };
+
   if (viewLeadId) return <LeadDetails leadId={viewLeadId} onBack={() => setViewLeadId(null)} />;
 
   return (
@@ -165,6 +201,27 @@ export default function Invoices() {
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
           <button className="btn btn-secondary" onClick={() => { setSearch(''); setPayFilter('all'); setDeliveryFilter('all'); setSalesPersonFilter('all'); setVisibleCount(50); }}><RefreshCw size={14} /> Refresh</button>
           <button className="btn btn-secondary" onClick={exportCSV}><Download size={14} /> Export CSV</button>
+          <button className="btn btn-primary" onClick={() => setNewInvoiceOpen(true)}><Plus size={14} /> New Invoice</button>
+        </div>
+      </div>
+
+      {/* Filtered Totals Summary Strip */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(130px, 100%), 1fr))', gap: '0.6rem', marginBottom: '0.9rem' }}>
+        <div className="glass-card" style={{ padding: '0.6rem 0.8rem', borderLeft: '3px solid #38bdf8' }}>
+          <div style={{ fontSize: '0.62rem', color: 'var(--text-dim)', fontWeight: 700, textTransform: 'uppercase' }}>Showing</div>
+          <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#38bdf8' }}>{filteredSummary.count} invoice{filteredSummary.count !== 1 ? 's' : ''}</div>
+        </div>
+        <div className="glass-card" style={{ padding: '0.6rem 0.8rem', borderLeft: '3px solid var(--primary)' }}>
+          <div style={{ fontSize: '0.62rem', color: 'var(--text-dim)', fontWeight: 700, textTransform: 'uppercase' }}>Total Billed</div>
+          <div style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--text-main)' }}>₹{filteredSummary.billed.toLocaleString('en-IN')}</div>
+        </div>
+        <div className="glass-card" style={{ padding: '0.6rem 0.8rem', borderLeft: '3px solid #10b981' }}>
+          <div style={{ fontSize: '0.62rem', color: 'var(--text-dim)', fontWeight: 700, textTransform: 'uppercase' }}>Collected</div>
+          <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#10b981' }}>₹{filteredSummary.received.toLocaleString('en-IN')}</div>
+        </div>
+        <div className="glass-card" style={{ padding: '0.6rem 0.8rem', borderLeft: `3px solid ${filteredSummary.due > 0 ? '#ef4444' : '#10b981'}` }}>
+          <div style={{ fontSize: '0.62rem', color: 'var(--text-dim)', fontWeight: 700, textTransform: 'uppercase' }}>Balance Due</div>
+          <div style={{ fontSize: '1.05rem', fontWeight: 800, color: filteredSummary.due > 0 ? '#ef4444' : '#10b981' }}>₹{filteredSummary.due.toLocaleString('en-IN')}</div>
         </div>
       </div>
 
@@ -349,25 +406,49 @@ export default function Invoices() {
                     </div>
                   </div>
 
-                  <button 
-                    onClick={() => setViewInvoice({ ...inv, _editMode: false, initialVersion: Math.max(0, (inv.versions?.length || 1) - 1), autoSharePdf: true })}
-                    title="Share Proforma Invoice PDF on WhatsApp"
-                    style={{
-                      background: 'rgba(37, 211, 102, 0.15)',
-                      border: '1px solid rgba(37, 211, 102, 0.35)',
-                      color: '#25d366',
-                      padding: '6px 10px',
-                      borderRadius: '999px',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '4px',
-                      fontSize: '0.75rem',
-                      fontWeight: 700,
-                    }}
-                  >
-                    <MessageCircle size={14} /> <span>Share PDF</span>
-                  </button>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {ps !== 'Paid' && (inv.customerContact || inv.contact) && (
+                      <button
+                        type="button"
+                        onClick={() => sendPaymentReminder(inv, latest)}
+                        title="Send Payment Reminder on WhatsApp"
+                        style={{
+                          background: 'rgba(245, 158, 11, 0.14)',
+                          border: '1px solid rgba(245, 158, 11, 0.35)',
+                          color: '#f59e0b',
+                          padding: '6px 10px',
+                          borderRadius: '999px',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          fontSize: '0.75rem',
+                          fontWeight: 700,
+                        }}
+                      >
+                        <Bell size={13} /> <span>Remind</span>
+                      </button>
+                    )}
+                    <button
+                      onClick={() => setViewInvoice({ ...inv, _editMode: false, initialVersion: Math.max(0, (inv.versions?.length || 1) - 1), autoSharePdf: true })}
+                      title="Share Proforma Invoice PDF on WhatsApp"
+                      style={{
+                        background: 'rgba(37, 211, 102, 0.15)',
+                        border: '1px solid rgba(37, 211, 102, 0.35)',
+                        color: '#25d366',
+                        padding: '6px 10px',
+                        borderRadius: '999px',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                        fontSize: '0.75rem',
+                        fontWeight: 700,
+                      }}
+                    >
+                      <MessageCircle size={14} /> <span>Share PDF</span>
+                    </button>
+                  </div>
                 </div>
 
                 {/* Financials Strip */}
@@ -640,6 +721,12 @@ export default function Invoices() {
                           onClick={() => setViewInvoice({ ...inv, _editMode: false, initialVersion: Math.max(0, (inv.versions?.length || 1) - 1), autoSharePdf: true })}>
                           <MessageCircle size={14} />
                         </button>
+                        {(latest.paymentStatus || 'Pending') !== 'Paid' && (inv.customerContact || inv.contact) && (
+                          <button className="btn-icon" style={{ color: '#f59e0b', minWidth: 28, minHeight: 28 }} title="Send Payment Reminder on WhatsApp"
+                            onClick={() => sendPaymentReminder(inv, latest)}>
+                            <Bell size={14} />
+                          </button>
+                        )}
                         <button className="btn-icon" style={{ color: '#38bdf8', minWidth: 28, minHeight: 28 }} title="Duplicate"
                           onClick={() => setDuplicateInvoice(inv)}>
                           <Copy size={14} />
@@ -729,6 +816,9 @@ export default function Invoices() {
         )}
         {duplicateInvoice && (
           <InvoiceModal duplicateFrom={duplicateInvoice} onClose={() => setDuplicateInvoice(null)} />
+        )}
+        {newInvoiceOpen && (
+          <InvoiceModal onClose={() => setNewInvoiceOpen(false)} />
         )}
       </Suspense>
     </div>

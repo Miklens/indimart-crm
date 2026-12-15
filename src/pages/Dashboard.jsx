@@ -1,17 +1,36 @@
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import {
   Users, TrendingUp, AlertCircle, Truck, DollarSign, Zap,
-  FileDown, FileText, ListChecks, ArrowRight, Sparkles,
+  FileDown, FileText, ListChecks, ArrowRight, Sparkles, Award, Calendar,
 } from 'lucide-react';
-import { Chart, registerables } from 'chart.js';
+import {
+  Chart,
+  LineController, LineElement, PointElement,
+  BarController, BarElement,
+  DoughnutController, ArcElement,
+  CategoryScale, LinearScale,
+  Tooltip, Legend, Filler,
+} from 'chart.js';
 import { useApp } from '../context/AppContext';
 import {
   DATA_CONFIG, getLocalYmd, isConfirmedOrderInvoice,
   getEffectiveLeadDeliveryStatus, normalizeDeliveryStatus,
 } from '../utils/dataConfig';
+import {
+  getSalesTeamMembers,
+  getAvailableInvoiceYears,
+  parseInvoiceYmd,
+  computeSalespersonAnalytics,
+} from '../utils/salesTeam';
 import { exportElementToPdf } from '../utils/exportReports';
 
-Chart.register(...registerables);
+Chart.register(
+  LineController, LineElement, PointElement,
+  BarController, BarElement,
+  DoughnutController, ArcElement,
+  CategoryScale, LinearScale,
+  Tooltip, Legend, Filler
+);
 
 function formatCompactInr(val) {
   const n = Number(val) || 0;
@@ -69,7 +88,8 @@ const ChartCard = ({ title, subtitle, badge, badgeColor = 'var(--primary)', span
 );
 
 export default function Dashboard() {
-  const { leads, invoiceHistory, setCurrentSection, products, showBanner, companySettings, saveSettings } = useApp();
+  const { leads, customers, invoiceHistory, setCurrentSection, products, showBanner, companySettings, saveSettings } = useApp();
+  const [periodFilter, setPeriodFilter] = useState('all'); // 'all' | 'this_month' | 'last_month' | 'year:YYYY'
   const [monthlyCostDraft, setMonthlyCostDraft] = useState(null);
   const monthlyCost = typeof monthlyCostDraft === 'number'
     ? monthlyCostDraft
@@ -102,16 +122,84 @@ export default function Dashboard() {
   const canvasRefs = useMemo(() => ({ dist: refDist, product: refProduct, city: refCity, trend: refTrend }), []);
 
   const todayStr = getLocalYmd();
+  const availableYears = useMemo(() => {
+    const yrs = getAvailableInvoiceYears(invoiceHistory);
+    const curYr = String(new Date().getFullYear());
+    if (!yrs.includes(curYr)) yrs.unshift(curYr);
+    return yrs;
+  }, [invoiceHistory]);
+
+  const periodRange = useMemo(() => {
+    if (periodFilter === 'this_month') {
+      const now = new Date();
+      return {
+        from: getLocalYmd(new Date(now.getFullYear(), now.getMonth(), 1)),
+        to: getLocalYmd(new Date(now.getFullYear(), now.getMonth() + 1, 0)),
+      };
+    }
+    if (periodFilter === 'last_month') {
+      const now = new Date();
+      return {
+        from: getLocalYmd(new Date(now.getFullYear(), now.getMonth() - 1, 1)),
+        to: getLocalYmd(new Date(now.getFullYear(), now.getMonth(), 0)),
+      };
+    }
+    if (periodFilter.startsWith('year:')) {
+      const yr = periodFilter.slice(5);
+      return { from: `${yr}-01-01`, to: `${yr}-12-31` };
+    }
+    return { from: '', to: '' };
+  }, [periodFilter]);
+
+  const periodLeads = useMemo(() => {
+    if (!periodRange.from && !periodRange.to) return leads;
+    return leads.filter(l => {
+      const ymd = parseInvoiceYmd(l?.date);
+      if (!ymd) return false;
+      if (periodRange.from && ymd < periodRange.from) return false;
+      if (periodRange.to && ymd > periodRange.to) return false;
+      return true;
+    });
+  }, [leads, periodRange.from, periodRange.to]);
+
+  const periodInvoices = useMemo(() => {
+    if (!periodRange.from && !periodRange.to) return invoiceHistory;
+    return invoiceHistory.filter(inv => {
+      const latest = inv?.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
+      const ymd = parseInvoiceYmd(latest?.invoiceDate || inv?.invoiceDate, inv?.createdAt);
+      if (!ymd) return false;
+      if (periodRange.from && ymd < periodRange.from) return false;
+      if (periodRange.to && ymd > periodRange.to) return false;
+      return true;
+    });
+  }, [invoiceHistory, periodRange.from, periodRange.to]);
+
+  const teamMembers = useMemo(
+    () => getSalesTeamMembers(companySettings, invoiceHistory, leads, customers),
+    [companySettings, invoiceHistory, leads, customers]
+  );
+  const commissionEnabled = companySettings?.commissionEnabled !== false;
+  const commissionBasis = companySettings?.commissionBasis === 'billed' ? 'billed' : 'collected';
+  const salesTeamSnapshot = useMemo(() => computeSalespersonAnalytics({
+    teamMembers,
+    invoiceHistory,
+    leads,
+    commissionBasis,
+    commissionEnabled,
+    dateFrom: periodRange.from,
+    dateTo: periodRange.to,
+  }), [teamMembers, invoiceHistory, leads, commissionBasis, commissionEnabled, periodRange.from, periodRange.to]);
+
   const todayLeadsCount = leads.filter(l => l.date && l.date.startsWith(todayStr)).length;
   const todayFollowUpsCount = leads.filter(l => l.followUpDate === todayStr && !DATA_CONFIG.getDeadStatusLabels().includes(l.status)).length;
 
   const paidInvoices = useMemo(
-    () => invoiceHistory.filter(inv => isConfirmedOrderInvoice(inv)),
-    [invoiceHistory]
+    () => periodInvoices.filter(inv => isConfirmedOrderInvoice(inv)),
+    [periodInvoices]
   );
   const proformaInvoices = useMemo(
-    () => invoiceHistory.filter(inv => !isConfirmedOrderInvoice(inv)),
-    [invoiceHistory]
+    () => periodInvoices.filter(inv => !isConfirmedOrderInvoice(inv)),
+    [periodInvoices]
   );
 
   const proformaTotal = useMemo(() => proformaInvoices.reduce((sum, inv) => {
@@ -148,10 +236,10 @@ export default function Dashboard() {
   const paidOrderCount = paidInvoices.length;
   const projectedRevenue = useMemo(() => {
     const closedSet = new Set([...DATA_CONFIG.getWonStatusLabels(), ...DATA_CONFIG.getLostStatusLabels()]);
-    return leads
+    return periodLeads
       .filter(l => !billedLeadIds.has(l.id) && !closedSet.has(l.status))
       .reduce((sum, l) => sum + (l.orderValue || 0), 0);
-  }, [leads, billedLeadIds]);
+  }, [periodLeads, billedLeadIds]);
 
   const deliverySummary = useMemo(() => {
     const byLead = {};
@@ -159,7 +247,7 @@ export default function Dashboard() {
     let deliveredInvoices = 0;
     const deliveredCustomerKeys = new Set();
 
-    invoiceHistory.forEach(inv => {
+    periodInvoices.forEach(inv => {
       const matched = DATA_CONFIG.getLeadForInvoice(inv, leads);
       if (matched?.id) {
         if (!byLead[matched.id]) byLead[matched.id] = [];
@@ -177,7 +265,7 @@ export default function Dashboard() {
 
     let unbilledDispatched = 0;
     let unbilledDelivered = 0;
-    leads.forEach(l => {
+    periodLeads.forEach(l => {
       if (byLead[l.id]?.length) return;
       const ds = getEffectiveLeadDeliveryStatus(l, []);
       if (ds === 'Material Dispatched') unbilledDispatched++;
@@ -192,20 +280,20 @@ export default function Dashboard() {
       deliveredCount: deliveredInvoices + unbilledDelivered,
       deliveredCustomers: deliveredCustomerKeys.size,
     };
-  }, [invoiceHistory, leads]);
+  }, [periodInvoices, periodLeads, leads]);
 
   const lostLeads = useMemo(
-    () => leads.filter(l => DATA_CONFIG.getLostStatusLabels().includes(l.status)),
-    [leads]
+    () => periodLeads.filter(l => DATA_CONFIG.getLostStatusLabels().includes(l.status)),
+    [periodLeads]
   );
-  const validLeads = leads.length - lostLeads.length;
+  const validLeads = periodLeads.length - lostLeads.length;
   const conversionRate = validLeads ? ((billedLeadIds.size / validLeads) * 100).toFixed(0) : 0;
-  const contacted = useMemo(() => leads.filter(l => DATA_CONFIG.getContactedStatusLabels().includes(l.status)), [leads]);
-  const contactRate = leads.length ? ((contacted.length / leads.length) * 100).toFixed(0) : 0;
+  const contacted = useMemo(() => periodLeads.filter(l => DATA_CONFIG.getContactedStatusLabels().includes(l.status)), [periodLeads]);
+  const contactRate = periodLeads.length ? ((contacted.length / periodLeads.length) * 100).toFixed(0) : 0;
 
   const statusBreakdown = useMemo(() => {
     const counts = {};
-    leads.forEach(l => {
+    periodLeads.forEach(l => {
       const label = l.status || 'New Enquiry';
       counts[label] = (counts[label] || 0) + 1;
     });
@@ -214,10 +302,10 @@ export default function Dashboard() {
       .map(([status, count]) => ({
         status,
         count,
-        pct: leads.length ? ((count / leads.length) * 100).toFixed(0) : 0,
+        pct: periodLeads.length ? ((count / periodLeads.length) * 100).toFixed(0) : 0,
         color: DATA_CONFIG.getStatusColor(status),
       }));
-  }, [leads]);
+  }, [periodLeads]);
 
   const primaryKpis = [
     {
@@ -261,7 +349,7 @@ export default function Dashboard() {
   const secondaryKpis = [
     {
       label: 'Pipeline Leads',
-      value: leads.length.toLocaleString(),
+      value: periodLeads.length.toLocaleString(),
       sub: `${contactRate}% Contacted (${contacted.length})`,
       color: '#38bdf8',
       icon: Users,
@@ -333,7 +421,7 @@ export default function Dashboard() {
             tooltip: {
               ...baseTooltip,
               callbacks: {
-                label: (ctx) => ` ${ctx.label}: ${ctx.raw} (${leads.length ? ((ctx.raw / leads.length) * 100).toFixed(0) : 0}%)`,
+                label: (ctx) => ` ${ctx.label}: ${ctx.raw} (${periodLeads.length ? ((ctx.raw / periodLeads.length) * 100).toFixed(0) : 0}%)`,
               },
             },
           },
@@ -344,7 +432,7 @@ export default function Dashboard() {
     // 2. Top product categories bar
     const categoryRevenue = {};
     const wonLabels = DATA_CONFIG.getWonStatusLabels();
-    leads.filter(l => wonLabels.includes(l.status)).forEach(l => {
+    periodLeads.filter(l => wonLabels.includes(l.status)).forEach(l => {
       (l.productList || [{ name: l.product, price: l.orderValue, qty: 1 }]).forEach(item => {
         if (!item.name) return;
         const clean = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -487,7 +575,7 @@ export default function Dashboard() {
       return '';
     };
     const monthlyData = {};
-    leads.forEach(l => {
+    periodLeads.forEach(l => {
       const month = extractMonth(l.date);
       if (!month) return;
       if (!monthlyData[month]) monthlyData[month] = { revenue: 0, count: 0 };
@@ -500,7 +588,7 @@ export default function Dashboard() {
       if (!monthlyData[m]) monthlyData[m] = { revenue: 0, count: 0 };
       monthlyData[m].revenue += (parseFloat(v.receivedAmount) || 0);
     });
-    const months = Object.keys(monthlyData).sort().slice(-6);
+    const months = Object.keys(monthlyData).sort().slice(periodFilter.startsWith('year:') ? -12 : -6);
     if (canvasRefs.trend.current && months.length) {
       const ctx2d = canvasRefs.trend.current.getContext('2d');
       const areaGradient = ctx2d ? ctx2d.createLinearGradient(0, 0, 0, 260) : null;
@@ -583,7 +671,7 @@ export default function Dashboard() {
     }
 
     return () => { Object.values(chartsRef.current).forEach(c => c?.destroy()); };
-  }, [leads, invoiceHistory, products, paidInvoices, statusBreakdown, canvasRefs, themeMode]);
+  }, [periodLeads, products, paidInvoices, statusBreakdown, canvasRefs, themeMode, periodFilter]);
 
   const exportPDF = useCallback(async () => {
     setExporting(true);
@@ -602,7 +690,7 @@ export default function Dashboard() {
 
   const netReturn = confirmedRevenue - monthlyCost;
   const roiPct = monthlyCost > 0 ? ((confirmedRevenue / monthlyCost) * 100).toFixed(0) : null;
-  const costPerLead = leads.length && monthlyCost ? Math.round(monthlyCost / leads.length) : null;
+  const costPerLead = periodLeads.length && monthlyCost ? Math.round(monthlyCost / periodLeads.length) : null;
   const costPerOrder = billedLeadIds.size && monthlyCost ? Math.round(monthlyCost / billedLeadIds.size) : null;
 
   return (
@@ -639,10 +727,26 @@ export default function Dashboard() {
         </div>
 
         <div className="dash-quick-pills">
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '0.22rem 0.55rem', borderRadius: '0.7rem', background: 'var(--bg-card)', border: '1px solid var(--glass-border)' }}>
+            <Calendar size={13} style={{ color: 'var(--primary)', flexShrink: 0 }} />
+            <select
+              value={periodFilter}
+              onChange={e => setPeriodFilter(e.target.value)}
+              style={{ width: 'auto', minWidth: 112, padding: '0.2rem 0.35rem', fontSize: '0.78rem', fontWeight: 700, border: 'none', background: 'transparent' }}
+              title="Filter Dashboard metrics by Year or Month"
+            >
+              <option value="all">All Time</option>
+              <option value="this_month">This Month</option>
+              <option value="last_month">Last Month</option>
+              {availableYears.map(yr => (
+                <option key={yr} value={`year:${yr}`}>Year {yr}</option>
+              ))}
+            </select>
+          </div>
           <button className="dash-pill-btn primary" onClick={() => setCurrentSection('leads')}>
             <Users size={14} />
             <span>Leads</span>
-            <span className="dash-pill-count">{leads.length}</span>
+            <span className="dash-pill-count">{periodLeads.length}</span>
           </button>
           <button className="dash-pill-btn" onClick={() => setCurrentSection('invoices')}>
             <FileText size={14} style={{ color: 'var(--primary)' }} />
@@ -787,7 +891,7 @@ export default function Dashboard() {
             <span className="kpi-value" style={{ color: '#38bdf8', fontSize: '1.4rem' }}>
               {costPerLead !== null ? `₹${costPerLead.toLocaleString()}` : '—'}
             </span>
-            <div className="kpi-trend">{leads.length.toLocaleString()} total captured</div>
+            <div className="kpi-trend">{periodLeads.length.toLocaleString()} total captured</div>
           </div>
 
           <div className="dash-roi-stat" style={{ borderLeft: '3px solid #f59e0b' }}>
@@ -807,11 +911,11 @@ export default function Dashboard() {
           spanClass="dash-span-8"
           height={255}
           title="Monthly Revenue & Pipeline Trend"
-          subtitle="Last 6 months collected revenue vs incoming enquiries"
-          badge="6-Month Velocity"
+          subtitle={periodFilter.startsWith('year:') ? `Monthly cashflow & enquiries for ${periodFilter.slice(5)}` : 'Last 6 months collected revenue vs incoming enquiries'}
+          badge={periodFilter.startsWith('year:') ? periodFilter.slice(5) : '6-Month Velocity'}
           badgeColor="#10b981"
           canvasRef={refTrend}
-          hasData={leads.some(l => l.date) || paidInvoices.length > 0}
+          hasData={periodLeads.some(l => l.date) || paidInvoices.length > 0}
         />
 
         {/* Row 1 Right: Lead Status Distribution Donut + Custom Breakdown (4 cols) */}
@@ -826,7 +930,7 @@ export default function Dashboard() {
               </div>
             </div>
             <span style={{ fontSize: '0.69rem', fontWeight: 700, padding: '0.2rem 0.55rem', borderRadius: 999, background: 'var(--bg-card2)', border: '1px solid var(--glass-border)', color: '#38bdf8' }}>
-              {leads.length} Total
+              {periodLeads.length} Total
             </span>
           </div>
 
@@ -836,7 +940,7 @@ export default function Dashboard() {
                 <canvas ref={refDist} />
                 <div className="dash-donut-center">
                   <span style={{ fontSize: '1.45rem', fontWeight: 800, color: 'var(--text-main)', lineHeight: 1.05, fontVariantNumeric: 'tabular-nums' }}>
-                    {leads.length}
+                    {periodLeads.length}
                   </span>
                   <span style={{ fontSize: '0.62rem', fontWeight: 700, color: 'var(--text-dim)', textTransform: 'uppercase', letterSpacing: '0.07em', marginTop: 2 }}>
                     Leads
@@ -875,7 +979,7 @@ export default function Dashboard() {
           badge="Catalog Mix"
           badgeColor="#10b981"
           canvasRef={refProduct}
-          hasData={leads.filter(l => DATA_CONFIG.getWonStatusLabels().includes(l.status)).length > 0}
+          hasData={periodLeads.filter(l => DATA_CONFIG.getWonStatusLabels().includes(l.status)).length > 0}
         />
 
         {/* Row 2 Right: City-wise Revenue Performance (6 cols) */}
@@ -889,6 +993,64 @@ export default function Dashboard() {
           canvasRef={refCity}
           hasData={paidInvoices.length > 0}
         />
+
+        {/* Row 3: Sales Team Snapshot (12 cols) */}
+        <div className="glass-card dash-bento-card" style={{ gridColumn: '1 / -1' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.6rem', marginBottom: '0.85rem' }}>
+            <div>
+              <h4 style={{ fontSize: '0.94rem', color: 'var(--text-main)', fontWeight: 800, display: 'flex', alignItems: 'center', gap: 7 }}>
+                <Award size={16} style={{ color: 'var(--primary)' }} /> Sales Team Performance Snapshot
+              </h4>
+              <div style={{ fontSize: '0.73rem', color: 'var(--text-dim)', marginTop: 2 }}>
+                Confirmed billed &amp; collected breakdown per salesperson (internal view only)
+              </div>
+            </div>
+            <button type="button" className="btn btn-secondary" style={{ fontSize: '0.75rem', minHeight: 32, padding: '0.32rem 0.75rem' }} onClick={() => setCurrentSection('commissions')}>
+              <span>Open Sales Team</span> <ArrowRight size={13} />
+            </button>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(220px, 100%), 1fr))', gap: '0.7rem' }}>
+            {salesTeamSnapshot.memberStats
+              .filter(m => !m.isUnassigned || m.confirmedOrders > 0 || m.openQuotes > 0)
+              .map(m => {
+                const maxBilled = Math.max(1, ...salesTeamSnapshot.memberStats.map(x => x.confirmedBilled));
+                const sharePct = Math.round((m.confirmedBilled / maxBilled) * 100);
+                return (
+                  <div
+                    key={m.key}
+                    onClick={() => setCurrentSection('commissions')}
+                    style={{
+                      background: 'var(--bg-card2)',
+                      border: '1px solid var(--glass-border)',
+                      borderTop: `3px solid ${m.color}`,
+                      borderRadius: '0.75rem',
+                      padding: '0.7rem 0.85rem',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+                      <span style={{ fontWeight: 800, fontSize: '0.86rem', color: 'var(--text-main)' }}>{m.name}</span>
+                      <span style={{ fontSize: '0.7rem', fontWeight: 700, color: m.color }}>
+                        {m.confirmedOrders} order{m.confirmedOrders !== 1 ? 's' : ''}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: '1.15rem', fontWeight: 800, color: m.color, fontVariantNumeric: 'tabular-nums' }}>
+                      ₹{m.confirmedBilled.toLocaleString('en-IN')}
+                    </div>
+                    <div style={{ width: '100%', height: 5, borderRadius: 999, background: 'rgba(255,255,255,0.06)', margin: '6px 0' }}>
+                      <div style={{ width: `${sharePct}%`, height: '100%', borderRadius: 999, background: m.color }} />
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.7rem', color: 'var(--text-dim)' }}>
+                      <span>Collected: <strong style={{ color: '#10b981' }}>₹{m.collectedRevenue.toLocaleString('en-IN')}</strong></span>
+                      {commissionEnabled && m.commissionPct > 0 && (
+                        <span>Comm: <strong style={{ color: '#f59e0b' }}>₹{m.earnedCommission.toLocaleString('en-IN')}</strong></span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+          </div>
+        </div>
       </div>
       </div>
     </div>

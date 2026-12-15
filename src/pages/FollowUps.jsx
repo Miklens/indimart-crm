@@ -3,6 +3,7 @@ import { Calendar, AlertCircle, MessageCircle, CheckCircle, ChevronLeft, Chevron
 import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
 import { DATA_CONFIG, normalizeDisplayDate, getWhatsAppLink, getTelLink, getLocalYmd } from '../utils/dataConfig';
+import { getSalesTeamMembers, getSalesPersonColor } from '../utils/salesTeam';
 import { safeOpenExternalUrl } from '../utils/security';
 import LeadModal from '../components/LeadModal';
 
@@ -14,19 +15,27 @@ const getNext7DaysString = () => {
 };
 
 export default function FollowUps() {
-  const { leads, updateLeadStatus, updateLead, showBanner } = useApp();
+  const { leads, customers, invoiceHistory, companySettings, updateLeadStatus, updateLead, showBanner } = useApp();
   const { openCustomer360 } = useAppUI() || {};
   const STATUS_OPTIONS = DATA_CONFIG.getSimpleStatusOptions();
   const [filter, setFilter] = useState('all');
+  const [salesPersonFilter, setSalesPersonFilter] = useState('all');
   const [editId, setEditId] = useState(null);
   const [viewMode, setViewMode] = useState('list'); // 'list' | 'calendar'
   const [currentMonth, setCurrentMonth] = useState(new Date());
   const [draggedId, setDraggedId] = useState(null);
   const [dragOverDay, setDragOverDay] = useState(null);
 
+  const teamMembers = getSalesTeamMembers(companySettings, invoiceHistory, leads, customers);
   const today = getTodayString();
   const dead = DATA_CONFIG.getDeadStatusLabels();
-  const allTasks = leads.filter(l => l.followUpDate && !dead.includes(l.status));
+  const allTasks = leads.filter(l => {
+    if (!l.followUpDate || dead.includes(l.status)) return false;
+    const spLower = String(l.salesPerson || '').trim().toLowerCase();
+    if (salesPersonFilter === '__unassigned__') return !spLower;
+    if (salesPersonFilter !== 'all') return spLower === salesPersonFilter;
+    return true;
+  });
   const overdue = allTasks.filter(t => t.followUpDate < today).length;
   const todayCount = allTasks.filter(t => t.followUpDate === today).length;
   const next7 = getNext7DaysString();
@@ -119,6 +128,18 @@ export default function FollowUps() {
           <h2 className="section-title">⏰ Follow-ups & Daily Tasks</h2>
           <span style={{ fontSize: '0.8rem', color: 'var(--text-dim)' }}>{allTasks.length} pending tasks</span>
         </div>
+        <select
+          value={salesPersonFilter}
+          onChange={e => setSalesPersonFilter(e.target.value)}
+          style={{ width: 'auto', minWidth: 155, maxWidth: '100%', padding: '0.4rem 0.7rem', fontSize: '0.8rem' }}
+          title="Filter Follow-ups by Sales Person"
+        >
+          <option value="all">All Salespeople</option>
+          {teamMembers.map(m => (
+            <option key={m.id || m.name} value={m.name.toLowerCase()}>{m.name}</option>
+          ))}
+          <option value="__unassigned__">Unassigned Only</option>
+        </select>
       </div>
 
       {/* KPI row */}
@@ -204,6 +225,14 @@ export default function FollowUps() {
                         <span style={{ fontSize: '0.74rem', color: 'var(--text-dim)', fontWeight: 600 }}>
                           {normalizeDisplayDate(task.followUpDate)}
                         </span>
+                        {task.salesPerson && (() => {
+                          const spColor = getSalesPersonColor(task.salesPerson, teamMembers);
+                          return (
+                            <span style={{ fontSize: '0.62rem', fontWeight: 700, padding: '1px 6px', borderRadius: 999, background: `${spColor}20`, color: spColor, border: `1px solid ${spColor}44` }}>
+                              {task.salesPerson}
+                            </span>
+                          );
+                        })()}
                       </div>
                       <div
                         style={{ fontWeight: 800, fontSize: '0.98rem', color: 'var(--text-main)', marginTop: 4, cursor: openCustomer360 ? 'pointer' : 'default' }}
@@ -346,17 +375,25 @@ export default function FollowUps() {
                           style={{ fontSize: '0.68rem', padding: '2px 4px' }} />
                       </td>
                       <td>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                           <span style={{ fontSize: '0.7rem', fontWeight: 800, fontFamily: 'monospace', color: 'var(--primary)', background: 'rgba(16,185,129,0.12)', padding: '1px 5px', borderRadius: 4 }}>
                             {task.id}
                           </span>
                           <span
                             style={{ fontWeight: 600, cursor: openCustomer360 ? 'pointer' : 'default' }}
                             onClick={() => openCustomer360?.({ name: task.customerName, contact: task.contact, city: task.city })}
-                            title={openCustomer360 ? 'Open Customer 360°' : undefined}
+                            title={openCustomer360 ? 'Open Customer 360° Profile' : undefined}
                           >
                             {task.customerName}
                           </span>
+                          {task.salesPerson && (() => {
+                            const spColor = getSalesPersonColor(task.salesPerson, teamMembers);
+                            return (
+                              <span style={{ fontSize: '0.62rem', fontWeight: 700, padding: '1px 6px', borderRadius: 999, background: `${spColor}20`, color: spColor, border: `1px solid ${spColor}44` }}>
+                                {task.salesPerson}
+                              </span>
+                            );
+                          })()}
                         </div>
                         <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)' }}>{task.contact}</div>
                         <div style={{ fontSize: '0.68rem', color: 'var(--text-dim)' }}>{task.city || ''}</div>

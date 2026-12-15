@@ -9,8 +9,6 @@ import { isValidAppsScriptUrl } from '../utils/security';
 import { downloadBlobFile, exportExecutiveExcel } from '../utils/exportReports';
 import { getLocalYmd } from '../utils/dataConfig';
 import { getSalesTeamMembers } from '../utils/salesTeam';
-import firestoreRulesRaw from '../../firestore.rules?raw';
-import appsScriptRaw from '../../google-apps-script.js?raw';
 
 export default function Settings() {
   const { companySettings, saveSettings, setCurrentSection, gsUrl, saveGsUrl, gsApiSecret, saveGsApiSecret, autoSyncEnabled, lastGsBackup, toggleAutoSync, testConnection, pushToSheets, clearLocalCache, isSyncing, showBanner, leads, customers, customerNotes, invoiceHistory, products, importCompleteData, messageTemplates, gmailSyncing, lastGmailSync, syncGmailLeadsNow } = useApp();
@@ -40,11 +38,20 @@ export default function Settings() {
   const [fbConfigured, setFbConfigured] = useState(isFirebaseConfigured);
   const [showFbForm, setShowFbForm] = useState(false);
   const [showFbRules, setShowFbRules] = useState(false);
+  const [fbRulesText, setFbRulesText] = useState('');
   const [fbForm, setFbForm] = useState(() => getFirebaseConfig() || { apiKey: '', authDomain: '', projectId: '', storageBucket: '', messagingSenderId: '', appId: '' });
   const [fbSecrets, setFbSecrets] = useState({});
   const [fbSaving, setFbSaving] = useState(false);
   const [gmailSyncStatus, setGmailSyncStatus] = useState(null);
   const [showGmailSetup, setShowGmailSetup] = useState(false);
+
+  const loadFbRulesText = async () => {
+    if (fbRulesText) return fbRulesText;
+    const mod = await import('../../firestore.rules?raw');
+    const txt = mod.default || '';
+    setFbRulesText(txt);
+    return txt;
+  };
   const [bmAuth, setBmAuth] = useState({ token: '', idToken: '' });
 
   const activeConfig = fbConfigured ? getFirebaseConfig() : null;
@@ -511,7 +518,13 @@ export default function Settings() {
                   <button className="btn btn-primary" style={{ background: 'linear-gradient(135deg,#f59e0b,#ef4444)', border: 'none' }} onClick={() => setShowMigration(true)}>
                     <Flame size={14} /> Migrate Local Data → Firebase
                   </button>
-                  <button className="btn btn-secondary" onClick={() => setShowFbRules(s => !s)}>
+                  <button className="btn btn-secondary" onClick={() => {
+                    const next = !showFbRules;
+                    setShowFbRules(next);
+                    if (next && !fbRulesText) {
+                      loadFbRulesText().catch(() => {});
+                    }
+                  }}>
                     {showFbRules ? 'Hide Firestore Rules' : 'Firestore Rules'}
                   </button>
                   <button className="btn btn-danger" onClick={handleDisconnectFirebase} title="Removes Firebase config. Data stays in local cache only.">
@@ -533,11 +546,13 @@ export default function Settings() {
                     type="button"
                     className="btn btn-primary"
                     style={{ fontSize: '0.74rem', padding: '0.3rem 0.7rem', minHeight: 30 }}
-                    onClick={() => {
-                      if (navigator.clipboard?.writeText) {
-                        navigator.clipboard.writeText(firestoreRulesRaw)
-                          .then(() => showBanner('📋 Updated Firestore rules copied — paste & Publish in Firebase Console.', 'success'))
-                          .catch(() => showBanner('⚠️ Copy failed — please copy from box below.', 'warning'));
+                    onClick={async () => {
+                      try {
+                        const txt = await loadFbRulesText();
+                        await navigator.clipboard?.writeText(txt);
+                        showBanner('📋 Updated Firestore rules copied — paste & Publish in Firebase Console.', 'success');
+                      } catch {
+                        showBanner('⚠️ Copy failed — please copy from box below.', 'warning');
                       }
                     }}
                   >
@@ -557,7 +572,7 @@ export default function Settings() {
                 </div>
               </div>
               <pre style={{ margin: 0, maxHeight: 200, overflow: 'auto', fontSize: '0.7rem', lineHeight: 1.4, color: '#cbd5e1', background: 'rgba(0,0,0,0.35)', padding: '0.65rem', borderRadius: '0.45rem', whiteSpace: 'pre-wrap' }}>
-                {firestoreRulesRaw}
+                {fbRulesText || 'Loading Firestore rules...'}
               </pre>
             </div>
           )}
@@ -826,11 +841,13 @@ export default function Settings() {
                   type="button"
                   className="btn btn-primary"
                   style={{ fontSize: '0.73rem', padding: '0.28rem 0.7rem', minHeight: 28 }}
-                  onClick={() => {
-                    if (navigator.clipboard?.writeText) {
-                      navigator.clipboard.writeText(appsScriptRaw)
-                        .then(() => showBanner('📋 Latest google-apps-script.js copied — paste & Deploy new version in Apps Script!', 'success'))
-                        .catch(() => showBanner('⚠️ Copy failed — please copy google-apps-script.js from repo.', 'warning'));
+                  onClick={async () => {
+                    try {
+                      const mod = await import('../../google-apps-script.js?raw');
+                      await navigator.clipboard?.writeText(mod.default || '');
+                      showBanner('📋 Latest google-apps-script.js copied — paste & Deploy new version in Apps Script!', 'success');
+                    } catch {
+                      showBanner('⚠️ Copy failed — please copy google-apps-script.js from repo.', 'warning');
                     }
                   }}
                 >

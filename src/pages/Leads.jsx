@@ -3,6 +3,7 @@ import { Plus, Search, Eye, FileText, Edit3, Trash2, MessageCircle, Filter, Uplo
 import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
 import { DATA_CONFIG, normalizeDisplayDate, getWhatsAppLink, getTelLink, normalizeContact, PRODUCT_CATEGORIES, stripHtmlTags, getEffectiveLeadDeliveryStatus, normalizeDeliveryStatus } from '../utils/dataConfig';
+import { getSalesTeamMembers, getSalesPersonColor } from '../utils/salesTeam';
 import { mergeProductPrices } from '../utils/customerPricing';
 import { importLeadsFromCsvFile } from '../utils/csvImport';
 import { safeOpenExternalUrl } from '../utils/security';
@@ -15,12 +16,17 @@ const InvoiceModal = lazy(() => import('../components/InvoiceModal'));
 import LeadRepairModal from '../components/LeadRepairModal';
 
 export default function Leads() {
-  const { leads, invoiceHistory, updateLeadStatus, updateLeadDeliveryStatus, updateLead, deleteLead, addLead, showBanner, products, addProduct, companySettings, saveSettings } = useApp();
+  const { leads, customers, invoiceHistory, updateLeadStatus, updateLeadDeliveryStatus, updateLead, deleteLead, addLead, showBanner, products, addProduct, companySettings, saveSettings } = useApp();
   const { openCustomer360, pendingLeadId, clearPendingLeadId } = useAppUI();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [sourceFilter, setSourceFilter] = useState('all');
+  const [salesPersonFilter, setSalesPersonFilter] = useState('all');
   const [activeTab, setActiveTab] = useState('all');
+  const teamMembers = useMemo(
+    () => getSalesTeamMembers(companySettings, invoiceHistory, leads, customers),
+    [companySettings, invoiceHistory, leads, customers]
+  );
   const [modalLeadId, setModalLeadId] = useState(undefined);
   const [showModal, setShowModal] = useState(false);
   const [visibleCount, setVisibleCount] = useState(50);
@@ -218,15 +224,18 @@ export default function Leads() {
 
   const filtered = useMemo(() => leads.filter(l => {
     const s = search.toLowerCase();
-    const matchSearch = !search || String(l.customerName || '').toLowerCase().includes(s) || String(l.product || '').toLowerCase().includes(s) || String(l.contact || '').includes(s) || String(l.id || '').toLowerCase().includes(s) || String(l.trackingId || '').toLowerCase().includes(s) || String(l.city || '').toLowerCase().includes(s) || String(l.state || '').toLowerCase().includes(s);
+    const matchSearch = !search || String(l.customerName || '').toLowerCase().includes(s) || String(l.product || '').toLowerCase().includes(s) || String(l.contact || '').includes(s) || String(l.id || '').toLowerCase().includes(s) || String(l.trackingId || '').toLowerCase().includes(s) || String(l.city || '').toLowerCase().includes(s) || String(l.state || '').toLowerCase().includes(s) || String(l.salesPerson || '').toLowerCase().includes(s);
     const matchStatus = statusFilter === 'all' || DATA_CONFIG.getStatusGroupStatuses(statusFilter).includes(l.status);
     const matchSource = sourceFilter === 'all' || l.source === sourceFilter;
+    const spLower = String(l.salesPerson || '').trim().toLowerCase();
+    const matchSalesPerson = salesPersonFilter === 'all'
+      || (salesPersonFilter === '__unassigned__' ? !spLower : spLower === salesPersonFilter);
     const effDelivery = getEffectiveLeadDeliveryStatus(l, invoicesByLeadId[l.id]);
     let matchTab = true;
     if (activeTab === 'payment') matchTab = unpaidBilledLeadIds.has(l.id);
     if (activeTab === 'dispatch') matchTab = effDelivery === 'Material Dispatched';
     if (activeTab === 'delivered') matchTab = effDelivery === 'Material Reached';
-    return matchSearch && matchStatus && matchSource && matchTab;
+    return matchSearch && matchStatus && matchSource && matchSalesPerson && matchTab;
   }).sort((a, b) => {
     const toDate = (str) => {
       if (!str) return new Date(0);
@@ -249,7 +258,7 @@ export default function Leads() {
       return match ? parseInt(match[0], 10) : 0;
     };
     return getNum(b.id) - getNum(a.id);
-  }), [leads, search, statusFilter, sourceFilter, activeTab, unpaidBilledLeadIds, invoicesByLeadId]);
+  }), [leads, search, statusFilter, sourceFilter, salesPersonFilter, activeTab, unpaidBilledLeadIds, invoicesByLeadId]);
 
   const handleDelete = (id) => {
     if (window.confirm('Delete this lead?')) { deleteLead(id); showBanner('Lead deleted.', 'info'); }
@@ -347,9 +356,21 @@ export default function Leads() {
             ))}
           </select>
         </div>
-        <select value={sourceFilter} onChange={e => { setSourceFilter(e.target.value); setVisibleCount(50); }} style={{ width: 'auto', minWidth: 140, flex: '0 1 auto' }}>
+        <select value={sourceFilter} onChange={e => { setSourceFilter(e.target.value); setVisibleCount(50); }} style={{ width: 'auto', minWidth: 135, maxWidth: '100%', flex: '0 1 auto' }}>
           <option value="all">All Sources</option>
           {DATA_CONFIG.sources.map(s => <option key={s}>{s}</option>)}
+        </select>
+        <select
+          value={salesPersonFilter}
+          onChange={e => { setSalesPersonFilter(e.target.value); setVisibleCount(50); }}
+          style={{ width: 'auto', minWidth: 145, maxWidth: '100%', flex: '0 1 auto' }}
+          title="Filter Leads by Sales Person"
+        >
+          <option value="all">All Salespeople</option>
+          {teamMembers.map(m => (
+            <option key={m.id || m.name} value={m.name.toLowerCase()}>{m.name}</option>
+          ))}
+          <option value="__unassigned__">Unassigned Only</option>
         </select>
       </div>
 
@@ -436,6 +457,14 @@ export default function Leads() {
                           );
                         }
                         return null;
+                      })()}
+                      {lead.salesPerson && (() => {
+                        const spColor = getSalesPersonColor(lead.salesPerson, teamMembers);
+                        return (
+                          <span style={{ fontSize: '0.62rem', background: `${spColor}20`, color: spColor, padding: '1px 6px', borderRadius: 999, fontWeight: 700, border: `1px solid ${spColor}44` }}>
+                            {lead.salesPerson}
+                          </span>
+                        );
                       })()}
                     </div>
                     <div 
@@ -658,14 +687,14 @@ export default function Leads() {
             <table>
               <thead>
                 <tr>
-                  <th style={{ width: 68 }}>ID</th>
-                  <th style={{ width: 90 }}>Date</th>
+                  <th style={{ width: 64 }}>ID</th>
+                  <th style={{ width: 82 }}>Date</th>
                   <th>Customer</th>
                   <th>Product Enquiry</th>
                   <th>Status</th>
                   <th>Value</th>
                   <th>Remarks</th>
-                  <th style={{ textAlign: 'center' }}>Actions</th>
+                  <th style={{ textAlign: 'center', width: 128 }}>Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -674,11 +703,11 @@ export default function Leads() {
                 )}
                 {filtered.slice(0, visibleCount).map(lead => (
                   <tr key={lead.id}>
-                    <td style={{ fontWeight: 800, color: 'var(--primary)' }}>{lead.id}</td>
-                    <td style={{ whiteSpace: 'nowrap', fontSize: '0.8rem', color: 'var(--text-dim)', fontWeight: 600 }}>
+                    <td style={{ fontWeight: 800, color: 'var(--primary)', whiteSpace: 'nowrap' }}>{lead.id}</td>
+                    <td style={{ whiteSpace: 'nowrap', fontSize: '0.78rem', color: 'var(--text-dim)', fontWeight: 600 }}>
                       {normalizeDisplayDate(lead.date)}
                     </td>
-                    <td style={{ minWidth: 150, maxWidth: 210 }}>
+                    <td style={{ minWidth: 130, maxWidth: 185 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
                         <div style={{
                           width: 32, height: 32, borderRadius: '50%',
@@ -710,6 +739,14 @@ export default function Leads() {
                               }
                               return null;
                             })()}
+                            {lead.salesPerson && (() => {
+                              const spColor = getSalesPersonColor(lead.salesPerson, teamMembers);
+                              return (
+                                <span style={{ fontSize: '0.6rem', background: `${spColor}20`, color: spColor, padding: '1px 6px', borderRadius: 999, fontWeight: 700, border: `1px solid ${spColor}44` }}>
+                                  {lead.salesPerson}
+                                </span>
+                              );
+                            })()}
                           </div>
                           <div style={{ fontSize: '0.75rem', color: 'var(--text-dim)', marginTop: 1 }}>
                             {lead.contact}{stripHtmlTags(lead.city) ? ` • ${stripHtmlTags(lead.city)}` : ''}
@@ -717,7 +754,7 @@ export default function Leads() {
                         </div>
                       </div>
                     </td>
-                    <td style={{ minWidth: 135, maxWidth: 200 }}>
+                    <td style={{ minWidth: 118, maxWidth: 175 }}>
                       <div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
                           <span style={{ fontWeight: 600, fontSize: '0.84rem' }}>{stripHtmlTags(lead.product)}</span>
@@ -780,7 +817,7 @@ export default function Leads() {
                       </div>
                     </td>
                     <td>
-                      <div style={{ minWidth: 122 }}>
+                      <div style={{ minWidth: 110 }}>
                         {(() => {
                           const simpleStatus = DATA_CONFIG.getSimpleStatusLabel(lead.status);
                           return (
@@ -834,7 +871,7 @@ export default function Leads() {
                       </div>
                     </td>
                     <td>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 2, background: 'var(--bg-input)', border: '1px solid var(--glass-border)', borderRadius: '0.5rem', padding: '0 0.4rem', minWidth: 88 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 2, background: 'var(--bg-input)', border: '1px solid var(--glass-border)', borderRadius: '0.5rem', padding: '0 0.35rem', minWidth: 74, maxWidth: 96 }}>
                         <span style={{ color: 'var(--text-dim)', fontSize: '0.8rem', fontWeight: 600 }}>₹</span>
                         <input type="number" className="table-inline-input"
                           key={lead.id + '-val-' + lead.orderValue}
@@ -843,7 +880,7 @@ export default function Leads() {
                           style={{ border: 'none', padding: '0.35rem 0', background: 'transparent', fontWeight: 700, textAlign: 'right' }} />
                       </div>
                     </td>
-                    <td style={{ minWidth: 130, maxWidth: 220 }}>
+                    <td style={{ minWidth: 100, maxWidth: 170 }}>
                       <input className="table-inline-input"
                         key={lead.id + '-rem-' + (lead.remarks || '').slice(0,10)}
                         defaultValue={stripHtmlTags(lead.remarks) || ''}

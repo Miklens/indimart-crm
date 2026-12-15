@@ -18,8 +18,11 @@ export default defineConfig({
           if (id.includes('node_modules/exceljs')) {
             return 'vendor-excel';
           }
-          if (id.includes('node_modules/html2pdf.js') || id.includes('node_modules/jspdf') || id.includes('node_modules/html2canvas')) {
-            return 'vendor-pdf';
+          if (id.includes('node_modules/jspdf')) {
+            return 'vendor-jspdf';
+          }
+          if (id.includes('node_modules/html2pdf.js') || id.includes('node_modules/html2canvas')) {
+            return 'vendor-html2pdf';
           }
           if (id.includes('node_modules/react') || id.includes('node_modules/lucide-react')) {
             return 'vendor-react';

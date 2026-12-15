@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
   Award, Settings2, Plus, Trash2, Calendar, ArrowUpDown,
-  Check, AlertTriangle, Search, Download, CheckSquare, UserCheck, Eye, UserPlus,
+  Check, AlertTriangle, Search, Download, CheckSquare, UserCheck, Eye, UserPlus, FileDown,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
@@ -17,7 +17,7 @@ import {
   SALES_COLOR_LABELS,
 } from '../utils/salesTeam';
 import { sanitizeSpreadsheetCell } from '../utils/security';
-import { downloadBlobFile } from '../utils/exportReports';
+import { downloadBlobFile, shareOrDownloadBlobFile } from '../utils/exportReports';
 
 function getMonthBounds(offsetMonths = 0) {
   const now = new Date();
@@ -87,6 +87,7 @@ export default function Commissions() {
   const [selectedInvoices, setSelectedInvoices] = useState(() => new Set());
   const [bulkAssignee, setBulkAssignee] = useState('');
   const [bulkApplying, setBulkApplying] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
 
   const currentYear = String(new Date().getFullYear());
   const lastYear = String(new Date().getFullYear() - 1);
@@ -349,6 +350,92 @@ export default function Commissions() {
     showBanner('📊 Sales Team CSV exported!', 'success');
   };
 
+  const exportCommissionPdf = async () => {
+    if (exportingPdf) return;
+    setExportingPdf(true);
+    try {
+      const { jsPDF } = await import('jspdf');
+      const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+      const compName = companySettings?.name || 'IndiaMART CRM';
+      const periodLabel = yearFilter !== 'all' ? `Year ${yearFilter}` : (period === 'all' ? 'All Time' : period);
+
+      doc.setFillColor(16, 185, 129);
+      doc.rect(0, 0, 210, 25, 'F');
+      doc.setTextColor(255, 255, 255);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(15);
+      doc.text(`${compName} — Sales Team Payout Statement`, 14, 12);
+      doc.setFontSize(9.5);
+      doc.setFont('helvetica', 'normal');
+      doc.text(`Period: ${periodLabel}  ·  Basis: ${commissionBasis}  ·  Generated: ${getLocalYmd()}`, 14, 19);
+
+      // Summary box
+      doc.setFillColor(241, 245, 249);
+      doc.roundedRect(14, 31, 182, 16, 2, 2, 'F');
+      doc.setTextColor(15, 23, 42);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9);
+      doc.text(`Confirmed Billed: Rs. ${Math.round(totals.confirmedBilled).toLocaleString('en-IN')}`, 18, 38);
+      doc.text(`Collected: Rs. ${Math.round(totals.collectedRevenue).toLocaleString('en-IN')}`, 82, 38);
+      if (commissionEnabled) {
+        doc.text(`Total Commission: Rs. ${Math.round(totals.earnedCommission).toLocaleString('en-IN')}`, 138, 38);
+      }
+      doc.setFont('helvetica', 'normal');
+      doc.text(`Orders: ${totals.confirmedOrders}   |   Open Quotes: ${totals.openQuotes} (Rs. ${Math.round(totals.proformaTotal).toLocaleString('en-IN')})`, 18, 43.5);
+
+      let y = 55;
+      doc.setFillColor(15, 23, 42);
+      doc.rect(14, y, 182, 8, 'F');
+      doc.setTextColor(255, 255, 255);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.5);
+      doc.text('Sales Person', 17, y + 5.5);
+      doc.text('Orders', 75, y + 5.5, { align: 'right' });
+      doc.text('Billed (Rs.)', 110, y + 5.5, { align: 'right' });
+      doc.text('Collected (Rs.)', 148, y + 5.5, { align: 'right' });
+      doc.text(commissionEnabled ? 'Commission (Rs.)' : 'Rate %', 193, y + 5.5, { align: 'right' });
+      y += 10;
+
+      doc.setTextColor(15, 23, 42);
+      doc.setFont('helvetica', 'normal');
+      memberStats.filter(m => !m.isUnassigned || m.confirmedOrders > 0 || m.openQuotes > 0).forEach((m, idx) => {
+        if (y > 275) {
+          doc.addPage();
+          y = 18;
+        }
+        if (idx % 2 === 1) {
+          doc.setFillColor(248, 250, 252);
+          doc.rect(14, y - 4, 182, 7, 'F');
+        }
+        doc.text(String(m.name || 'Unassigned'), 17, y);
+        doc.text(String(m.confirmedOrders), 75, y, { align: 'right' });
+        doc.text(Math.round(m.confirmedBilled).toLocaleString('en-IN'), 110, y, { align: 'right' });
+        doc.text(Math.round(m.collectedRevenue).toLocaleString('en-IN'), 148, y, { align: 'right' });
+        doc.text(
+          commissionEnabled
+            ? `${Math.round(m.earnedCommission).toLocaleString('en-IN')} (${m.commissionPct || 0}%)`
+            : `${m.commissionPct || 0}%`,
+          193,
+          y,
+          { align: 'right' }
+        );
+        y += 7;
+      });
+
+      const blob = doc.output('blob');
+      await shareOrDownloadBlobFile(
+        blob,
+        `Sales_Team_Statement_${yearFilter !== 'all' ? `${yearFilter}_` : ''}${getLocalYmd()}.pdf`,
+        'Sales Team Payout Statement'
+      );
+      showBanner('📄 Sales Team Payout PDF exported!', 'success');
+    } catch (err) {
+      showBanner(`❌ PDF export failed: ${err?.message || 'Error'}`, 'error');
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
   const activeTeamOptions = teamMembers.filter(m => m.active !== false);
   const filteredBilledTotal = filteredRows.reduce((s, r) => s + r.totalAmt, 0);
   const filteredCollectedTotal = filteredRows.reduce((s, r) => s + r.receivedAmt, 0);
@@ -371,6 +458,9 @@ export default function Commissions() {
           <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
             <button className="btn btn-secondary" onClick={exportCommissionCsv}>
               <Download size={14} /> Export CSV
+            </button>
+            <button className="btn btn-secondary" onClick={exportCommissionPdf} disabled={exportingPdf}>
+              <FileDown size={14} /> {exportingPdf ? 'Exporting...' : 'Export PDF'}
             </button>
             <button className="btn btn-secondary" onClick={() => openEditor(true)}>
               <UserPlus size={14} /> Add Sales Person

@@ -2,7 +2,7 @@ import { useMemo, useState, lazy, Suspense } from 'react';
 import {
   X, Phone, MapPin, TrendingUp, FileText, Clock, MessageCircle,
   ChevronDown, ChevronUp, ExternalLink, Edit3, Check, Plus,
-  RefreshCw, Mail, Building2, Eye, Copy, Share2, NotebookPen, UserCheck,
+  RefreshCw, Mail, Building2, Eye, Copy, Share2, NotebookPen, UserCheck, FileDown,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
@@ -24,6 +24,7 @@ import {
 import { findCustomerProfile, compareInvoicesChronological, getCustomerProfileId } from '../utils/customerPricing';
 import { parseFlexibleDateMs, summarizeCustomerFinancials, getNotesForCustomer } from '../utils/customerProfiles';
 import { getSalesTeamMembers, getSalesPersonColor } from '../utils/salesTeam';
+import { shareOrDownloadBlobFile } from '../utils/exportReports';
 import { useEscapeClose } from '../hooks/useModalBackHistory';
 const InvoiceModal = lazy(() => import('./InvoiceModal'));
 import ClientPricingCard from './ClientPricingCard';
@@ -57,6 +58,7 @@ export default function Customer360({ customer, onClose }) {
   const [editingProfile, setEditingProfile] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
   const [assignExistingOrders, setAssignExistingOrders] = useState(false);
+  const [exportingStmt, setExportingStmt] = useState(false);
 
   const salesTeamMembers = useMemo(
     () => getSalesTeamMembers(companySettings, invoiceHistory, leads, customers),
@@ -320,6 +322,98 @@ export default function Customer360({ customer, onClose }) {
     }).filter(n => String(n?.content || '').trim().length > 0).length,
     [customerNotes, resolvedCustomerId, displayContact, displayName]
   );
+
+  const exportCustomerStatementPdf = async () => {
+    if (exportingStmt) return;
+    setExportingStmt(true);
+    try {
+      const { jsPDF } = await import('jspdf');
+      const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+      const compName = companySettings?.name || 'IndiaMART CRM';
+      const today = getLocalYmd();
+
+      doc.setFillColor(16, 185, 129);
+      doc.rect(0, 0, 210, 26, 'F');
+      doc.setTextColor(255, 255, 255);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(15);
+      doc.text(compName, 14, 12);
+      doc.setFontSize(10);
+      doc.setFont('helvetica', 'normal');
+      doc.text(`CUSTOMER ACCOUNT STATEMENT  ·  Date: ${today}`, 14, 19);
+
+      doc.setTextColor(15, 23, 42);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(11);
+      doc.text(`Account: ${displayName}`, 14, 36);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(9);
+      const subParts = [
+        displayContact ? `Phone: ${displayContact}` : '',
+        [displayCity, displayState].filter(Boolean).join(', '),
+        displayGst ? `GSTIN: ${displayGst}` : '',
+      ].filter(Boolean);
+      if (subParts.length) doc.text(subParts.join('  |  '), 14, 42);
+
+      // Summary box
+      doc.setFillColor(241, 245, 249);
+      doc.roundedRect(14, 47, 182, 18, 2, 2, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9);
+      doc.text(`Confirmed Sales: Rs. ${Math.round(financials.totalBilled).toLocaleString('en-IN')}`, 18, 54);
+      doc.text(`Collected: Rs. ${Math.round(financials.totalReceived).toLocaleString('en-IN')}`, 78, 54);
+      doc.text(`Balance Due: Rs. ${Math.round(financials.totalOutstanding).toLocaleString('en-IN')}`, 138, 54);
+      doc.setFont('helvetica', 'normal');
+      doc.text(`Confirmed Orders: ${financials.confirmedCount}   |   Open Quotes: ${financials.openQuoteCount} (Rs. ${Math.round(financials.openQuoteTotal).toLocaleString('en-IN')})`, 18, 61);
+
+      let y = 74;
+      doc.setFillColor(15, 23, 42);
+      doc.rect(14, y, 182, 8, 'F');
+      doc.setTextColor(255, 255, 255);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.5);
+      doc.text('Invoice #', 17, y + 5.5);
+      doc.text('Date', 62, y + 5.5);
+      doc.text('Status', 90, y + 5.5);
+      doc.text('Total (Rs.)', 135, y + 5.5, { align: 'right' });
+      doc.text('Paid (Rs.)', 165, y + 5.5, { align: 'right' });
+      doc.text('Due (Rs.)', 193, y + 5.5, { align: 'right' });
+      y += 10;
+
+      doc.setTextColor(15, 23, 42);
+      doc.setFont('helvetica', 'normal');
+      custInvoices.forEach((inv, idx) => {
+        if (y > 275) {
+          doc.addPage();
+          y = 18;
+        }
+        const lat = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
+        const tot = Math.round(parseFloat(lat.totalAmount) || 0);
+        const rec = Math.round(parseFloat(lat.receivedAmount) || 0);
+        const due = Math.max(0, tot - rec);
+        if (idx % 2 === 1) {
+          doc.setFillColor(248, 250, 252);
+          doc.rect(14, y - 4, 182, 7, 'F');
+        }
+        doc.text(String(inv.invoiceNumber || ''), 17, y);
+        doc.text(String(lat.invoiceDate || '-'), 62, y);
+        doc.text(String(lat.paymentStatus || 'Pending'), 90, y);
+        doc.text(tot.toLocaleString('en-IN'), 135, y, { align: 'right' });
+        doc.text(rec.toLocaleString('en-IN'), 165, y, { align: 'right' });
+        doc.text(due.toLocaleString('en-IN'), 193, y, { align: 'right' });
+        y += 7;
+      });
+
+      const blob = doc.output('blob');
+      const safeName = String(displayName || 'Customer').replace(/[^a-z0-9]+/gi, '_').slice(0, 40);
+      await shareOrDownloadBlobFile(blob, `Statement_${safeName}_${today}.pdf`, `Account Statement - ${displayName}`);
+      showBanner('📄 Customer Account Statement exported!', 'success');
+    } catch (err) {
+      showBanner(`❌ Statement export failed: ${err?.message || 'Error'}`, 'error');
+    } finally {
+      setExportingStmt(false);
+    }
+  };
 
   return (
     <div className="modal-overlay" onClick={onClose}>
@@ -710,17 +804,29 @@ export default function Customer360({ customer, onClose }) {
             </div>
 
             {/* Quick Actions */}
-            {displayContact && (
-              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-                {getTelLink(displayContact) && (
-                  <a
-                    href={getTelLink(displayContact)}
-                    className="btn btn-secondary"
-                    style={{ textDecoration: 'none', justifyContent: 'center', fontSize: '0.78rem', color: '#60a5fa', borderColor: 'rgba(59,130,246,0.3)' }}
-                  >
-                    <Phone size={14} /> Call
-                  </a>
-                )}
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+              {custInvoices.length > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={exportingStmt}
+                  onClick={exportCustomerStatementPdf}
+                  style={{ justifyContent: 'center', fontSize: '0.78rem', color: '#38bdf8', borderColor: 'rgba(56,189,248,0.35)' }}
+                  title="Download or Share Customer Account Statement PDF (works offline)"
+                >
+                  <FileDown size={14} /> {exportingStmt ? 'Generating...' : 'Statement PDF'}
+                </button>
+              )}
+              {displayContact && getTelLink(displayContact) && (
+                <a
+                  href={getTelLink(displayContact)}
+                  className="btn btn-secondary"
+                  style={{ textDecoration: 'none', justifyContent: 'center', fontSize: '0.78rem', color: '#60a5fa', borderColor: 'rgba(59,130,246,0.3)' }}
+                >
+                  <Phone size={14} /> Call
+                </a>
+              )}
+              {displayContact && (
                 <a
                   href={getWhatsAppLink(displayContact)}
                   target="_blank"
@@ -730,19 +836,19 @@ export default function Customer360({ customer, onClose }) {
                 >
                   <MessageCircle size={14} /> WhatsApp Chat
                 </a>
-                {financials.totalOutstanding > 0 && (
-                  <a
-                    href={getWhatsAppLink(displayContact, `Dear ${displayName}, your outstanding balance of ₹${financials.totalOutstanding.toLocaleString()} is pending on confirmed order(s). Please clear at your earliest. Thank you!`)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="btn btn-secondary"
-                    style={{ flex: 1, textDecoration: 'none', justifyContent: 'center', fontSize: '0.78rem', color: '#f59e0b', borderColor: 'rgba(245,158,11,0.3)' }}
-                  >
-                    💰 Payment Reminder
-                  </a>
-                )}
-              </div>
-            )}
+              )}
+              {displayContact && financials.totalOutstanding > 0 && (
+                <a
+                  href={getWhatsAppLink(displayContact, `Dear ${displayName}, your outstanding balance of ₹${financials.totalOutstanding.toLocaleString()} is pending on confirmed order(s). Please clear at your earliest. Thank you!`)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn btn-secondary"
+                  style={{ flex: 1, textDecoration: 'none', justifyContent: 'center', fontSize: '0.78rem', color: '#f59e0b', borderColor: 'rgba(245,158,11,0.3)' }}
+                >
+                  💰 Payment Reminder
+                </a>
+              )}
+            </div>
           </div>
         </div>
 

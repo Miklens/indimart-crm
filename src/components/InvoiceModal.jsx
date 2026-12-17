@@ -7,6 +7,7 @@ import { numberToWords, formatDate, getWhatsAppLink } from '../utils/dataConfig'
 import { resolveClientProductPrice, findCustomerProfile } from '../utils/customerPricing';
 import { getSalesTeamMembers, getSalesPersonColor } from '../utils/salesTeam';
 import SalesPersonPromptModal from './SalesPersonPromptModal';
+import SalesPersonSelector from './SalesPersonSelector';
 import { sanitizeSpreadsheetCell, safeOpenExternalUrl } from '../utils/security';
 import { downloadBlobFile, shareOrDownloadBlobFile } from '../utils/exportReports';
 
@@ -1217,28 +1218,12 @@ export default function InvoiceModal(props) {
             >
               <UserCheck size={13} style={{ color: getSalesPersonColor(salesPerson, teamMembers), flexShrink: 0 }} />
               <span style={{ fontSize: '0.68rem', color: 'var(--text-dim)', fontWeight: 700, whiteSpace: 'nowrap' }}>Rep:</span>
-              <select
+              <SalesPersonSelector
+                compact
                 value={salesPerson}
-                onChange={e => { markDirty(); setSalesPerson(e.target.value); }}
-                style={{
-                  width: 'auto',
-                  minWidth: 96,
-                  maxWidth: 165,
-                  padding: '0.15rem 0.35rem',
-                  fontSize: '0.76rem',
-                  fontWeight: 800,
-                  borderRadius: '0.3rem',
-                  background: 'var(--bg-input)',
-                  color: getSalesPersonColor(salesPerson, teamMembers),
-                  border: '1px solid var(--glass-border)',
-                  cursor: 'pointer',
-                }}
-              >
-                <option value="">Unassigned</option>
-                {teamMembers.filter(m => m.active !== false || m.name === salesPerson).map(m => (
-                  <option key={m.id || m.name} value={m.name}>{m.name}</option>
-                ))}
-              </select>
+                onChange={val => { markDirty(); setSalesPerson(val); }}
+                teamMembers={teamMembers}
+              />
             </div>
           </div>
           <button

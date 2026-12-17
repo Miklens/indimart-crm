@@ -5,11 +5,12 @@ import { useAppUI } from '../context/AppUIContext';
 import { getLocalYmd, normalizeDeliveryStatus, getWhatsAppLink } from '../utils/dataConfig';
 import { sanitizeSpreadsheetCell, safeOpenExternalUrl } from '../utils/security';
 import { downloadBlobFile } from '../utils/exportReports';
-import { getSalesTeamMembers, getSalesPersonColor, getInvoiceSalesPerson, parseInvoiceYmd } from '../utils/salesTeam';
+import { getSalesTeamMembers, getInvoiceSalesPerson, hasSalesPerson, parseInvoiceYmd } from '../utils/salesTeam';
 import { createProductResolver } from '../utils/productIntelligence';
 import { useModalBackHistory } from '../hooks/useModalBackHistory';
 const InvoiceModal = lazy(() => import('../components/InvoiceModal'));
 import LeadDetails from '../components/LeadDetails';
+import SalesPersonSelector from '../components/SalesPersonSelector';
 
 export default function Invoices() {
   const { invoiceHistory, leads, customers, products, companySettings, updateInvoiceField, updateInvoicePayment, deleteInvoice, deleteInvoiceVersion, showBanner } = useApp();
@@ -109,8 +110,7 @@ export default function Invoices() {
       if (payFilter !== 'all' && ps !== payFilter) return false;
       if (deliveryFilter !== 'all' && ds !== deliveryFilter) return false;
       const sp = getInvoiceSalesPerson(inv);
-      if (salesPersonFilter === '__unassigned__' && sp) return false;
-      if (salesPersonFilter !== 'all' && salesPersonFilter !== '__unassigned__' && sp.toLowerCase() !== salesPersonFilter) return false;
+      if (salesPersonFilter !== 'all' && !hasSalesPerson(sp, salesPersonFilter)) return false;
       if (!search) return true;
       const s = search.toLowerCase();
       const name = (inv.customerName || '').toLowerCase();
@@ -508,26 +508,16 @@ export default function Invoices() {
                   </div>
                 </div>
                 <div>
-                  <label style={{ display: 'block', fontSize: '0.66rem', color: 'var(--text-dim)', marginBottom: 2, fontWeight: 700 }}>SALES PERSON (INTERNAL)</label>
-                  <select
+                  <label style={{ display: 'block', fontSize: '0.66rem', color: 'var(--text-dim)', marginBottom: 4, fontWeight: 700 }}>SALES PERSON (INTERNAL)</label>
+                  <SalesPersonSelector
+                    compact
                     value={getInvoiceSalesPerson(inv)}
-                    onChange={e => {
-                      updateInvoiceField(inv.invoiceNumber, 'salesPerson', e.target.value);
-                      showBanner(`${inv.invoiceNumber} → ${e.target.value || 'Unassigned'}`, 'success');
+                    teamMembers={teamMembers}
+                    onChange={val => {
+                      updateInvoiceField(inv.invoiceNumber, 'salesPerson', val);
+                      showBanner(`${inv.invoiceNumber} → ${val || 'Unassigned'}`, 'success');
                     }}
-                    style={{
-                      fontSize: '0.82rem',
-                      padding: '0.42rem 0.6rem',
-                      minHeight: 34,
-                      fontWeight: 700,
-                      color: getSalesPersonColor(getInvoiceSalesPerson(inv), teamMembers),
-                    }}
-                  >
-                    <option value="">Unassigned</option>
-                    {teamMembers.filter(m => m.active !== false || m.name === getInvoiceSalesPerson(inv)).map(m => (
-                      <option key={m.id || m.name} value={m.name}>{m.name}</option>
-                    ))}
-                  </select>
+                  />
                 </div>
 
                 {/* Action Buttons */}
@@ -690,25 +680,16 @@ export default function Invoices() {
                         <option value="Material Reached">Reached</option>
                       </select>
                     </td>
-                    <td style={{ minWidth: 125 }}>
-                      <select
-                        className="table-inline-select"
+                    <td style={{ minWidth: 135 }}>
+                      <SalesPersonSelector
+                        compact
                         value={getInvoiceSalesPerson(inv)}
-                        onChange={e => {
-                          updateInvoiceField(inv.invoiceNumber, 'salesPerson', e.target.value);
-                          showBanner(`${inv.invoiceNumber} assigned to ${e.target.value || 'Unassigned'}`, 'success');
+                        onChange={val => {
+                          updateInvoiceField(inv.invoiceNumber, 'salesPerson', val);
+                          showBanner(`${inv.invoiceNumber} assigned to ${val || 'Unassigned'}`, 'success');
                         }}
-                        style={{
-                          minWidth: 116,
-                          fontWeight: 700,
-                          color: getSalesPersonColor(getInvoiceSalesPerson(inv), teamMembers),
-                        }}
-                      >
-                        <option value="">Unassigned</option>
-                        {teamMembers.filter(m => m.active !== false || m.name === getInvoiceSalesPerson(inv)).map(m => (
-                          <option key={m.id || m.name} value={m.name}>{m.name}</option>
-                        ))}
-                      </select>
+                        teamMembers={teamMembers}
+                      />
                     </td>
                     <td><span className="badge" style={{ background: 'var(--bg-input)', color: 'var(--text-dim)' }}>{latest.status || 'Active'}</span></td>
                     <td>

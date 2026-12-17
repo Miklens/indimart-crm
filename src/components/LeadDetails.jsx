@@ -4,10 +4,11 @@ import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
 import { DATA_CONFIG, detectCountry, getWhatsAppLink, getTelLink, stripHtmlTags, getLocalYmd, getEffectiveLeadDeliveryStatus } from '../utils/dataConfig';
 import { safeOpenExternalUrl } from '../utils/security';
-import { getSalesTeamMembers, getSalesPersonColor } from '../utils/salesTeam';
+import { getSalesTeamMembers } from '../utils/salesTeam';
 const InvoiceModal = lazy(() => import('./InvoiceModal'));
 import ProductPicker from './ProductPicker';
 import SalesPersonPromptModal from './SalesPersonPromptModal';
+import SalesPersonSelector from './SalesPersonSelector';
 import LeadModal from './LeadModal';
 import ClientPricingCard from './ClientPricingCard';
 import CustomerNotepadCard from './CustomerNotepadCard';
@@ -197,17 +198,12 @@ export default function LeadDetails({ leadId, onBack, onEdit }) {
             </div>
             <div>
               <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)', marginBottom: 3 }}>Sales Person (Internal)</div>
-              <select
+              <SalesPersonSelector
+                compact
                 value={lead.salesPerson || ''}
-                onChange={e => { updateLead(leadId, { salesPerson: e.target.value }); showBanner(`Sales rep → ${e.target.value || 'Unassigned'}`, 'success'); }}
-                className="table-inline-select"
-                style={{ width: '100%', fontWeight: 700, color: getSalesPersonColor(lead.salesPerson, teamMembers) }}
-              >
-                <option value="">Unassigned</option>
-                {teamMembers.filter(m => m.active !== false || m.name === lead.salesPerson).map(m => (
-                  <option key={m.id || m.name} value={m.name}>{m.name}</option>
-                ))}
-              </select>
+                onChange={val => { updateLead(leadId, { salesPerson: val }); showBanner(`Sales rep → ${val || 'Unassigned'}`, 'success'); }}
+                teamMembers={teamMembers}
+              />
             </div>
             <div>
               <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)', marginBottom: 3 }}>Transaction ID</div>

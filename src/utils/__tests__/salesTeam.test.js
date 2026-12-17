@@ -4,6 +4,10 @@ import {
   normalizeSalesTeam,
   getSalesTeamMembers,
   getInvoiceSalesPerson,
+  parseSalesPersons,
+  formatSalesPersons,
+  hasSalesPerson,
+  replaceSalesPersonName,
   parseInvoiceYmd,
   getAvailableInvoiceYears,
   computeYearBreakdown,
@@ -211,5 +215,88 @@ describe('getInvoiceSalesPerson & computeSalespersonAnalytics', () => {
     });
     expect(ashaOnly).toHaveLength(1);
     expect(ashaOnly[0].year).toBe('2025');
+  });
+});
+
+describe('multi-rep attribution & equal sale splitting', () => {
+  const team = normalizeSalesTeam([
+    { name: 'Pavan', commissionPct: 3, active: true },
+    { name: 'Rahul', commissionPct: 2, active: true },
+  ]);
+
+  const sharedInvoices = [
+    {
+      invoiceNumber: 'IN201',
+      customerName: 'Buyer Shared',
+      customerContact: '9876543220',
+      versions: [{
+        invoiceDate: '10-06-2026',
+        salesPerson: 'Pavan, Rahul',
+        totalAmount: 10000,
+        receivedAmount: 10000,
+        paymentStatus: 'Paid',
+      }],
+    },
+    {
+      invoiceNumber: 'IN202',
+      customerName: 'Buyer Sole',
+      customerContact: '9876543221',
+      versions: [{
+        invoiceDate: '12-06-2026',
+        salesPerson: 'Pavan',
+        totalAmount: 4000,
+        receivedAmount: 1000,
+        paymentStatus: 'Pending Payment',
+      }],
+    },
+  ];
+
+  it('parses, formats, checks, and replaces comma-separated reps', () => {
+    expect(parseSalesPersons('Pavan, rahul, Pavan')).toEqual(['Pavan', 'rahul']);
+    expect(formatSalesPersons(['Pavan', 'Rahul', 'pavan'])).toBe('Pavan, Rahul');
+    expect(hasSalesPerson('Pavan, Rahul', 'rahul')).toBe(true);
+    expect(hasSalesPerson('Pavan, Rahul', 'Asha')).toBe(false);
+    expect(replaceSalesPersonName('Pavan, Rahul', 'pavan', 'Kiran')).toBe('Kiran, Rahul');
+  });
+
+  it('splits revenue, orders, and commission equally across assigned reps without double-counting totals', () => {
+    const analytics = computeSalespersonAnalytics({
+      invoiceHistory: sharedInvoices,
+      teamMembers: team,
+      commissionBasis: 'collected',
+      commissionEnabled: true,
+    });
+
+    const pavan = analytics.memberStats.find(r => r.name === 'Pavan');
+    const rahul = analytics.memberStats.find(r => r.name === 'Rahul');
+
+    // IN201 (10000, paid) split 50/50 -> 5000 each + IN202 (4000, 1000 paid) sole to Pavan
+    expect(pavan.confirmedOrders).toBe(1.5);
+    expect(pavan.confirmedBilled).toBe(9000);
+    expect(pavan.collectedRevenue).toBe(6000);
+    expect(pavan.earnedCommission).toBe(180); // 6000 * 3%
+
+    expect(rahul.confirmedOrders).toBe(0.5);
+    expect(rahul.confirmedBilled).toBe(5000);
+    expect(rahul.collectedRevenue).toBe(5000);
+    expect(rahul.earnedCommission).toBe(100); // 5000 * 2%
+
+    // Company totals must count each invoice exactly once
+    expect(analytics.totals.confirmedOrders).toBe(2);
+    expect(analytics.totals.confirmedBilled).toBe(14000);
+    expect(analytics.totals.collectedRevenue).toBe(11000);
+    expect(analytics.totals.earnedCommission).toBe(280);
+
+    const rahulYears = computeYearBreakdown({
+      invoiceHistory: sharedInvoices,
+      teamMembers: team,
+      commissionBasis: 'collected',
+      commissionEnabled: true,
+      selectedRep: 'Rahul',
+    });
+    expect(rahulYears).toHaveLength(1);
+    expect(rahulYears[0].confirmedOrders).toBe(0.5);
+    expect(rahulYears[0].confirmedBilled).toBe(5000);
+    expect(rahulYears[0].earnedCommission).toBe(100);
   });
 });

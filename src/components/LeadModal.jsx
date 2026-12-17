@@ -6,6 +6,7 @@ import { findDuplicateLeadInList } from '../utils/deduplication';
 import { resolveClientProductPrice } from '../utils/customerPricing';
 import { useEscapeClose } from '../hooks/useModalBackHistory';
 import { getSalesTeamMembers } from '../utils/salesTeam';
+import SalesPersonSelector from './SalesPersonSelector';
 
 const EMPTY_ROW = { name: '', qty: 1, price: 0, gst: '5', hsn: '', _lastHint: null };
 
@@ -280,13 +281,12 @@ export default function LeadModal({ leadId, onClose }) {
               </select>
             </div>
             <div className="form-group" style={{ marginBottom: 0 }}>
-              <label>Sales Person (Internal)</label>
-              <select value={form.salesPerson} onChange={e => setForm(f => ({ ...f, salesPerson: e.target.value }))}>
-                <option value="">Unassigned</option>
-                {teamMembers.filter(m => m.active !== false || m.name === form.salesPerson).map(m => (
-                  <option key={m.id || m.name} value={m.name}>{m.name}</option>
-                ))}
-              </select>
+              <label>Sales Person(s) (Internal)</label>
+              <SalesPersonSelector
+                value={form.salesPerson}
+                onChange={val => setForm(f => ({ ...f, salesPerson: val }))}
+                teamMembers={teamMembers}
+              />
             </div>
           </div>
 

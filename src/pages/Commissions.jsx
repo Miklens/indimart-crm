@@ -18,6 +18,7 @@ import {
 } from '../utils/salesTeam';
 import { sanitizeSpreadsheetCell } from '../utils/security';
 import { downloadBlobFile, shareOrDownloadBlobFile } from '../utils/exportReports';
+import SalesPersonSelector from '../components/SalesPersonSelector';
 
 function getMonthBounds(offsetMonths = 0) {
   const now = new Date();
@@ -131,19 +132,40 @@ export default function Commissions() {
   const allLedgerRows = useMemo(() => {
     const out = [];
     memberStats.forEach(m => {
-      m.invoices.forEach(inv => out.push(inv));
+      m.invoices.forEach(inv => out.push({ ...inv, _repOwner: m.key }));
     });
     return out;
   }, [memberStats]);
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const list = allLedgerRows.filter(row => {
-      if (selectedRep === '__unassigned__') {
-        if (row.salesPerson) return false;
-      } else if (selectedRep !== 'all') {
-        if (String(row.salesPerson || '').toLowerCase() !== selectedRep) return false;
-      }
+    let pool;
+    if (selectedRep === '__unassigned__') {
+      pool = allLedgerRows.filter(row => row._repOwner === '__unassigned__');
+    } else if (selectedRep !== 'all') {
+      pool = allLedgerRows.filter(row => row._repOwner === selectedRep);
+    } else {
+      const byInv = new Map();
+      allLedgerRows.forEach(row => {
+        const existing = byInv.get(row.invoiceNumber);
+        if (!existing) {
+          byInv.set(row.invoiceNumber, {
+            ...row,
+            totalAmt: row.fullTotalAmt ?? row.totalAmt,
+            receivedAmt: row.fullReceivedAmt ?? row.receivedAmt,
+            dueAmt: row.confirmed ? Math.max(0, (row.fullTotalAmt ?? row.totalAmt) - (row.fullReceivedAmt ?? row.receivedAmt)) : 0,
+            sharePct: 100,
+            coReps: [],
+          });
+        } else {
+          existing.commissionAmt = Math.round(((existing.commissionAmt || 0) + (row.commissionAmt || 0)) * 100) / 100;
+          existing.pendingCommissionAmt = Math.round(((existing.pendingCommissionAmt || 0) + (row.pendingCommissionAmt || 0)) * 100) / 100;
+        }
+      });
+      pool = Array.from(byInv.values());
+    }
+
+    const list = pool.filter(row => {
       if (typeFilter === 'confirmed' && !row.confirmed) return false;
       if (typeFilter === 'quotes' && row.confirmed) return false;
       const ps = row.latest?.paymentStatus || 'Pending';
@@ -320,8 +342,8 @@ export default function Commissions() {
 
   const exportCommissionCsv = () => {
     const header = [
-      'Invoice Number', 'Year', 'Date', 'Type', 'Customer Name', 'Mobile', 'Sales Person',
-      'Order Total', 'Collected Amount', 'Balance Due', 'Payment Status',
+      'Invoice Number', 'Year', 'Date', 'Type', 'Customer Name', 'Mobile', 'Sales Person(s)',
+      'Share %', 'Order Total (Share)', 'Collected Amount (Share)', 'Balance Due (Share)', 'Payment Status',
       ...(commissionEnabled ? ['Commission Rate %', 'Earned Commission', 'Pending Commission'] : []),
       'Lead ID',
     ];
@@ -333,6 +355,7 @@ export default function Commissions() {
       r.customerName || '',
       r.customerContact || '',
       r.salesPerson || 'Unassigned',
+      `${r.sharePct || 100}%`,
       r.totalAmt,
       r.receivedAmt,
       r.dueAmt,
@@ -973,17 +996,15 @@ export default function Commissions() {
               <span style={{ fontSize: '0.78rem', fontWeight: 800, color: 'var(--primary)' }}>
                 {selectedInvoices.size} invoice(s) selected
               </span>
-              <select
-                value={bulkAssignee}
-                onChange={e => setBulkAssignee(e.target.value)}
-                style={{ width: 'auto', minWidth: 165, maxWidth: '100%', flex: '1 1 165px', padding: '0.38rem 0.6rem', fontSize: '0.8rem' }}
-              >
-                <option value="">-- Choose Sales Person --</option>
-                {activeTeamOptions.map(m => (
-                  <option key={m.id} value={m.name}>{m.name}{commissionEnabled && m.commissionPct > 0 ? ` (${m.commissionPct}%)` : ''}</option>
-                ))}
-                <option value="__clear__">Clear Attribution (Unassigned)</option>
-              </select>
+              <div style={{ flex: '1 1 200px', minWidth: 0 }}>
+                <SalesPersonSelector
+                  compact
+                  value={bulkAssignee === '__clear__' ? '' : bulkAssignee}
+                  onChange={val => setBulkAssignee(val || '__clear__')}
+                  teamMembers={activeTeamOptions}
+                  placeholder="Choose 1 or more reps..."
+                />
+              </div>
               <button
                 type="button"
                 className="btn btn-primary"
@@ -991,7 +1012,7 @@ export default function Commissions() {
                 onClick={handleBulkAssign}
                 style={{ fontSize: '0.76rem', minHeight: 32, padding: '0.35rem 0.85rem' }}
               >
-                <UserCheck size={14} /> {bulkApplying ? 'Assigning...' : 'Assign & Link Clients'}
+                <UserCheck size={14} /> {bulkApplying ? 'Assigning...' : (bulkAssignee === '__clear__' ? 'Clear Attribution' : 'Assign & Link Clients')}
               </button>
               <button
                 type="button"
@@ -1059,26 +1080,29 @@ export default function Commissions() {
                       </div>
                     </div>
                     <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                      <div style={{ fontWeight: 800, color: 'var(--text-main)' }}>₹{r.totalAmt.toLocaleString('en-IN')}</div>
+                      <div style={{ fontWeight: 800, color: 'var(--text-main)' }}>
+                        ₹{r.totalAmt.toLocaleString('en-IN')}
+                        {r.sharePct < 100 && (
+                          <span style={{ fontSize: '0.64rem', color: '#38bdf8', marginLeft: 4 }}>({r.sharePct}%)</span>
+                        )}
+                      </div>
                       {commissionEnabled && r.commissionPct > 0 && (
                         <div style={{ fontSize: '0.72rem', color: '#f59e0b', fontWeight: 700 }}>Comm: ₹{r.commissionAmt.toLocaleString('en-IN')}</div>
                       )}
                     </div>
                   </div>
                   <div style={{ marginTop: '0.6rem', display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
-                    <select
-                      value={r.salesPerson}
-                      onChange={e => {
-                        updateInvoiceField(r.invoiceNumber, 'salesPerson', e.target.value);
-                        showBanner(`${r.invoiceNumber} → ${e.target.value || 'Unassigned'}`, 'success');
-                      }}
-                      style={{ flex: '1 1 160px', minWidth: 0, fontSize: '0.8rem', padding: '0.35rem 0.55rem' }}
-                    >
-                      <option value="">Unassigned</option>
-                      {teamMembers.filter(m => m.active !== false || m.name === r.salesPerson).map(m => (
-                        <option key={m.id || m.name} value={m.name}>{m.name}{commissionEnabled && m.commissionPct > 0 ? ` (${m.commissionPct}%)` : ''}</option>
-                      ))}
-                    </select>
+                    <div style={{ flex: '1 1 160px', minWidth: 0 }}>
+                      <SalesPersonSelector
+                        compact
+                        value={r.salesPerson}
+                        onChange={val => {
+                          updateInvoiceField(r.invoiceNumber, 'salesPerson', val);
+                          showBanner(`${r.invoiceNumber} → ${val || 'Unassigned'}`, 'success');
+                        }}
+                        teamMembers={teamMembers}
+                      />
+                    </div>
                     <button className="btn btn-secondary" style={{ minHeight: 34, padding: '0.3rem 0.65rem', fontSize: '0.75rem' }} onClick={() => openInvoice?.(r.invoiceNumber)}>
                       <Eye size={13} /> View
                     </button>
@@ -1121,7 +1145,6 @@ export default function Commissions() {
                 <tr><td colSpan={hasAnyCommissionRate ? 11 : 10} style={{ textAlign: 'center', padding: '2.5rem', color: 'var(--text-dim)' }}>No matching orders or quotes</td></tr>
               )}
               {filteredRows.slice(0, visibleCount).map(r => {
-                const spColor = getSalesPersonColor(r.salesPerson, teamMembers);
                 const ps = r.latest?.paymentStatus || 'Pending';
                 return (
                   <tr key={r.invoiceNumber}>
@@ -1151,7 +1174,14 @@ export default function Commissions() {
                         {r.confirmed ? 'Order' : 'Quote'}
                       </span>
                     </td>
-                    <td style={{ fontWeight: 700 }}>₹{r.totalAmt.toLocaleString('en-IN')}</td>
+                    <td style={{ fontWeight: 700 }}>
+                      <div>₹{r.totalAmt.toLocaleString('en-IN')}</div>
+                      {r.sharePct < 100 && (
+                        <div style={{ fontSize: '0.64rem', color: '#38bdf8' }}>
+                          {r.sharePct}% of ₹{(r.fullTotalAmt || r.totalAmt).toLocaleString('en-IN')}
+                        </div>
+                      )}
+                    </td>
                     <td style={{ fontWeight: 700, color: '#10b981' }}>₹{r.receivedAmt.toLocaleString('en-IN')}</td>
                     <td>
                       <span style={{ fontWeight: 700, fontSize: '0.76rem', color: ps === 'Paid' ? '#10b981' : ps === 'Partial' ? '#f59e0b' : '#ef4444' }}>
@@ -1161,32 +1191,23 @@ export default function Commissions() {
                     {hasAnyCommissionRate && (
                       <td>
                         <div style={{ fontWeight: 800, color: r.commissionAmt > 0 ? '#f59e0b' : 'var(--text-dim)' }}>
-                          {r.commissionPct > 0 ? `₹${r.commissionAmt.toLocaleString('en-IN')}` : '—'}
+                          {r.commissionAmt > 0 || r.commissionPct > 0 ? `₹${r.commissionAmt.toLocaleString('en-IN')}` : '—'}
                         </div>
                         {r.commissionPct > 0 && (
-                          <div style={{ fontSize: '0.65rem', color: 'var(--text-dim)' }}>{r.commissionPct}%</div>
+                          <div style={{ fontSize: '0.65rem', color: 'var(--text-dim)' }}>{r.commissionPct}%{r.sharePct < 100 ? ` on ${r.sharePct}%` : ''}</div>
                         )}
                       </td>
                     )}
                     <td>
-                      <select
-                        className="table-inline-select"
+                      <SalesPersonSelector
+                        compact
                         value={r.salesPerson}
-                        onChange={e => {
-                          updateInvoiceField(r.invoiceNumber, 'salesPerson', e.target.value);
-                          showBanner(`${r.invoiceNumber} assigned to ${e.target.value || 'Unassigned'}`, 'success');
+                        onChange={val => {
+                          updateInvoiceField(r.invoiceNumber, 'salesPerson', val);
+                          showBanner(`${r.invoiceNumber} assigned to ${val || 'Unassigned'}`, 'success');
                         }}
-                        style={{
-                          fontWeight: 700,
-                          color: spColor,
-                          borderColor: r.salesPerson ? `${spColor}55` : undefined,
-                        }}
-                      >
-                        <option value="">Unassigned</option>
-                        {teamMembers.filter(m => m.active !== false || m.name === r.salesPerson).map(m => (
-                          <option key={m.id || m.name} value={m.name}>{m.name}</option>
-                        ))}
-                      </select>
+                        teamMembers={teamMembers}
+                      />
                     </td>
                     <td>
                       <button

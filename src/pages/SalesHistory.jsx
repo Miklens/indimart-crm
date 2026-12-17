@@ -3,7 +3,7 @@ import { RefreshCw, Search, Phone } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
 import { normalizeContact, isValidContactPhone, isConfirmedOrderInvoice, normalizeDeliveryStatus, getTelLink, getLocalYmd } from '../utils/dataConfig';
-import { getSalesTeamMembers, getSalesPersonColor, getInvoiceSalesPerson } from '../utils/salesTeam';
+import { getSalesTeamMembers, getSalesPersonEntries, getInvoiceSalesPerson, hasSalesPerson } from '../utils/salesTeam';
 import { createProductResolver } from '../utils/productIntelligence';
 
 const nowTimestamp = () => Date.now();
@@ -75,8 +75,7 @@ export default function SalesHistory() {
       return;
     }
     const sp = getInvoiceSalesPerson(inv);
-    if (salesPersonFilter === '__unassigned__' && sp) return;
-    if (salesPersonFilter !== 'all' && salesPersonFilter !== '__unassigned__' && sp.toLowerCase() !== salesPersonFilter) return;
+    if (salesPersonFilter !== 'all' && !hasSalesPerson(sp, salesPersonFilter)) return;
 
     const rawContact = inv.customerContact || inv.contact || '';
     const contact = isValidContactPhone(rawContact) ? normalizeContact(rawContact) : '';
@@ -185,7 +184,6 @@ export default function SalesHistory() {
                 {c.invoices.map(inv => {
                   const deliv = normalizeDeliveryStatus(inv.latest.deliveryStatus ?? inv.deliveryStatus);
                   const invSp = getInvoiceSalesPerson(inv);
-                  const spColor = getSalesPersonColor(invSp, teamMembers);
                   return (
                   <div key={inv.invoiceNumber} style={{ marginBottom: '0.75rem' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.4rem', paddingBottom: '0.4rem', borderBottom: '1px solid var(--glass-border)' }}>
@@ -197,11 +195,11 @@ export default function SalesHistory() {
                         >
                           📄 {inv.invoiceNumber}
                         </span>
-                        {invSp && (
-                          <span style={{ fontSize: '0.62rem', fontWeight: 700, padding: '1px 7px', borderRadius: 999, background: `${spColor}20`, color: spColor, border: `1px solid ${spColor}44` }}>
-                            {invSp}
+                        {getSalesPersonEntries(invSp, teamMembers).map(rep => (
+                          <span key={rep.name} style={{ fontSize: '0.62rem', fontWeight: 700, padding: '1px 7px', borderRadius: 999, background: `${rep.color}20`, color: rep.color, border: `1px solid ${rep.color}44` }}>
+                            {rep.name}
                           </span>
-                        )}
+                        ))}
                         {deliv === 'Material Reached' && <span style={{ fontSize: '0.62rem', color: '#10b981', fontWeight: 700 }}>📦 Delivered</span>}
                         {deliv === 'Material Dispatched' && <span style={{ fontSize: '0.62rem', color: '#38bdf8', fontWeight: 700 }}>🚚 In Transit</span>}
                       </div>

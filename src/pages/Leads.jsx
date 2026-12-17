@@ -3,7 +3,7 @@ import { Plus, Search, Eye, FileText, Edit3, Trash2, MessageCircle, Filter, Uplo
 import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
 import { DATA_CONFIG, normalizeDisplayDate, getWhatsAppLink, getTelLink, normalizeContact, PRODUCT_CATEGORIES, stripHtmlTags, getEffectiveLeadDeliveryStatus, normalizeDeliveryStatus } from '../utils/dataConfig';
-import { getSalesTeamMembers, getSalesPersonColor } from '../utils/salesTeam';
+import { getSalesTeamMembers, getSalesPersonEntries, hasSalesPerson } from '../utils/salesTeam';
 import { mergeProductPrices } from '../utils/customerPricing';
 import { createProductResolver } from '../utils/productIntelligence';
 import { importLeadsFromCsvFile } from '../utils/csvImport';
@@ -260,9 +260,8 @@ export default function Leads() {
     const matchProductFilter = productFilter === 'all' || leadItems.some(it => productResolver.resolve(it?.name, it?.linkedProduct || l.linkedProduct).canonicalKey === productFilter);
     const matchStatus = statusFilter === 'all' || DATA_CONFIG.getStatusGroupStatuses(statusFilter).includes(l.status);
     const matchSource = sourceFilter === 'all' || l.source === sourceFilter;
-    const spLower = String(l.salesPerson || '').trim().toLowerCase();
     const matchSalesPerson = salesPersonFilter === 'all'
-      || (salesPersonFilter === '__unassigned__' ? !spLower : spLower === salesPersonFilter);
+      || hasSalesPerson(l.salesPerson, salesPersonFilter);
     const effDelivery = getEffectiveLeadDeliveryStatus(l, invoicesByLeadId[l.id]);
     let matchTab = true;
     if (activeTab === 'payment') matchTab = unpaidBilledLeadIds.has(l.id);
@@ -502,14 +501,11 @@ export default function Leads() {
                         }
                         return null;
                       })()}
-                      {lead.salesPerson && (() => {
-                        const spColor = getSalesPersonColor(lead.salesPerson, teamMembers);
-                        return (
-                          <span style={{ fontSize: '0.62rem', background: `${spColor}20`, color: spColor, padding: '1px 6px', borderRadius: 999, fontWeight: 700, border: `1px solid ${spColor}44` }}>
-                            {lead.salesPerson}
-                          </span>
-                        );
-                      })()}
+                      {getSalesPersonEntries(lead.salesPerson, teamMembers).map(rep => (
+                        <span key={rep.name} style={{ fontSize: '0.62rem', background: `${rep.color}20`, color: rep.color, padding: '1px 6px', borderRadius: 999, fontWeight: 700, border: `1px solid ${rep.color}44` }}>
+                          {rep.name}
+                        </span>
+                      ))}
                     </div>
                     <div 
                       style={{ fontWeight: 800, fontSize: '0.96rem', color: 'var(--text-main)', cursor: 'pointer', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
@@ -783,14 +779,11 @@ export default function Leads() {
                               }
                               return null;
                             })()}
-                            {lead.salesPerson && (() => {
-                              const spColor = getSalesPersonColor(lead.salesPerson, teamMembers);
-                              return (
-                                <span style={{ fontSize: '0.6rem', background: `${spColor}20`, color: spColor, padding: '1px 6px', borderRadius: 999, fontWeight: 700, border: `1px solid ${spColor}44` }}>
-                                  {lead.salesPerson}
-                                </span>
-                              );
-                            })()}
+                            {getSalesPersonEntries(lead.salesPerson, teamMembers).map(rep => (
+                              <span key={rep.name} style={{ fontSize: '0.6rem', background: `${rep.color}20`, color: rep.color, padding: '1px 6px', borderRadius: 999, fontWeight: 700, border: `1px solid ${rep.color}44` }}>
+                                {rep.name}
+                              </span>
+                            ))}
                           </div>
                           <div style={{ fontSize: '0.75rem', color: 'var(--text-dim)', marginTop: 1 }}>
                             {lead.contact}{stripHtmlTags(lead.city) ? ` • ${stripHtmlTags(lead.city)}` : ''}

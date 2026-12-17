@@ -23,12 +23,13 @@ import {
 } from '../utils/dataConfig';
 import { findCustomerProfile, compareInvoicesChronological, getCustomerProfileId } from '../utils/customerPricing';
 import { parseFlexibleDateMs, summarizeCustomerFinancials, getNotesForCustomer } from '../utils/customerProfiles';
-import { getSalesTeamMembers, getSalesPersonColor } from '../utils/salesTeam';
+import { getSalesTeamMembers, getSalesPersonEntries } from '../utils/salesTeam';
 import { shareOrDownloadBlobFile } from '../utils/exportReports';
 import { useEscapeClose } from '../hooks/useModalBackHistory';
 const InvoiceModal = lazy(() => import('./InvoiceModal'));
 import ClientPricingCard from './ClientPricingCard';
 import CustomerNotepadCard from './CustomerNotepadCard';
+import SalesPersonSelector from './SalesPersonSelector';
 
 function isGenericName(name) {
   const n = String(name || '').trim().toLowerCase();
@@ -450,11 +451,15 @@ export default function Customer360({ customer, onClose }) {
                         🔁 Repeat
                       </span>
                     )}
-                    {displaySalesPerson && (
-                      <span style={{ fontSize: '0.64rem', background: `${getSalesPersonColor(displaySalesPerson, salesTeamMembers)}22`, color: getSalesPersonColor(displaySalesPerson, salesTeamMembers), padding: '2px 8px', borderRadius: 999, fontWeight: 700, border: `1px solid ${getSalesPersonColor(displaySalesPerson, salesTeamMembers)}44`, display: 'inline-flex', alignItems: 'center', gap: 4 }} title="Internal Account Owner (never printed on invoices)">
-                        <UserCheck size={10} /> {displaySalesPerson}
+                    {getSalesPersonEntries(displaySalesPerson, salesTeamMembers).map(rep => (
+                      <span
+                        key={rep.name}
+                        style={{ fontSize: '0.64rem', background: `${rep.color}22`, color: rep.color, padding: '2px 8px', borderRadius: 999, fontWeight: 700, border: `1px solid ${rep.color}44`, display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                        title="Internal Account Owner (never printed on invoices)"
+                      >
+                        <UserCheck size={10} /> {rep.name}
                       </span>
-                    )}
+                    ))}
                     <button
                       type="button"
                       onClick={() => document.getElementById('customer-notepad-section')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })}
@@ -564,13 +569,14 @@ export default function Customer360({ customer, onClose }) {
             </div>
             <div className="form-row" style={{ gap: '0.6rem', marginTop: '0.6rem', alignItems: 'end' }}>
               <div>
-                <label style={{ fontSize: '0.7rem', color: '#34d399', fontWeight: 700 }}>Assigned Sales Person (Internal Only)</label>
-                <select value={form.salesPerson || ''} onChange={e => setForm(f => ({ ...f, salesPerson: e.target.value }))}>
-                  <option value="">Unassigned</option>
-                  {salesTeamMembers.filter(m => m.active !== false || m.name === form.salesPerson).map(m => (
-                    <option key={m.id || m.name} value={m.name}>{m.name}</option>
-                  ))}
-                </select>
+                <label style={{ fontSize: '0.7rem', color: '#34d399', fontWeight: 700, display: 'block', marginBottom: 4 }}>
+                  Assigned Sales Person(s) (Internal Only)
+                </label>
+                <SalesPersonSelector
+                  value={form.salesPerson || ''}
+                  onChange={val => setForm(f => ({ ...f, salesPerson: val }))}
+                  teamMembers={salesTeamMembers}
+                />
               </div>
               {custInvoices.length > 0 && (
                 <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.73rem', color: 'var(--text-dim)', cursor: 'pointer', paddingBottom: '0.45rem' }}>

@@ -1,7 +1,12 @@
 import { useState, useMemo } from 'react';
-import { UserCheck, ArrowRight, UserPlus, Check, X, Sparkles } from 'lucide-react';
+import { UserCheck, ArrowRight, UserPlus, Check, X, Sparkles, Users } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { getSalesTeamMembers, SALES_TEAM_COLORS } from '../utils/salesTeam';
+import {
+  getSalesTeamMembers,
+  parseSalesPersons,
+  formatSalesPersons,
+  SALES_TEAM_COLORS,
+} from '../utils/salesTeam';
 import { findCustomerProfile } from '../utils/customerPricing';
 import { useEscapeClose } from '../hooks/useModalBackHistory';
 
@@ -43,12 +48,25 @@ export default function SalesPersonPromptModal({
       || companySettings?.defaultSalesPerson
       || ''
     ).trim();
-    if (!candidate) return '';
-    const match = activeMembers.find(m => m.name.toLowerCase() === candidate.toLowerCase());
-    return match ? match.name : candidate;
+    const parsed = parseSalesPersons(candidate);
+    if (parsed.length === 0) return '';
+    return formatSalesPersons(
+      parsed.map(p => activeMembers.find(m => m.name.toLowerCase() === p.toLowerCase())?.name || p)
+    );
   }, [initialSalesPerson, lead, customerName, customerContact, customers, companySettings?.defaultSalesPerson, activeMembers]);
 
-  const [selectedRep, setSelectedRep] = useState(inheritedRep);
+  const [selectedReps, setSelectedReps] = useState(() => parseSalesPersons(inheritedRep));
+  const selectedRepStr = formatSalesPersons(selectedReps);
+  const sharePct = selectedReps.length > 1 ? Math.round((100 / selectedReps.length) * 10) / 10 : 100;
+
+  const toggleRepSelection = (name) => {
+    const low = name.toLowerCase();
+    setSelectedReps(prev => (
+      prev.some(r => r.toLowerCase() === low)
+        ? prev.filter(r => r.toLowerCase() !== low)
+        : [...prev, name]
+    ));
+  };
   const [addingRep, setAddingRep] = useState(false);
   const [newRepName, setNewRepName] = useState('');
   const [newRepPct, setNewRepPct] = useState('');
@@ -64,7 +82,9 @@ export default function SalesPersonPromptModal({
     try {
       const existing = activeMembers.find(m => m.name.toLowerCase() === cleanName.toLowerCase());
       if (existing) {
-        setSelectedRep(existing.name);
+        setSelectedReps(prev => (
+          prev.some(r => r.toLowerCase() === existing.name.toLowerCase()) ? prev : [...prev, existing.name]
+        ));
         setAddingRep(false);
         setNewRepName('');
         setNewRepPct('');
@@ -83,7 +103,7 @@ export default function SalesPersonPromptModal({
         ...companySettings,
         salesTeam: [...baseTeam, nextMember],
       });
-      setSelectedRep(cleanName);
+      setSelectedReps(prev => [...prev, cleanName]);
       setAddingRep(false);
       setNewRepName('');
       setNewRepPct('');
@@ -130,7 +150,7 @@ export default function SalesPersonPromptModal({
 
         <div style={{ padding: '1rem 1.25rem' }}>
           <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)', marginBottom: '0.65rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
-            <span>Internal attribution only (never printed on customer invoice)</span>
+            <span>Select 1 or multiple reps (sale splits equally · internal only)</span>
             {inheritedRep && (
               <span style={{ color: '#10b981', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 3 }}>
                 <Sparkles size={11} /> Pre-selected: {inheritedRep}
@@ -138,14 +158,14 @@ export default function SalesPersonPromptModal({
             )}
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(185px, 100%), 1fr))', gap: '0.55rem', marginBottom: '0.85rem' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(185px, 100%), 1fr))', gap: '0.55rem', marginBottom: '0.65rem' }}>
             {activeMembers.map(m => {
-              const isSelected = selectedRep.toLowerCase() === m.name.toLowerCase();
+              const isSelected = selectedReps.some(r => r.toLowerCase() === m.name.toLowerCase());
               return (
                 <button
                   key={m.id || m.name}
                   type="button"
-                  onClick={() => setSelectedRep(m.name)}
+                  onClick={() => toggleRepSelection(m.name)}
                   onDoubleClick={() => onConfirm?.(m.name)}
                   style={{
                     display: 'flex',
@@ -196,6 +216,25 @@ export default function SalesPersonPromptModal({
               );
             })}
           </div>
+
+          {selectedReps.length > 1 && (
+            <div style={{
+              marginBottom: '0.75rem',
+              padding: '0.48rem 0.7rem',
+              borderRadius: '0.6rem',
+              background: 'rgba(16,185,129,0.12)',
+              border: '1px solid rgba(16,185,129,0.32)',
+              fontSize: '0.74rem',
+              fontWeight: 700,
+              color: '#10b981',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+            }}>
+              <Users size={14} style={{ flexShrink: 0 }} />
+              <span>Shared across {selectedReps.length} reps — sale value &amp; commission split {sharePct}% each</span>
+            </div>
+          )}
 
           {!addingRep ? (
             <button
@@ -265,11 +304,11 @@ export default function SalesPersonPromptModal({
             <button
               type="button"
               className="btn btn-primary"
-              disabled={!selectedRep}
-              onClick={() => onConfirm?.(selectedRep)}
+              disabled={selectedReps.length === 0}
+              onClick={() => onConfirm?.(selectedRepStr)}
               style={{ flex: '1 1 170px', justifyContent: 'center' }}
             >
-              Continue{selectedRep ? ` as ${selectedRep}` : ''} <ArrowRight size={15} />
+              Continue{selectedRepStr ? ` (${selectedReps.length > 1 ? `${selectedReps.length} reps · ${sharePct}% each` : selectedRepStr})` : ''} <ArrowRight size={15} />
             </button>
           </div>
         </div>

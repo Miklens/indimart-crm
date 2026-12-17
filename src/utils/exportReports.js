@@ -10,7 +10,7 @@ import {
   stripHtmlTags,
 } from './dataConfig';
 import { sanitizeSpreadsheetCell } from './security';
-import { getSalesTeamMembers, getInvoiceSalesPerson, computeSalespersonAnalytics } from './salesTeam';
+import { getSalesTeamMembers, getInvoiceSalesPerson, getInvoiceSalesPersons, computeSalespersonAnalytics } from './salesTeam';
 import { computeProductDemandAnalytics } from './productDemand';
 
 const INDIAN_STATES = [
@@ -611,10 +611,16 @@ export async function exportExecutiveExcel({
     const receivedAmt = parseFloat(latest.receivedAmount) || 0;
     const balanceDue = Math.max(0, totalAmt - receivedAmt);
     const deliv = normalizeDeliveryStatus(latest.deliveryStatus ?? inv.deliveryStatus);
-    const spName = getInvoiceSalesPerson(inv);
-    const spPct = spName ? (pctByLower.get(spName.toLowerCase()) || 0) : 0;
+    const spList = getInvoiceSalesPersons(inv);
+    const spName = spList.join(', ');
     const commBase = commissionBasis === 'billed' ? totalAmt : receivedAmt;
-    const commAmt = spName ? Math.round(((commBase * spPct) / 100) * 100) / 100 : 0;
+    const shareBase = spList.length > 0 ? commBase / spList.length : 0;
+    const commAmt = spList.length > 0
+      ? Math.round(spList.reduce((sum, rep) => {
+          const pct = pctByLower.get(rep.toLowerCase()) || 0;
+          return sum + ((shareBase * pct) / 100);
+        }, 0) * 100) / 100
+      : 0;
 
     osTotalAmt += totalAmt;
     osTotalRec += receivedAmt;

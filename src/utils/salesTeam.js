@@ -56,27 +56,76 @@ export function normalizeSalesTeam(rawTeam) {
 }
 
 /**
+ * Parse a single or comma-separated salesPerson value (string or string[]) into
+ * a deduplicated array of individual sales rep names.
+ */
+export function parseSalesPersons(raw) {
+  const list = Array.isArray(raw)
+    ? raw
+    : String(raw || '').split(',');
+  const seen = new Set();
+  const out = [];
+  list.forEach(item => {
+    const clean = String(item || '').trim();
+    if (!clean || clean.toLowerCase() === 'unassigned') return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(clean);
+  });
+  return out;
+}
+
+/**
+ * Format an array or raw string of sales reps into a canonical comma-separated string
+ * (e.g. "Pavan, Rahul") for storage in Firestore & Google Sheets.
+ */
+export function formatSalesPersons(raw) {
+  return parseSalesPersons(raw).join(', ');
+}
+
+/**
+ * Case-insensitive check for whether `targetName` is assigned inside `raw` (single or multi-rep).
+ */
+export function hasSalesPerson(raw, targetName) {
+  const target = String(targetName || '').trim().toLowerCase();
+  if (!target || target === 'unassigned') return parseSalesPersons(raw).length === 0;
+  return parseSalesPersons(raw).some(n => n.toLowerCase() === target);
+}
+
+/**
+ * Replace `oldName` with `newName` inside a single or multi-rep salesPerson string.
+ */
+export function replaceSalesPersonName(raw, oldName, newName) {
+  const oldLower = String(oldName || '').trim().toLowerCase();
+  const newClean = String(newName || '').trim();
+  if (!oldLower || !newClean) return formatSalesPersons(raw);
+  const replaced = parseSalesPersons(raw).map(n => (n.toLowerCase() === oldLower ? newClean : n));
+  return formatSalesPersons(replaced);
+}
+
+/**
  * Build full list of selectable/tracked salespeople combining configured team + any legacy names found in CRM data.
  */
 export function getSalesTeamMembers(companySettings = {}, invoices = [], leads = [], customers = []) {
   const configured = normalizeSalesTeam(companySettings?.salesTeam);
   const byLower = new Map(configured.map(m => [m.name.toLowerCase(), m]));
 
-  const addLegacyIfMissing = (rawName) => {
-    const clean = String(rawName || '').trim();
-    if (!clean || clean.toLowerCase() === 'unassigned') return;
-    const key = clean.toLowerCase();
-    if (!byLower.has(key)) {
-      const idx = byLower.size;
-      byLower.set(key, {
-        id: `legacy_${idx}`,
-        name: clean,
-        commissionPct: 0,
-        color: SALES_TEAM_COLORS[idx % SALES_TEAM_COLORS.length],
-        active: true,
-        isLegacy: true,
-      });
-    }
+  const addLegacyIfMissing = (rawValue) => {
+    parseSalesPersons(rawValue).forEach(clean => {
+      const key = clean.toLowerCase();
+      if (!byLower.has(key)) {
+        const idx = byLower.size;
+        byLower.set(key, {
+          id: `legacy_${idx}`,
+          name: clean,
+          commissionPct: 0,
+          color: SALES_TEAM_COLORS[idx % SALES_TEAM_COLORS.length],
+          active: true,
+          isLegacy: true,
+        });
+      }
+    });
   };
 
   (Array.isArray(invoices) ? invoices : []).forEach(inv => {
@@ -90,17 +139,28 @@ export function getSalesTeamMembers(companySettings = {}, invoices = [], leads =
 }
 
 export function getSalesPersonColor(name, teamMembers = []) {
-  const clean = String(name || '').trim().toLowerCase();
-  if (!clean || clean === 'unassigned') return '#94a3b8';
+  const first = parseSalesPersons(name)[0] || '';
+  const clean = first.toLowerCase();
+  if (!clean) return '#94a3b8';
   const found = (Array.isArray(teamMembers) ? teamMembers : []).find(m => m.name.toLowerCase() === clean);
   return found?.color || '#38bdf8';
+}
+
+export function getSalesPersonEntries(raw, teamMembers = []) {
+  return parseSalesPersons(raw).map(name => ({
+    name,
+    color: getSalesPersonColor(name, teamMembers),
+  }));
 }
 
 export function getInvoiceSalesPerson(inv) {
   if (!inv) return '';
   const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
-  const sp = String(latest?.salesPerson ?? inv.salesPerson ?? '').trim();
-  return sp.toLowerCase() === 'unassigned' ? '' : sp;
+  return formatSalesPersons(latest?.salesPerson ?? inv.salesPerson ?? '');
+}
+
+export function getInvoiceSalesPersons(inv) {
+  return parseSalesPersons(getInvoiceSalesPerson(inv));
 }
 
 export function parseInvoiceYmd(rawDate, fallbackIso = '') {
@@ -132,13 +192,16 @@ export function computeYearBreakdown({
   selectedRep = 'all',
 } = {}) {
   const pctByLower = new Map((Array.isArray(teamMembers) ? teamMembers : []).map(m => [m.name.toLowerCase(), m.commissionPct || 0]));
+  const selectedRepKey = String(selectedRep || 'all').trim();
+  const selectedRepLower = selectedRepKey.toLowerCase();
+  const isSpecificRep = selectedRepLower !== 'all' && selectedRepKey !== '__unassigned__';
   const byYear = new Map();
 
   (Array.isArray(invoiceHistory) ? invoiceHistory : []).forEach(inv => {
     if (!inv) return;
-    const spName = getInvoiceSalesPerson(inv);
-    if (selectedRep === '__unassigned__' && spName) return;
-    if (selectedRep !== 'all' && selectedRep !== '__unassigned__' && spName.toLowerCase() !== selectedRep) return;
+    const reps = getInvoiceSalesPersons(inv);
+    if (selectedRepKey === '__unassigned__' && reps.length > 0) return;
+    if (isSpecificRep && !reps.some(r => r.toLowerCase() === selectedRepLower)) return;
 
     const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
     const ymd = parseInvoiceYmd(latest?.invoiceDate || inv.invoiceDate, inv.createdAt);
@@ -157,22 +220,46 @@ export function computeYearBreakdown({
     const confirmed = isConfirmedOrderInvoice(inv);
     const totalAmt = parseFloat(latest.totalAmount) || 0;
     const receivedAmt = parseFloat(latest.receivedAmount) || 0;
-    const pct = commissionEnabled && spName ? (pctByLower.get(spName.toLowerCase()) || 0) : 0;
     const base = commissionBasis === 'billed' ? totalAmt : receivedAmt;
-    const comm = confirmed ? Math.round(((base * pct) / 100) * 100) / 100 : 0;
+
+    const shareCount = reps.length > 0 ? reps.length : 1;
+    const activeRepsForRow = isSpecificRep
+      ? reps.filter(r => r.toLowerCase() === selectedRepLower)
+      : reps;
 
     if (confirmed) {
-      row.confirmedOrders++;
-      row.confirmedBilled += totalAmt;
-      row.collectedRevenue += receivedAmt;
-      row.earnedCommission += comm;
+      if (isSpecificRep) {
+        const factor = activeRepsForRow.length / shareCount;
+        row.confirmedOrders += factor;
+        row.confirmedBilled += totalAmt * factor;
+        row.collectedRevenue += receivedAmt * factor;
+        activeRepsForRow.forEach(repName => {
+          const pct = commissionEnabled ? (pctByLower.get(repName.toLowerCase()) || 0) : 0;
+          row.earnedCommission += Math.round((((base / shareCount) * pct) / 100) * 100) / 100;
+        });
+      } else {
+        row.confirmedOrders++;
+        row.confirmedBilled += totalAmt;
+        row.collectedRevenue += receivedAmt;
+        reps.forEach(repName => {
+          const pct = commissionEnabled ? (pctByLower.get(repName.toLowerCase()) || 0) : 0;
+          row.earnedCommission += Math.round((((base / shareCount) * pct) / 100) * 100) / 100;
+        });
+      }
     } else {
-      row.openQuotes++;
+      row.openQuotes += isSpecificRep ? (activeRepsForRow.length / shareCount) : 1;
     }
   });
 
   return Array.from(byYear.values())
-    .map(r => ({ ...r, earnedCommission: Math.round(r.earnedCommission * 100) / 100 }))
+    .map(r => ({
+      ...r,
+      confirmedOrders: Math.round(r.confirmedOrders * 10) / 10,
+      openQuotes: Math.round(r.openQuotes * 10) / 10,
+      confirmedBilled: Math.round(r.confirmedBilled * 100) / 100,
+      collectedRevenue: Math.round(r.collectedRevenue * 100) / 100,
+      earnedCommission: Math.round(r.earnedCommission * 100) / 100,
+    }))
     .sort((a, b) => {
       if (a.year === 'Unknown') return 1;
       if (b.year === 'Unknown') return -1;
@@ -247,9 +334,15 @@ export function computeSalespersonAnalytics({
   });
 
   (Array.isArray(leads) ? leads : []).forEach(l => {
-    const sp = String(l?.salesPerson || '').trim().toLowerCase();
-    const bucket = (sp && buckets.get(sp)) || buckets.get(unassignedKey);
-    bucket.assignedLeads++;
+    const reps = parseSalesPersons(l?.salesPerson);
+    if (reps.length === 0) {
+      buckets.get(unassignedKey).assignedLeads++;
+      return;
+    }
+    reps.forEach(repName => {
+      const bucket = buckets.get(repName.toLowerCase()) || buckets.get(unassignedKey);
+      bucket.assignedLeads++;
+    });
   });
 
   const sortedInvoices = [...(Array.isArray(invoiceHistory) ? invoiceHistory : [])].sort((a, b) => {
@@ -279,74 +372,145 @@ export function computeSalespersonAnalytics({
     if (dateFrom && invYmd && invYmd < dateFrom) return;
     if (dateTo && invYmd && invYmd > dateTo) return;
 
-    const spName = getInvoiceSalesPerson(inv);
-    const spLower = spName.toLowerCase();
-    const bucket = (spLower && buckets.get(spLower)) || buckets.get(unassignedKey);
-    const pct = commissionEnabled && spLower ? (pctByLower.get(spLower) || 0) : 0;
-
+    const reps = getInvoiceSalesPersons(inv);
+    const spName = reps.join(', ');
     const confirmed = isConfirmedOrderInvoice(inv);
     const totalAmt = parseFloat(latest.totalAmount) || 0;
     const receivedAmt = parseFloat(latest.receivedAmount) || 0;
     const dueAmt = confirmed ? Math.max(0, totalAmt - receivedAmt) : 0;
-
     const baseForCommission = commissionBasis === 'billed' ? totalAmt : receivedAmt;
-    const commissionAmt = confirmed ? Math.round(((baseForCommission * pct) / 100) * 100) / 100 : 0;
-    const pendingCommissionAmt = (confirmed && commissionBasis === 'collected')
-      ? Math.round(((dueAmt * pct) / 100) * 100) / 100
-      : 0;
 
     const rawContact = inv.customerContact || inv.contact || '';
     const phone = isValidContactPhone(rawContact) ? normalizeContact(rawContact) : '';
     const clientName = stripHtmlTags(latest.customerName || inv.customerName || '').trim();
     const clientKey = phone || clientName.toLowerCase() || inv.invoiceNumber;
-    if (clientKey) bucket.clientKeys.add(clientKey);
+
+    if (reps.length === 0) {
+      const bucket = buckets.get(unassignedKey);
+      if (clientKey) bucket.clientKeys.add(clientKey);
+      if (confirmed) {
+        bucket.confirmedOrders++;
+        bucket.confirmedBilled += totalAmt;
+        bucket.collectedRevenue += receivedAmt;
+        bucket.pendingDue += dueAmt;
+
+        totals.confirmedOrders++;
+        totals.confirmedBilled += totalAmt;
+        totals.collectedRevenue += receivedAmt;
+        totals.pendingDue += dueAmt;
+        totals.unassignedConfirmedCount++;
+      } else {
+        bucket.openQuotes++;
+        bucket.proformaTotal += totalAmt;
+        totals.openQuotes++;
+        totals.proformaTotal += totalAmt;
+      }
+      totals.unassignedTotalCount++;
+
+      bucket.invoices.push({
+        ...inv,
+        latest,
+        invYmd,
+        confirmed,
+        salesPerson: '',
+        salesPersons: [],
+        shareRatio: 1,
+        sharePct: 100,
+        coReps: [],
+        fullTotalAmt: totalAmt,
+        fullReceivedAmt: receivedAmt,
+        totalAmt,
+        receivedAmt,
+        dueAmt,
+        commissionPct: 0,
+        commissionAmt: 0,
+        pendingCommissionAmt: 0,
+      });
+      return;
+    }
+
+    const shareCount = reps.length;
+    const shareRatio = 1 / shareCount;
+    const sharePct = Math.round(shareRatio * 1000) / 10;
+    const splitTotalAmt = totalAmt * shareRatio;
+    const splitReceivedAmt = receivedAmt * shareRatio;
+    const splitDueAmt = dueAmt * shareRatio;
+    const splitBase = baseForCommission * shareRatio;
 
     if (confirmed) {
-      bucket.confirmedOrders++;
-      bucket.confirmedBilled += totalAmt;
-      bucket.collectedRevenue += receivedAmt;
-      bucket.pendingDue += dueAmt;
-      bucket.earnedCommission += commissionAmt;
-      bucket.potentialCommission += pendingCommissionAmt;
-
       totals.confirmedOrders++;
       totals.confirmedBilled += totalAmt;
       totals.collectedRevenue += receivedAmt;
       totals.pendingDue += dueAmt;
-      totals.earnedCommission += commissionAmt;
-      totals.potentialCommission += pendingCommissionAmt;
-      if (bucket.isUnassigned) totals.unassignedConfirmedCount++;
     } else {
-      bucket.openQuotes++;
-      bucket.proformaTotal += totalAmt;
       totals.openQuotes++;
       totals.proformaTotal += totalAmt;
     }
 
-    if (bucket.isUnassigned) totals.unassignedTotalCount++;
+    reps.forEach(repName => {
+      const repLower = repName.toLowerCase();
+      const bucket = buckets.get(repLower) || buckets.get(unassignedKey);
+      const pct = commissionEnabled ? (pctByLower.get(repLower) || 0) : 0;
+      const commissionAmt = confirmed ? Math.round(((splitBase * pct) / 100) * 100) / 100 : 0;
+      const pendingCommissionAmt = (confirmed && commissionBasis === 'collected')
+        ? Math.round(((splitDueAmt * pct) / 100) * 100) / 100
+        : 0;
+      const coReps = reps.filter(r => r.toLowerCase() !== repLower);
 
-    bucket.invoices.push({
-      ...inv,
-      latest,
-      invYmd,
-      confirmed,
-      salesPerson: spName,
-      totalAmt,
-      receivedAmt,
-      dueAmt,
-      commissionPct: pct,
-      commissionAmt,
-      pendingCommissionAmt,
+      if (clientKey) bucket.clientKeys.add(clientKey);
+      if (confirmed) {
+        bucket.confirmedOrders += shareRatio;
+        bucket.confirmedBilled += splitTotalAmt;
+        bucket.collectedRevenue += splitReceivedAmt;
+        bucket.pendingDue += splitDueAmt;
+        bucket.earnedCommission += commissionAmt;
+        bucket.potentialCommission += pendingCommissionAmt;
+        totals.earnedCommission += commissionAmt;
+        totals.potentialCommission += pendingCommissionAmt;
+      } else {
+        bucket.openQuotes += shareRatio;
+        bucket.proformaTotal += splitTotalAmt;
+      }
+
+      bucket.invoices.push({
+        ...inv,
+        latest,
+        invYmd,
+        confirmed,
+        salesPerson: spName,
+        salesPersons: reps,
+        shareRatio,
+        sharePct,
+        coReps,
+        fullTotalAmt: totalAmt,
+        fullReceivedAmt: receivedAmt,
+        totalAmt: Math.round(splitTotalAmt * 100) / 100,
+        receivedAmt: Math.round(splitReceivedAmt * 100) / 100,
+        dueAmt: Math.round(splitDueAmt * 100) / 100,
+        commissionPct: pct,
+        commissionAmt,
+        pendingCommissionAmt,
+      });
     });
   });
 
-  const list = Array.from(buckets.values()).map(b => ({
-    ...b,
-    uniqueClients: b.clientKeys.size,
-    avgOrderValue: b.confirmedOrders > 0 ? Math.round(b.confirmedBilled / b.confirmedOrders) : 0,
-    earnedCommission: Math.round(b.earnedCommission * 100) / 100,
-    potentialCommission: Math.round(b.potentialCommission * 100) / 100,
-  }));
+  const list = Array.from(buckets.values()).map(b => {
+    const roundedOrders = Math.round(b.confirmedOrders * 10) / 10;
+    const roundedBilled = Math.round(b.confirmedBilled * 100) / 100;
+    return {
+      ...b,
+      confirmedOrders: roundedOrders,
+      openQuotes: Math.round(b.openQuotes * 10) / 10,
+      confirmedBilled: roundedBilled,
+      collectedRevenue: Math.round(b.collectedRevenue * 100) / 100,
+      pendingDue: Math.round(b.pendingDue * 100) / 100,
+      proformaTotal: Math.round(b.proformaTotal * 100) / 100,
+      uniqueClients: b.clientKeys.size,
+      avgOrderValue: roundedOrders > 0 ? Math.round(roundedBilled / roundedOrders) : 0,
+      earnedCommission: Math.round(b.earnedCommission * 100) / 100,
+      potentialCommission: Math.round(b.potentialCommission * 100) / 100,
+    };
+  });
 
   totals.earnedCommission = Math.round(totals.earnedCommission * 100) / 100;
   totals.potentialCommission = Math.round(totals.potentialCommission * 100) / 100;

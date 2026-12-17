@@ -3,7 +3,7 @@ import { Calendar, AlertCircle, MessageCircle, CheckCircle, ChevronLeft, Chevron
 import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
 import { DATA_CONFIG, normalizeDisplayDate, getWhatsAppLink, getTelLink, getLocalYmd } from '../utils/dataConfig';
-import { getSalesTeamMembers, getSalesPersonColor } from '../utils/salesTeam';
+import { getSalesTeamMembers, getSalesPersonEntries, hasSalesPerson } from '../utils/salesTeam';
 import { safeOpenExternalUrl } from '../utils/security';
 import LeadModal from '../components/LeadModal';
 
@@ -31,9 +31,7 @@ export default function FollowUps() {
   const dead = DATA_CONFIG.getDeadStatusLabels();
   const allTasks = leads.filter(l => {
     if (!l.followUpDate || dead.includes(l.status)) return false;
-    const spLower = String(l.salesPerson || '').trim().toLowerCase();
-    if (salesPersonFilter === '__unassigned__') return !spLower;
-    if (salesPersonFilter !== 'all') return spLower === salesPersonFilter;
+    if (salesPersonFilter !== 'all') return hasSalesPerson(l.salesPerson, salesPersonFilter);
     return true;
   });
   const overdue = allTasks.filter(t => t.followUpDate < today).length;
@@ -229,14 +227,11 @@ export default function FollowUps() {
                         <span style={{ fontSize: '0.74rem', color: 'var(--text-dim)', fontWeight: 600 }}>
                           {normalizeDisplayDate(task.followUpDate)}
                         </span>
-                        {task.salesPerson && (() => {
-                          const spColor = getSalesPersonColor(task.salesPerson, teamMembers);
-                          return (
-                            <span style={{ fontSize: '0.62rem', fontWeight: 700, padding: '1px 6px', borderRadius: 999, background: `${spColor}20`, color: spColor, border: `1px solid ${spColor}44` }}>
-                              {task.salesPerson}
-                            </span>
-                          );
-                        })()}
+                        {getSalesPersonEntries(task.salesPerson, teamMembers).map(rep => (
+                          <span key={rep.name} style={{ fontSize: '0.62rem', fontWeight: 700, padding: '1px 6px', borderRadius: 999, background: `${rep.color}20`, color: rep.color, border: `1px solid ${rep.color}44` }}>
+                            {rep.name}
+                          </span>
+                        ))}
                       </div>
                       <div
                         style={{ fontWeight: 800, fontSize: '0.98rem', color: 'var(--text-main)', marginTop: 4, cursor: openCustomer360 ? 'pointer' : 'default' }}
@@ -398,14 +393,11 @@ export default function FollowUps() {
                           >
                             {task.customerName}
                           </span>
-                          {task.salesPerson && (() => {
-                            const spColor = getSalesPersonColor(task.salesPerson, teamMembers);
-                            return (
-                              <span style={{ fontSize: '0.62rem', fontWeight: 700, padding: '1px 6px', borderRadius: 999, background: `${spColor}20`, color: spColor, border: `1px solid ${spColor}44` }}>
-                                {task.salesPerson}
-                              </span>
-                            );
-                          })()}
+                          {getSalesPersonEntries(task.salesPerson, teamMembers).map(rep => (
+                            <span key={rep.name} style={{ fontSize: '0.62rem', fontWeight: 700, padding: '1px 6px', borderRadius: 999, background: `${rep.color}20`, color: rep.color, border: `1px solid ${rep.color}44` }}>
+                              {rep.name}
+                            </span>
+                          ))}
                         </div>
                         <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)' }}>{task.contact}</div>
                         <div style={{ fontSize: '0.68rem', color: 'var(--text-dim)' }}>{task.city || ''}</div>

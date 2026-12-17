@@ -1,6 +1,7 @@
 /* eslint-disable react-hooks/set-state-in-effect, react-refresh/only-export-components */
 import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { generateInvoiceNumber, DATA_CONFIG, computeAutoLeadStatus, normalizeContact, isValidContactPhone, getLeadForInvoice, getLocalYmd, normalizeDeliveryStatus, getEffectiveLeadDeliveryStatus } from '../utils/dataConfig';
+import { formatSalesPersons, hasSalesPerson, replaceSalesPersonName } from '../utils/salesTeam';
 import { findDuplicateLeadInList, mergeLeadEnrichment, normalizeProductKey, isGenericBuyerName } from '../utils/deduplication';
 import {
   getCustomerProfileId,
@@ -1289,7 +1290,7 @@ export function AppProvider({ children, authUser }) {
   }, [persist, fbEnabled]);
 
   const propagateSalesPersonToLeadAndCustomer = useCallback((invoiceObj, salesPersonRaw) => {
-    const cleanSp = String(salesPersonRaw || '').trim();
+    const cleanSp = formatSalesPersons(salesPersonRaw);
     if (!cleanSp || !invoiceObj) return;
 
     const matchedLead = getLeadForInvoice(invoiceObj, leadsRef.current);
@@ -2727,19 +2728,23 @@ export function AppProvider({ children, authUser }) {
     const oldClean = String(oldName || '').trim();
     const newClean = String(newName || '').trim();
     if (!oldClean || !newClean || oldClean.toLowerCase() === newClean.toLowerCase()) return { invoices: 0, leads: 0, customers: 0 };
-    const oldLower = oldClean.toLowerCase();
 
     const changedInvoices = [];
     const nextInvoices = invoiceHistoryRef.current.map(inv => {
       if (!inv) return inv;
       const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
-      const topSp = String(inv.salesPerson || '').trim().toLowerCase();
-      const verSp = String(latest?.salesPerson || '').trim().toLowerCase();
-      if (topSp !== oldLower && verSp !== oldLower) return inv;
+      const hasInTop = hasSalesPerson(inv.salesPerson, oldClean);
+      const hasInVer = hasSalesPerson(latest?.salesPerson, oldClean);
+      if (!hasInTop && !hasInVer) return inv;
       const versions = Array.isArray(inv.versions)
-        ? inv.versions.map(v => (String(v?.salesPerson || '').trim().toLowerCase() === oldLower ? { ...v, salesPerson: newClean } : v))
+        ? inv.versions.map(v => (hasSalesPerson(v?.salesPerson, oldClean)
+            ? { ...v, salesPerson: replaceSalesPersonName(v.salesPerson, oldClean, newClean) }
+            : v))
         : inv.versions;
-      const nextInv = { ...inv, salesPerson: newClean, versions, updatedAt: new Date().toISOString() };
+      const nextTopSp = hasInTop
+        ? replaceSalesPersonName(inv.salesPerson, oldClean, newClean)
+        : replaceSalesPersonName(latest?.salesPerson, oldClean, newClean);
+      const nextInv = { ...inv, salesPerson: nextTopSp, versions, updatedAt: new Date().toISOString() };
       changedInvoices.push(nextInv);
       return nextInv;
     });
@@ -2752,9 +2757,10 @@ export function AppProvider({ children, authUser }) {
 
     const leadBatch = [];
     const nextLeads = leadsRef.current.map(l => {
-      if (String(l?.salesPerson || '').trim().toLowerCase() !== oldLower) return l;
-      leadBatch.push({ id: l.id, data: { salesPerson: newClean } });
-      return { ...l, salesPerson: newClean };
+      if (!hasSalesPerson(l?.salesPerson, oldClean)) return l;
+      const nextSp = replaceSalesPersonName(l.salesPerson, oldClean, newClean);
+      leadBatch.push({ id: l.id, data: { salesPerson: nextSp } });
+      return { ...l, salesPerson: nextSp };
     });
     if (leadBatch.length > 0) {
       leadsRef.current = nextLeads;
@@ -2765,8 +2771,9 @@ export function AppProvider({ children, authUser }) {
 
     const changedCusts = [];
     const nextCusts = customersRef.current.map(c => {
-      if (String(c?.salesPerson || '').trim().toLowerCase() !== oldLower) return c;
-      const upd = { ...c, salesPerson: newClean, updatedAt: new Date().toISOString() };
+      if (!hasSalesPerson(c?.salesPerson, oldClean)) return c;
+      const nextSp = replaceSalesPersonName(c.salesPerson, oldClean, newClean);
+      const upd = { ...c, salesPerson: nextSp, updatedAt: new Date().toISOString() };
       changedCusts.push(upd);
       return upd;
     });

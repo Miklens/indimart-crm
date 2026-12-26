@@ -5,6 +5,7 @@ import { useAppUI } from '../context/AppUIContext';
 import { getLocalYmd, normalizeDeliveryStatus, getWhatsAppLink } from '../utils/dataConfig';
 import { sanitizeSpreadsheetCell, safeOpenExternalUrl } from '../utils/security';
 import { downloadBlobFile } from '../utils/exportReports';
+import { buildPaymentReminderMessage } from '../utils/paymentReminder';
 import { getSalesTeamMembers, getInvoiceSalesPerson, hasSalesPerson, parseInvoiceYmd } from '../utils/salesTeam';
 import { createProductResolver } from '../utils/productIntelligence';
 import { useModalBackHistory } from '../hooks/useModalBackHistory';
@@ -13,7 +14,7 @@ import LeadDetails from '../components/LeadDetails';
 import SalesPersonSelector from '../components/SalesPersonSelector';
 
 export default function Invoices() {
-  const { invoiceHistory, leads, customers, products, companySettings, updateInvoiceField, updateInvoicePayment, deleteInvoice, deleteInvoiceVersion, showBanner } = useApp();
+  const { invoiceHistory, leads, customers, products, companySettings, messageTemplates, updateInvoiceField, updateInvoicePayment, deleteInvoice, deleteInvoiceVersion, showBanner } = useApp();
   const { openCustomer360, pendingInvoiceNo, clearPendingInvoiceNo } = useAppUI();
   const [search, setSearch] = useState('');
   const [payFilter, setPayFilter] = useState('all');
@@ -181,11 +182,8 @@ export default function Invoices() {
       showBanner('⚠️ No valid customer phone number on this invoice.', 'warning');
       return;
     }
-    const total = Math.round(parseFloat(latest?.totalAmount) || 0);
-    const received = Math.round(parseFloat(latest?.receivedAmount) || 0);
-    const due = Math.max(0, total - received);
-    const comp = companySettings?.name || 'our team';
-    const msg = `Hello ${inv.customerName || 'Sir/Madam'},\nGentle payment reminder from *${comp}* for Proforma Invoice *${inv.invoiceNumber}*.\n• Invoice Total: ₹${total.toLocaleString('en-IN')}\n${received > 0 ? `• Received: ₹${received.toLocaleString('en-IN')}\n` : ''}• *Balance Due: ₹${due.toLocaleString('en-IN')}*\n\nKindly share payment confirmation when processed. Thank you!`;
+    const dueDays = getOpenAgeDays(inv, latest);
+    const msg = buildPaymentReminderMessage({ inv, latest, companySettings, messageTemplates, dueDays });
     safeOpenExternalUrl(getWhatsAppLink(phone, msg));
   };
 

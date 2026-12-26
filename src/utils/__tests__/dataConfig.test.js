@@ -31,9 +31,9 @@ describe('resolveFinancialYearCode & generateInvoiceNumber', () => {
         invoiceFormat: 'custom',
         invoicePrefix: 'PI',
         invoiceFinYear: '26-27',
-        invoiceStartNumber: '101',
+        invoiceStartNumber: '200',
       })
-    ).toBe('PI/26-27/IN101');
+    ).toBe('PI/26-27/IN200');
   });
 
   it('increments from max invoice number when no start override is set', () => {
@@ -63,12 +63,13 @@ describe('normalizeContact & getLeadForInvoice', () => {
     expect(normalizeContact('')).toBe('');
   });
 
-  it('matches leads by explicit leadId first, then normalized contact', () => {
+  it('matches leads by explicit leadId when phone matches, and guards against phone conflicts', () => {
     const leads = [
       { id: 'IM001', contact: '9876543210', timestamp: 100 },
       { id: 'IM002', contact: '9999988888', timestamp: 200 },
     ];
-    expect(getLeadForInvoice({ leadId: 'IM001', customerContact: '9999988888' }, leads)?.id).toBe('IM001');
+    expect(getLeadForInvoice({ leadId: 'IM001', customerContact: '9876543210' }, leads)?.id).toBe('IM001');
+    expect(getLeadForInvoice({ leadId: 'IM001', customerContact: '9999988888' }, leads)?.id).toBe('IM002');
     expect(getLeadForInvoice({ customerContact: '+91 9999988888' }, leads)?.id).toBe('IM002');
     expect(getLeadForInvoice({ customerContact: '1111122222' }, leads)).toBeNull();
   });

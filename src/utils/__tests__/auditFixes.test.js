@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { getLocalYmd } from '../dataConfig';
 import { sanitizeInvoiceNumbers } from '../../context/AppContext';
 import { purgeAllSensitiveBrowserCaches } from '../security';
+import { calculateInvoiceTotals } from '../invoiceMath';
 
 describe('getLocalYmd', () => {
   it('formats local YYYY-MM-DD without UTC midnight shift', () => {
@@ -31,26 +32,7 @@ describe('Invoice GST + Freight + Round-off Calculation', () => {
       { qty: 2, price: 100, gst: '0' },
       { qty: 1, price: 200, gst: '18' },
     ];
-    const freight = 100;
-    const freightGst = 18;
-    let subtotal = 0;
-    const taxGroups = {};
-    items.forEach(item => {
-      const qty = parseFloat(item.qty) || 0;
-      const price = parseFloat(item.price) || 0;
-      const base = qty * price;
-      const parsedRate = parseFloat(item.gst);
-      const rate = Number.isFinite(parsedRate) ? parsedRate : 5;
-      subtotal += base;
-      taxGroups[rate] = (taxGroups[rate] || 0) + base * (rate / 100);
-    });
-    if (freight > 0 && freightGst > 0) {
-      taxGroups[freightGst] = (taxGroups[freightGst] || 0) + freight * (freightGst / 100);
-    }
-    const totalTax = Object.values(taxGroups).reduce((s, v) => s + v, 0);
-    const rawTotal = subtotal + totalTax + freight;
-    const roundOff = Math.round(rawTotal) - rawTotal;
-    const grandTotal = Math.max(0, rawTotal + roundOff);
+    const { subtotal, taxGroups, grandTotal } = calculateInvoiceTotals(items, 100, 18);
 
     expect(subtotal).toBe(400);
     expect(taxGroups[0]).toBe(0);
@@ -59,8 +41,26 @@ describe('Invoice GST + Freight + Round-off Calculation', () => {
   });
 });
 
+function createMemoryStorage() {
+  const store = new Map();
+  return {
+    get length() { return store.size; },
+    key: (i) => Array.from(store.keys())[i] ?? null,
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(String(k), String(v)); },
+    removeItem: (k) => { store.delete(k); },
+    clear: () => { store.clear(); },
+  };
+}
+
 describe('purgeAllSensitiveBrowserCaches', () => {
   beforeEach(() => {
+    if (typeof globalThis.localStorage === 'undefined') {
+      globalThis.localStorage = createMemoryStorage();
+    }
+    if (typeof globalThis.sessionStorage === 'undefined') {
+      globalThis.sessionStorage = createMemoryStorage();
+    }
     localStorage.clear();
     sessionStorage.clear();
   });

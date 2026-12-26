@@ -23,6 +23,7 @@ import {
   computeSalespersonAnalytics,
 } from '../utils/salesTeam';
 import { computeProductDemandAnalytics } from '../utils/productDemand';
+import { computeProfitabilityAnalytics } from '../utils/profitability';
 import { exportElementToPdf } from '../utils/exportReports';
 import MonthlySalesRepBreakdown from '../components/MonthlySalesRepBreakdown';
 
@@ -197,6 +198,13 @@ export default function Dashboard() {
     invoiceHistory: periodInvoices,
     products,
   }), [periodLeads, periodInvoices, products]);
+
+  const profitabilitySnapshot = useMemo(() => computeProfitabilityAnalytics({
+    invoiceHistory,
+    products,
+    dateFrom: periodRange.from,
+    dateTo: periodRange.to,
+  }), [invoiceHistory, products, periodRange.from, periodRange.to]);
 
   const overdueFollowUpsCount = useMemo(() => {
     const deadSet = new Set(DATA_CONFIG.getDeadStatusLabels());
@@ -404,6 +412,15 @@ export default function Dashboard() {
       onClick: () => setCurrentSection('invoices'),
       bgGlow: 'rgba(99,102,241,0.14)',
     },
+    ...(profitabilitySnapshot.summary.costedItemCount > 0 ? [{
+      label: 'Gross Profit',
+      value: `₹${Math.round(profitabilitySnapshot.summary.grossProfit).toLocaleString('en-IN')}`,
+      sub: `${profitabilitySnapshot.summary.marginPct}% Margin (${profitabilitySnapshot.summary.costCoveragePct}% costed)`,
+      color: profitabilitySnapshot.summary.grossProfit >= 0 ? '#10b981' : '#ef4444',
+      icon: TrendingUp,
+      onClick: () => setCurrentSection('products'),
+      bgGlow: 'rgba(16,185,129,0.14)',
+    }] : []),
   ];
 
   useEffect(() => {

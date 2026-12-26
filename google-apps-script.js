@@ -345,7 +345,7 @@ function setupSheets() {
   // 2. PRODUCTS SHEET 
   let productsSheet = ss.getSheetByName(SHEET_NAMES.PRODUCTS);
   if (!productsSheet) productsSheet = ss.insertSheet(SHEET_NAMES.PRODUCTS);
-  const productsHeaders = ['id', 'name', 'price', 'hsn', 'gst', 'unit', 'category', 'updatedAt'];
+  const productsHeaders = ['id', 'name', 'price', 'costPrice', 'hsn', 'gst', 'unit', 'category', 'updatedAt'];
   ensureHeaderRow(productsSheet, productsHeaders, '#34a853', '#ffffff');
 
   // 3. COMPANY SETTINGS SHEET 
@@ -1601,7 +1601,7 @@ function syncAll(data) {
     // Sync Products (Sorted by ID ascending)
     if (data.products) {
       const sortedProducts = data.products.slice().sort(naturalSortAsc('id'));
-      updateSheet(ss, SHEET_NAMES.PRODUCTS, sortedProducts, ['id', 'name', 'price', 'hsn', 'gst', 'unit', 'category', 'updatedAt'], '#34a853');
+      updateSheet(ss, SHEET_NAMES.PRODUCTS, sortedProducts, ['id', 'name', 'price', 'costPrice', 'hsn', 'gst', 'unit', 'category', 'updatedAt'], '#34a853');
     }
 
     // Sync Settings (preserve/update Firebase sync properties automatically if provided)

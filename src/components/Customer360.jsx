@@ -2,8 +2,9 @@ import { useMemo, useState, lazy, Suspense } from 'react';
 import {
   X, Phone, MapPin, TrendingUp, FileText, Clock, MessageCircle,
   ChevronDown, ChevronUp, ExternalLink, Edit3, Check, Plus,
-  RefreshCw, Mail, Building2, Eye, Copy, Share2, NotebookPen, UserCheck, FileDown,
+  RefreshCw, Mail, Building2, Eye, Copy, Share2, NotebookPen, UserCheck, FileDown, Bell,
 } from 'lucide-react';
+import { buildPaymentReminderMessage } from '../utils/paymentReminder';
 import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
 import {
@@ -25,6 +26,7 @@ import { findCustomerProfile, compareInvoicesChronological, getCustomerProfileId
 import { parseFlexibleDateMs, summarizeCustomerFinancials, getNotesForCustomer } from '../utils/customerProfiles';
 import { getSalesTeamMembers, getSalesPersonEntries } from '../utils/salesTeam';
 import { shareOrDownloadBlobFile } from '../utils/exportReports';
+import { safeOpenExternalUrl } from '../utils/security';
 import { useEscapeClose } from '../hooks/useModalBackHistory';
 const InvoiceModal = lazy(() => import('./InvoiceModal'));
 import ClientPricingCard from './ClientPricingCard';
@@ -49,7 +51,7 @@ function StatPill({ label, value, sub, color = 'var(--primary)' }) {
 const PAY_COLOR = { Paid: '#10b981', Partial: '#f59e0b', Pending: '#ef4444' };
 
 export default function Customer360({ customer, onClose }) {
-  const { leads, customers, customerNotes, invoiceHistory, companySettings, saveCustomerProfile, batchAssignSalesPerson, addLead, showBanner } = useApp();
+  const { leads, customers, customerNotes, invoiceHistory, companySettings, messageTemplates, saveCustomerProfile, batchAssignSalesPerson, addLead, showBanner } = useApp();
   useEscapeClose(true, onClose);
   const { openLead, openCustomer360 } = useAppUI() || {};
   const [expandedLead, setExpandedLead] = useState(null);
@@ -798,6 +800,22 @@ export default function Customer360({ customer, onClose }) {
                           <button className="btn-icon" style={{ minWidth: 24, minHeight: 24, color: '#25d366' }} title="Share PDF on WhatsApp" onClick={() => setViewInvoice({ ...inv, autoSharePdf: true })}>
                             <Share2 size={12} />
                           </button>
+                          {ps !== 'Paid' && (inv.customerContact || inv.contact || displayContact) && (
+                            <button
+                              className="btn-icon"
+                              style={{ minWidth: 24, minHeight: 24, color: '#f59e0b' }}
+                              title="Send Payment Reminder on WhatsApp"
+                              onClick={() => {
+                                const phone = inv.customerContact || inv.contact || displayContact;
+                                const msg = buildPaymentReminderMessage({ inv, latest, companySettings, messageTemplates });
+                                const wa = getWhatsAppLink(phone, msg);
+                                if (wa) safeOpenExternalUrl(wa);
+                                else showBanner('⚠️ No valid phone number for WhatsApp reminder.', 'warning');
+                              }}
+                            >
+                              <Bell size={12} />
+                            </button>
+                          )}
                           <button className="btn-icon" style={{ minWidth: 24, minHeight: 24, color: '#38bdf8' }} title="Copy / New Quote" onClick={() => setDuplicateInvoice(inv)}>
                             <Copy size={12} />
                           </button>

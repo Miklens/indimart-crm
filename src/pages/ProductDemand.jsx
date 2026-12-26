@@ -7,6 +7,7 @@ import { useApp } from '../context/AppContext';
 import { getLocalYmd } from '../utils/dataConfig';
 import { getAvailableInvoiceYears } from '../utils/salesTeam';
 import { computeProductDemandAnalytics } from '../utils/productDemand';
+import { computeProfitabilityAnalytics } from '../utils/profitability';
 import { sanitizeSpreadsheetCell } from '../utils/security';
 import { downloadBlobFile } from '../utils/exportReports';
 
@@ -63,6 +64,13 @@ export default function ProductDemand() {
     dateFrom: dateRange.from,
     dateTo: dateRange.to,
   }), [leads, invoiceHistory, products, dateRange.from, dateRange.to]);
+
+  const profitability = useMemo(() => computeProfitabilityAnalytics({
+    invoiceHistory,
+    products,
+    dateFrom: dateRange.from,
+    dateTo: dateRange.to,
+  }), [invoiceHistory, products, dateRange.from, dateRange.to]);
 
   const baseDataset = activeMode === 'products' ? productsList : categoriesList;
 
@@ -136,6 +144,26 @@ export default function ProductDemand() {
   }, [filteredAndSorted, sortBy]);
 
   const exportCsv = () => {
+    if (activeMode === 'profitability') {
+      const header = ['Rank', 'Product', 'Category', 'Qty', 'Revenue (INR)', 'Cost (INR)', 'Gross Profit (INR)', 'Margin %', 'Orders'];
+      const rows = profitability.byProduct.map((item, idx) => [
+        idx + 1,
+        item.name,
+        item.category,
+        item.qty,
+        item.revenue,
+        item.cost,
+        item.profit,
+        item.marginPct !== null ? `${item.marginPct}%` : 'No Cost',
+        item.orders,
+      ]);
+      const csv = [header, ...rows]
+        .map(row => row.map(v => `"${String(sanitizeSpreadsheetCell(v)).replace(/"/g, '""')}"`).join(','))
+        .join('\n');
+      downloadBlobFile(new Blob([csv], { type: 'text/csv;charset=utf-8;' }), `product_profitability_${getLocalYmd()}.csv`);
+      showBanner('💰 Product Profitability CSV exported!', 'success');
+      return;
+    }
     const header = [
       'Rank', activeMode === 'products' ? 'Product Name' : 'Category',
       'Category', 'Demand Stage',
@@ -216,7 +244,7 @@ export default function ProductDemand() {
               </select>
             </div>
 
-            <div style={{ display: 'inline-flex', background: 'rgba(255,255,255,0.05)', padding: '3px', borderRadius: '0.65rem', border: '1px solid var(--glass-border)' }}>
+            <div style={{ display: 'inline-flex', background: 'rgba(255,255,255,0.05)', padding: '3px', borderRadius: '0.65rem', border: '1px solid var(--glass-border)', flexWrap: 'wrap' }}>
               <button
                 type="button"
                 className={`btn ${activeMode === 'products' ? 'btn-primary' : ''}`}
@@ -233,6 +261,14 @@ export default function ProductDemand() {
               >
                 Categories
               </button>
+              <button
+                type="button"
+                className={`btn ${activeMode === 'profitability' ? 'btn-primary' : ''}`}
+                onClick={() => setActiveMode('profitability')}
+                style={{ fontSize: '0.74rem', padding: '0.32rem 0.72rem', minHeight: 30, background: activeMode === 'profitability' ? undefined : 'transparent', border: 'none', color: activeMode === 'profitability' ? '#fff' : 'var(--text-dim)' }}
+              >
+                Profitability
+              </button>
             </div>
 
             <button type="button" className="btn btn-secondary" style={{ minHeight: 34, padding: '0.38rem 0.75rem', fontSize: '0.76rem' }} onClick={exportCsv}>
@@ -241,6 +277,130 @@ export default function ProductDemand() {
           </div>
         </div>
 
+        {/* Executive Summary KPI Strip */}
+        {activeMode === 'profitability' ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.05rem' }}>
+            {/* Profitability KPI Row */}
+            <div className="dash-kpi-primary">
+              <div className="kpi-card" style={{ borderTop: '3px solid #38bdf8', '--kpi-glow': 'rgba(56,189,248,0.16)' }}>
+                <span className="kpi-label">Costed Sales Revenue</span>
+                <span className="kpi-value" style={{ color: '#38bdf8' }}>₹{Math.round(profitability.summary.costedRevenue).toLocaleString('en-IN')}</span>
+                <div className="kpi-trend">{profitability.summary.costCoveragePct}% of ₹{Math.round(profitability.summary.totalRevenue).toLocaleString('en-IN')} total</div>
+              </div>
+              <div className="kpi-card" style={{ borderTop: '3px solid #f59e0b', '--kpi-glow': 'rgba(245,158,11,0.16)' }}>
+                <span className="kpi-label">Total Product Cost (COGS)</span>
+                <span className="kpi-value" style={{ color: '#f59e0b' }}>₹{Math.round(profitability.summary.totalCost).toLocaleString('en-IN')}</span>
+                <div className="kpi-trend">{profitability.summary.costedItemCount} costed line items</div>
+              </div>
+              <div className="kpi-card" style={{ borderTop: '3px solid #10b981', '--kpi-glow': 'rgba(16,185,129,0.16)' }}>
+                <span className="kpi-label">Gross Profit</span>
+                <span className="kpi-value" style={{ color: profitability.summary.grossProfit >= 0 ? '#10b981' : '#ef4444' }}>
+                  ₹{Math.round(profitability.summary.grossProfit).toLocaleString('en-IN')}
+                </span>
+                <div className="kpi-trend">Across {profitability.summary.orderCount} confirmed orders</div>
+              </div>
+              <div className="kpi-card" style={{ borderTop: '3px solid #a855f7', '--kpi-glow': 'rgba(168,85,247,0.16)' }}>
+                <span className="kpi-label">Gross Margin %</span>
+                <span className="kpi-value" style={{ color: '#a855f7' }}>{profitability.summary.marginPct}%</span>
+                <div className="kpi-trend">Pre-tax product gross margin</div>
+              </div>
+            </div>
+
+            {profitability.missingCostProducts.length > 0 && (
+              <div className="glass-card" style={{ padding: '0.8rem 1rem', borderColor: 'rgba(245,158,11,0.35)', background: 'rgba(245,158,11,0.08)', fontSize: '0.78rem' }}>
+                <div style={{ fontWeight: 700, color: '#fbbf24', marginBottom: 4 }}>
+                  ⚠ {profitability.missingCostProducts.length} sold product(s) don&apos;t have a Cost Price in Catalog yet (₹{Math.round(profitability.summary.uncostedRevenue).toLocaleString('en-IN')} uncosted revenue):
+                </div>
+                <div style={{ color: 'var(--text-dim)', display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                  {profitability.missingCostProducts.slice(0, 6).map(mp => (
+                    <span key={mp.key} style={{ padding: '2px 7px', borderRadius: 6, background: 'var(--bg-card2)', border: '1px solid var(--glass-border)' }}>
+                      {mp.name} (₹{Math.round(mp.revenue).toLocaleString('en-IN')})
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Month-by-Month Profit & Margin */}
+            {profitability.byMonth.length > 0 && (
+              <div className="glass-card" style={{ padding: '0.95rem 1.05rem' }}>
+                <h3 style={{ margin: '0 0 0.75rem', fontSize: '0.94rem', fontWeight: 800 }}>Month-by-Month Profit &amp; Margin</h3>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(210px, 100%), 1fr))', gap: '0.6rem' }}>
+                  {profitability.byMonth.slice(0, 12).map(m => (
+                    <div key={m.ym} style={{ padding: '0.65rem 0.8rem', borderRadius: '0.65rem', background: 'var(--bg-card2)', border: '1px solid var(--glass-border)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                        <strong style={{ fontSize: '0.84rem' }}>{m.label}</strong>
+                        <span style={{ fontSize: '0.7rem', fontWeight: 700, color: m.marginPct >= 25 ? '#10b981' : m.marginPct >= 10 ? '#f59e0b' : 'var(--text-dim)' }}>
+                          {m.marginPct !== null ? `${m.marginPct}% margin` : 'No cost'}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: '1.05rem', fontWeight: 800, color: m.profit >= 0 ? '#10b981' : '#ef4444' }}>
+                        ₹{Math.round(m.profit).toLocaleString('en-IN')}
+                      </div>
+                      <div style={{ fontSize: '0.68rem', color: 'var(--text-dim)', marginTop: 2 }}>
+                        Rev: ₹{Math.round(m.revenue).toLocaleString('en-IN')} · Cost: ₹{Math.round(m.cost).toLocaleString('en-IN')} · {m.orders}o
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Product-wise & Customer-wise Profitability */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(320px, 100%), 1fr))', gap: '0.9rem' }}>
+              <div className="glass-card" style={{ padding: '0.95rem 1.05rem' }}>
+                <h3 style={{ margin: '0 0 0.75rem', fontSize: '0.94rem', fontWeight: 800 }}>Product-Wise Profit &amp; Margin</h3>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                  {profitability.byProduct.slice(0, 15).map(p => (
+                    <div key={p.key} style={{ padding: '0.55rem 0.75rem', borderRadius: '0.6rem', background: 'var(--bg-card2)', border: '1px solid var(--glass-border)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                        <span style={{ fontWeight: 700, fontSize: '0.84rem', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</span>
+                        <strong style={{ color: p.hasCost ? (p.profit >= 0 ? '#10b981' : '#ef4444') : 'var(--text-dim)', fontSize: '0.86rem', flexShrink: 0 }}>
+                          {p.hasCost ? `₹${Math.round(p.profit).toLocaleString('en-IN')}` : 'No Cost'}
+                        </strong>
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.7rem', color: 'var(--text-dim)', marginTop: 3 }}>
+                        <span>Rev: ₹{Math.round(p.revenue).toLocaleString('en-IN')} · Qty: {p.qty}</span>
+                        <span style={{ fontWeight: 700, color: p.marginPct >= 25 ? '#10b981' : p.marginPct >= 10 ? '#f59e0b' : 'var(--text-dim)' }}>
+                          {p.marginPct !== null ? `${p.marginPct}% margin` : 'Set cost in Catalog'}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                  {profitability.byProduct.length === 0 && (
+                    <div style={{ textAlign: 'center', padding: '1.5rem', color: 'var(--text-dim)', fontSize: '0.82rem' }}>No confirmed orders in this period.</div>
+                  )}
+                </div>
+              </div>
+
+              <div className="glass-card" style={{ padding: '0.95rem 1.05rem' }}>
+                <h3 style={{ margin: '0 0 0.75rem', fontSize: '0.94rem', fontWeight: 800 }}>Top Profitable Customers</h3>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                  {profitability.byCustomer.slice(0, 15).map(c => (
+                    <div key={c.key} style={{ padding: '0.55rem 0.75rem', borderRadius: '0.6rem', background: 'var(--bg-card2)', border: '1px solid var(--glass-border)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                        <span style={{ fontWeight: 700, fontSize: '0.84rem', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name}</span>
+                        <strong style={{ color: c.profit > 0 ? '#10b981' : 'var(--text-dim)', fontSize: '0.86rem', flexShrink: 0 }}>
+                          {c.costedRevenue > 0 ? `₹${Math.round(c.profit).toLocaleString('en-IN')}` : '—'}
+                        </strong>
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.7rem', color: 'var(--text-dim)', marginTop: 3 }}>
+                        <span>Rev: ₹{Math.round(c.revenue).toLocaleString('en-IN')} · {c.orders} order{c.orders !== 1 ? 's' : ''}</span>
+                        <span style={{ fontWeight: 700, color: c.marginPct >= 25 ? '#10b981' : c.marginPct >= 10 ? '#f59e0b' : 'var(--text-dim)' }}>
+                          {c.marginPct !== null ? `${c.marginPct}% margin` : 'No cost'}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                  {profitability.byCustomer.length === 0 && (
+                    <div style={{ textAlign: 'center', padding: '1.5rem', color: 'var(--text-dim)', fontSize: '0.82rem' }}>No confirmed orders in this period.</div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : (
+        <>
         {/* Executive Summary KPI Strip */}
         <div className="dash-kpi-primary" style={{ marginBottom: '1.1rem' }}>
           <div className="kpi-card" style={{ borderTop: '3px solid #10b981', cursor: 'pointer', '--kpi-glow': 'rgba(16,185,129,0.16)' }} onClick={() => { setStageFilter('sales'); setSortBy('sales_revenue'); }}>
@@ -643,6 +803,8 @@ export default function ProductDemand() {
               );
             })}
           </div>
+        )}
+        </>
         )}
       </div>
     </div>

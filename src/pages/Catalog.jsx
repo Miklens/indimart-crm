@@ -16,6 +16,8 @@ function ProductModal({ product, onClose, onSave, companySettings }) {
   const [form, setForm] = useState({
     name: product?.name || '',
     price: product?.price || '',
+    costPrice: product?.costPrice || '',
+    unit: product?.unit || 'Ltr',
     hsn: product?.hsn || '',
     gst: product?.gst || '5',
     category: product?.category || '',
@@ -37,8 +39,10 @@ function ProductModal({ product, onClose, onSave, companySettings }) {
       name: form.name,
       hsn: form.hsn,
       gst: form.gst,
+      unit: form.unit || 'Ltr',
       category: finalCategory,
       price: parseFloat(form.price) || 0,
+      costPrice: parseFloat(form.costPrice) || 0,
       aliases,
     }, showCustomInput ? finalCategory : null);
   };
@@ -103,8 +107,22 @@ function ProductModal({ product, onClose, onSave, companySettings }) {
           )}
 
           <div className="form-row">
-            <div className="form-group"><label>Price (₹)</label><input type="number" value={form.price} onChange={e => setForm(f => ({ ...f, price: e.target.value }))} min="0" step="any" required /></div>
+            <div className="form-group"><label>Selling Price (₹)</label><input type="number" value={form.price} onChange={e => setForm(f => ({ ...f, price: e.target.value }))} min="0" step="any" required /></div>
+            <div className="form-group"><label>Cost Price (₹) <span style={{ fontSize: '0.68rem', color: 'var(--text-dim)', fontWeight: 400 }}>(Internal)</span></label><input type="number" value={form.costPrice} onChange={e => setForm(f => ({ ...f, costPrice: e.target.value }))} min="0" step="any" placeholder="Optional" /></div>
+          </div>
+          {(parseFloat(form.price) > 0 && parseFloat(form.costPrice) > 0) && (
+            <div style={{ fontSize: '0.74rem', marginBottom: '0.75rem', padding: '0.4rem 0.65rem', borderRadius: '0.45rem', background: 'rgba(16,185,129,0.1)', border: '1px solid rgba(16,185,129,0.3)', color: '#10b981', fontWeight: 700 }}>
+              Unit Gross Profit: ₹{Math.round((parseFloat(form.price) - parseFloat(form.costPrice)) * 100) / 100} ({(((parseFloat(form.price) - parseFloat(form.costPrice)) / parseFloat(form.price)) * 100).toFixed(1)}% margin)
+            </div>
+          )}
+          <div className="form-row">
             <div className="form-group"><label>HSN Code</label><input value={form.hsn} onChange={e => setForm(f => ({ ...f, hsn: e.target.value }))} /></div>
+            <div className="form-group">
+              <label>Unit</label>
+              <select value={form.unit} onChange={e => setForm(f => ({ ...f, unit: e.target.value }))}>
+                {['Ltr', 'Kg', 'Bottle', 'Bag', 'Can', 'Packet', 'Unit', 'Pcs'].map(u => <option key={u} value={u}>{u}</option>)}
+              </select>
+            </div>
           </div>
           <div className="form-group">
             <label>GST %</label>
@@ -352,8 +370,13 @@ export default function Catalog() {
                     <div style={{ minWidth: 0, flex: 1 }}>
                       <div style={{ fontWeight: 700, fontSize: '0.94rem', color: 'var(--text-main)', overflowWrap: 'anywhere' }}>{p.name}</div>
                       <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)', marginTop: 2 }}>
-                        {p.category || 'Uncategorized'} · HSN: {p.hsn || '-'} · GST: {p.gst || '5'}%
+                        {p.category || 'Uncategorized'} · {p.unit || 'Ltr'} · HSN: {p.hsn || '-'} · GST: {p.gst || '5'}%
                       </div>
+                      {(parseFloat(p.costPrice) > 0 && parseFloat(p.price) > 0) && (
+                        <div style={{ fontSize: '0.7rem', color: '#10b981', fontWeight: 700, marginTop: 2 }}>
+                          Cost: ₹{parseFloat(p.costPrice).toLocaleString()} · Margin: {(((p.price - p.costPrice) / p.price) * 100).toFixed(1)}%
+                        </div>
+                      )}
                     </div>
                     <div style={{ fontWeight: 800, fontSize: '1rem', color: 'var(--primary)', flexShrink: 0 }}>
                       ₹{(p.price || 0).toLocaleString()}
@@ -381,10 +404,10 @@ export default function Catalog() {
 
       <div className="table-wrapper desktop-only" style={{ marginBottom: '1.5rem' }}>
         <table>
-          <thead><tr><th>Product Name</th><th>Category</th><th>HSN</th><th>GST</th><th>Price</th><th>Actions</th></tr></thead>
+          <thead><tr><th>Product Name</th><th>Category</th><th>HSN</th><th>GST</th><th>Sell Price</th><th>Cost / Margin</th><th>Actions</th></tr></thead>
           <tbody>
             {filteredProducts.length === 0 && (
-              <tr><td colSpan={6} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-dim)' }}>{products.length === 0 ? 'No products yet. Add products to auto-fill in lead forms.' : 'No products matching search/filter.'}</td></tr>
+              <tr><td colSpan={7} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-dim)' }}>{products.length === 0 ? 'No products yet. Add products to auto-fill in lead forms.' : 'No products matching search/filter.'}</td></tr>
             )}
             {filteredProducts.map(p => {
               const aliases = normalizeCatalogAliases(p.aliases);
@@ -401,7 +424,21 @@ export default function Catalog() {
                   <td style={{ color: 'var(--text-dim)', fontSize: '0.85rem' }}>{p.category || '-'}</td>
                   <td>{p.hsn || '-'}</td>
                   <td>{p.gst || '5'}%</td>
-                  <td style={{ fontWeight: 700, color: 'var(--primary)' }}>₹{(p.price || 0).toLocaleString()}</td>
+                  <td style={{ fontWeight: 700, color: 'var(--primary)' }}>₹{(p.price || 0).toLocaleString()} <span style={{ fontSize: '0.7rem', color: 'var(--text-dim)', fontWeight: 500 }}>/{p.unit || 'Ltr'}</span></td>
+                  <td style={{ fontSize: '0.8rem' }}>
+                    {parseFloat(p.costPrice) > 0 ? (
+                      <div>
+                        <span style={{ color: 'var(--text-dim)' }}>₹{parseFloat(p.costPrice).toLocaleString()}</span>
+                        {parseFloat(p.price) > 0 && (
+                          <span style={{ marginLeft: 6, fontSize: '0.72rem', fontWeight: 700, color: p.price >= p.costPrice ? '#10b981' : '#ef4444' }}>
+                            ({(((p.price - p.costPrice) / p.price) * 100).toFixed(1)}%)
+                          </span>
+                        )}
+                      </div>
+                    ) : (
+                      <span style={{ color: 'var(--text-dim)' }}>—</span>
+                    )}
+                  </td>
                   <td>
                     <div style={{ display: 'flex', gap: 4 }}>
                       <button className="btn-icon" style={{ color: 'var(--primary)' }} onClick={() => setEditProduct(p)}><Edit3 size={15} /></button>

@@ -4,6 +4,7 @@ import { useApp } from '../context/AppContext';
 import { getWhatsAppLink } from '../utils/dataConfig';
 import { safeOpenExternalUrl } from '../utils/security';
 import { useEscapeClose } from '../hooks/useModalBackHistory';
+import { fillTemplateText } from '../utils/paymentReminder';
 
 const CATEGORIES = ['Follow-up', 'Quotation', 'Reminder', 'Thank You', 'Other'];
 const CAT_COLORS = { 'Follow-up': '#3b82f6', 'Quotation': '#f59e0b', 'Reminder': '#8b5cf6', 'Thank You': '#10b981', 'Other': '#94a3b8' };
@@ -25,7 +26,9 @@ function TemplateModal({ tpl, onClose, onSave }) {
             <div className="form-group full-width">
               <label>Message Content</label>
               <textarea value={form.content} onChange={e => setForm(f => ({ ...f, content: e.target.value }))} rows={5} style={{ resize: 'vertical', fontFamily: 'monospace', fontSize: '0.82rem' }} required placeholder="Hi {{customer}}, Your message here..." />
-              <div style={{ fontSize: '0.7rem', color: 'var(--text-dim)', marginTop: '0.35rem' }}>💡 Use <code>{'{{customer}}'}</code>, <code>{'{{product}}'}</code>, <code>{'{{orderValue}}'}</code>, <code>{'{{city}}'}</code>, <code>{'{{company}}'}</code></div>
+              <div style={{ fontSize: '0.7rem', color: 'var(--text-dim)', marginTop: '0.35rem' }}>
+                💡 Lead placeholders: <code>{'{{customer}}'}</code>, <code>{'{{product}}'}</code>, <code>{'{{orderValue}}'}</code>, <code>{'{{city}}'}</code>, <code>{'{{company}}'}</code> · Payment Reminders: <code>{'{{invoiceNo}}'}</code>, <code>{'{{totalAmount}}'}</code>, <code>{'{{paidAmount}}'}</code>, <code>{'{{pendingAmount}}'}</code>, <code>{'{{dueDays}}'}</code>, <code>{'{{upiId}}'}</code>
+              </div>
             </div>
             <div className="form-group">
               <label>Category</label>
@@ -45,14 +48,7 @@ function TemplateModal({ tpl, onClose, onSave }) {
 }
 
 function fillTemplate(content, lead, companyName) {
-  return (content || '')
-    .replace(/\{\{customerName\}\}/g, lead?.customerName || '')
-    .replace(/\{\{customer\}\}/g, lead?.customerName || '')
-    .replace(/\{\{product\}\}/g, lead?.product || '')
-    .replace(/\{\{orderValue\}\}/g, lead?.orderValue || '')
-    .replace(/\{\{city\}\}/g, lead?.city || '')
-    .replace(/\{\{contact\}\}/g, lead?.contact || '')
-    .replace(/\{\{company\}\}/g, companyName || '');
+  return fillTemplateText(content, { lead, companySettings: { name: companyName || '' } });
 }
 
 export default function Templates() {

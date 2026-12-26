@@ -128,8 +128,21 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
     '</div>' +
     '<div id="sync-status" style="font-size:11px; color:#94a3b8; line-height:1.5; max-height:180px; overflow-y:auto; border-radius:8px; background:#020617; padding:10px; display:none; border:1px solid #1e293b; font-family:Consolas, Monaco, monospace;"></div>';
     
-    panel.innerHTML = panelHtml;
+    var parsedPanel = new DOMParser().parseFromString(panelHtml, 'text/html');
+    while (parsedPanel.body.firstChild) { panel.appendChild(parsedPanel.body.firstChild); }
     document.body.appendChild(panel);
+
+    function appendLog(el, text, color, isBold, clearFirst) {
+      if (!el) return;
+      el.style.display = 'block';
+      if (clearFirst) el.textContent = '';
+      var line = document.createElement('div');
+      line.style.color = color || '#94a3b8';
+      if (isBold) line.style.fontWeight = '700';
+      line.textContent = text;
+      el.appendChild(line);
+      el.scrollTop = el.scrollHeight;
+    }
     
     var header = document.getElementById('sync-header');
     var isDragging = false;
@@ -205,12 +218,12 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
         if (!scanBtn.disabled) {
           scanBtn.disabled = true;
           scanBtn.style.opacity = '0.5';
-          scanBtn.innerHTML = '<span>⚠️</span> Switch to Lead Manager Tab to Sync';
+          scanBtn.textContent = '⚠️ Switch to Lead Manager Tab to Sync';
         }
       } else if (scanBtn.innerText.indexOf('Switch to Lead Manager') !== -1) {
         scanBtn.disabled = false;
         scanBtn.style.opacity = '1';
-        scanBtn.innerHTML = '<span>⚡</span> Scan & Sync Leads';
+        scanBtn.textContent = '⚡ Scan & Sync Leads';
       }
     }, 800);
 
@@ -593,8 +606,7 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
       var statusDiv = document.getElementById('sync-status');
       if (!isLeadManagerPage()) {
         if (statusDiv) {
-          statusDiv.style.display = 'block';
-          statusDiv.innerHTML = '<span style="color:#ef4444; font-weight:700;">⛔ Scan blocked: You are not on the IndiaMART Lead Manager tab (/messagecentre).</span><br>';
+          appendLog(statusDiv, '⛔ Scan blocked: You are not on the IndiaMART Lead Manager tab (/messagecentre).', '#ef4444', true, true);
         }
         return;
       }
@@ -645,13 +657,13 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
       var btn = document.getElementById('start-sync-btn');
       btn.disabled = true;
       btn.style.opacity = '0.7';
-      btn.innerHTML = '<span>⏳</span> Scanning Leads...';
+      btn.textContent = '⏳ Scanning Leads...';
 
       var statsGrid = document.getElementById('sync-stats-grid');
       var progBarContainer = document.getElementById('sync-progress-bar-container');
       var progBar = document.getElementById('sync-progress-bar');
       
-      if (statusDiv) { statusDiv.style.display = 'block'; statusDiv.innerHTML = '<span style="color:#38bdf8;">[INIT] Starting Strict Date Range Scan...</span><br>'; }
+      appendLog(statusDiv, '[INIT] Starting Strict Date Range Scan...', '#38bdf8', false, true);
       if (statsGrid) { statsGrid.style.display = 'grid'; }
       if (progBarContainer) { progBarContainer.style.display = 'block'; }
 
@@ -662,23 +674,23 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
       var endLimit = endDateVal ? parseInputDate(endDateVal) : null;
       if (endLimit) { endLimit.setHours(23, 59, 59, 999); }
 
-      if (statusDiv) { statusDiv.innerHTML += '<span style="color:#94a3b8;">[SCROLL] Resetting to top of message list...</span><br>'; }
+      appendLog(statusDiv, '[SCROLL] Resetting to top of message list...', '#94a3b8', false, false);
       scrollAllLeftToTop();
       await new Promise(function(r) { setTimeout(r, 800); });
 
       var foundCards = findContactCards();
       
       if (foundCards.length === 0) {
-        if (statusDiv) { statusDiv.innerHTML += '<span style="color:#ef4444;">⚠️ Waiting for contact list...</span><br>'; }
+        appendLog(statusDiv, '⚠️ Waiting for contact list...', '#ef4444', false, false);
         await new Promise(function(r) { setTimeout(r, 2000); });
         foundCards = findContactCards();
       }
 
       if (foundCards.length === 0) {
-        if (statusDiv) { statusDiv.innerHTML += '<span style="color:#ef4444; font-weight:700;">❌ No contact cards found. Please ensure you are on IndiaMART Message Centre.</span><br>'; }
+        appendLog(statusDiv, '❌ No contact cards found. Please ensure you are on IndiaMART Message Centre.', '#ef4444', true, false);
         btn.disabled = false;
         btn.style.opacity = '1';
-        btn.innerHTML = '<span>⚡</span> Retry Scan';
+        btn.textContent = '⚡ Retry Scan';
         return;
       }
 
@@ -694,7 +706,7 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
 
       while (scrollAttempts < 500 && !reachedDateLimit) {
         if (!isLeadManagerPage()) {
-          if (statusDiv) { statusDiv.innerHTML += '<span style="color:#ef4444; font-weight:700;">[STOP] Left Lead Manager tab (e.g. switched to BuyLeads). Stopping scan safely.</span><br>'; }
+          appendLog(statusDiv, '[STOP] Left Lead Manager tab (e.g. switched to BuyLeads). Stopping scan safely.', '#ef4444', true, false);
           break;
         }
         var visibleCards = findContactCards();
@@ -703,7 +715,7 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
         for (var i = 0; i < visibleCards.length; i++) {
           if (!isLeadManagerPage()) {
             reachedDateLimit = true;
-            if (statusDiv) { statusDiv.innerHTML += '<span style="color:#ef4444; font-weight:700;">[STOP] Left Lead Manager tab. Stopping scan safely.</span><br>'; }
+            appendLog(statusDiv, '[STOP] Left Lead Manager tab. Stopping scan safely.', '#ef4444', true, false);
             break;
           }
           var card = visibleCards[i];
@@ -748,7 +760,7 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
             setStat('stat-skipped', skippedCount);
             if (consecutiveOlderCount >= 3) {
               reachedDateLimit = true;
-              if (statusDiv) { statusDiv.innerHTML += '<span style="color:#eab308; font-weight:700;">[STOP] Reached Start Date cutoff (' + escHtml(formattedDate) + ' is before ' + escHtml(startDateVal) + '). Stopping scan automatically.</span><br>'; }
+              appendLog(statusDiv, '[STOP] Reached Start Date cutoff (' + formattedDate + ' is before ' + startDateVal + '). Stopping scan automatically.', '#eab308', true, false);
               break;
             }
             continue;
@@ -1051,16 +1063,16 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
               syncedCount++;
               setStat('stat-synced', syncedCount);
               var actionTag = wasMatchedExisting ? '[DEDUPED / UPDATED]' : '[NEW LEAD]';
-              if (statusDiv) { statusDiv.innerHTML += '<span style="color:#10b981;">' + escHtml(actionTag) + ' ' + escHtml(resolvedName) + ' (' + escHtml(finalDocId) + ') ➔ ' + escHtml(formattedDate) + '</span><br>'; }
+              appendLog(statusDiv, actionTag + ' ' + resolvedName + ' (' + finalDocId + ') ➔ ' + formattedDate, '#10b981', false, false);
             } else {
               errorCount++;
               setStat('stat-failed', errorCount);
-              if (statusDiv) { statusDiv.innerHTML += '<span style="color:#f43f5e;">[FAIL] ' + escHtml(customerName) + (failReason ? ' — ' + escHtml(failReason) : '') + '</span><br>'; }
+              appendLog(statusDiv, '[FAIL] ' + customerName + (failReason ? ' — ' + failReason : ''), '#f43f5e', false, false);
             }
           } catch (err) {
             errorCount++;
             setStat('stat-failed', errorCount);
-            if (statusDiv) { statusDiv.innerHTML += '<span style="color:#f43f5e;">[ERR] Network error: ' + escHtml(err.message || 'Unknown') + '</span><br>'; }
+            appendLog(statusDiv, '[ERR] Network error: ' + (err.message || 'Unknown'), '#f43f5e', false, false);
           }
 
           if (statusDiv) { statusDiv.scrollTop = statusDiv.scrollHeight; }
@@ -1072,7 +1084,7 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
         if (newProcessedInRound === 0) {
           noNewCardsRounds++;
           if (noNewCardsRounds >= 20) {
-            if (statusDiv) { statusDiv.innerHTML += '<span style="color:#94a3b8;">[DONE] End of list reached.</span><br>'; }
+            appendLog(statusDiv, '[DONE] End of list reached.', '#94a3b8', false, false);
             break;
           }
         } else {
@@ -1089,13 +1101,13 @@ export function generateBookmarkletCode(firebaseConfig, catalogProducts = [], cr
 
       if (progBar) { progBar.style.width = '100%'; }
       if (statusDiv) {
-        statusDiv.innerHTML += '<br><strong style="color:#10b981; font-size:12px;">🎉 Scan Completed within Selected Date Range!</strong><br><span style="color:#cbd5e1;">Total Scanned: ' + processedUniqueKeys.size + ' | Updated/Synced: ' + syncedCount + ' | Skipped: ' + skippedCount + ' | Failed: ' + errorCount + '</span>';
-        statusDiv.scrollTop = statusDiv.scrollHeight;
+        appendLog(statusDiv, '🎉 Scan Completed within Selected Date Range!', '#10b981', true, false);
+        appendLog(statusDiv, 'Total Scanned: ' + processedUniqueKeys.size + ' | Updated/Synced: ' + syncedCount + ' | Skipped: ' + skippedCount + ' | Failed: ' + errorCount, '#cbd5e1', false, false);
       }
 
       btn.disabled = false;
       btn.style.opacity = '1';
-      btn.innerHTML = '<span>⚡</span> Scan Again';
+      btn.textContent = '⚡ Scan Again';
     };
   })();`;
 

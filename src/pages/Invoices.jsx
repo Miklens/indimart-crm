@@ -7,7 +7,9 @@ import { sanitizeSpreadsheetCell, safeOpenExternalUrl } from '../utils/security'
 import { downloadBlobFile } from '../utils/exportReports';
 import { buildPaymentReminderMessage } from '../utils/paymentReminder';
 import { computeGlobalCashflowSummary, summarizeInvoiceCashflow, computeInvoicesGlobalKpis } from '../utils/paymentSettlement';
-import { getSalesTeamMembers, getInvoiceSalesPerson, hasSalesPerson, parseInvoiceYmd } from '../utils/salesTeam';
+import { formatCompactCity, filterInvoicesList } from '../utils/invoiceViewHelpers';
+import { appConfirm } from '../utils/dialogBus';
+import { getSalesTeamMembers, getInvoiceSalesPerson, parseInvoiceYmd } from '../utils/salesTeam';
 import { createProductResolver } from '../utils/productIntelligence';
 import { useModalBackHistory } from '../hooks/useModalBackHistory';
 const InvoiceModal = lazy(() => import('../components/InvoiceModal'));
@@ -135,42 +137,15 @@ export default function Invoices() {
     return acc;
   }, { all: 0, needs_settlement: 0, settled: 0 }), [invoiceHistory]);
 
-  const filtered = useMemo(() => invoiceHistory
-    .filter(inv => {
-      const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
-      const ps = latest.paymentStatus || 'Pending';
-      const ds = normalizeDeliveryStatus(latest.deliveryStatus ?? inv.deliveryStatus);
-      const rec = parseFloat(latest.receivedAmount) || 0;
-      const hasPaid = ps === 'Paid' || ps === 'Partial' || rec > 0;
-      if (payFilter !== 'all' && ps !== payFilter) return false;
-      if (deliveryFilter !== 'all') {
-        if (deliveryFilter === 'Pending' && !(ds === 'Pending' && hasPaid)) return false;
-        if (deliveryFilter !== 'Pending' && ds !== deliveryFilter) return false;
-      }
-      const sp = getInvoiceSalesPerson(inv);
-      if (salesPersonFilter !== 'all' && !hasSalesPerson(sp, salesPersonFilter)) return false;
-      if (heldByFilter !== 'all' || settlementFilter !== 'all') {
-        const cfSum = summarizeInvoiceCashflow(inv);
-        const rec = parseFloat(latest.receivedAmount) || 0;
-        if (heldByFilter !== 'all' && !(cfSum.holderBalances[heldByFilter] > 0)) return false;
-        if (settlementFilter === 'needs_settlement') {
-          if (rec <= 0 && !cfSum.hasEntries) return false;
-          if (cfSum.hasEntries && cfSum.totalHeldByReps === 0 && cfSum.settledToCompany > 0) return false;
-        } else if (settlementFilter === 'settled') {
-          if (!(cfSum.hasEntries && cfSum.totalHeldByReps === 0 && cfSum.settledToCompany > 0)) return false;
-        }
-      }
-      if (!search) return true;
-      const s = search.toLowerCase();
-      const name = (inv.customerName || '').toLowerCase();
-      const contact = inv.customerContact || inv.contact || '';
-      const city = (inv.customerCity || inv.city || '').toLowerCase();
-      const leadId = (inv.leadId || '').toLowerCase();
-      const itemNames = (latest.items || []).map(it => it?.name || '').join(' ').toLowerCase();
-      const productMatched = (latest.items || []).some(it => productResolver.matchesQuery(it?.name, s, it?.linkedProduct));
-      return inv.invoiceNumber.toLowerCase().includes(s) || name.includes(s) || contact.includes(s) || city.includes(s) || ps.toLowerCase().includes(s) || ds.toLowerCase().includes(s) || leadId.includes(s) || itemNames.includes(s) || sp.toLowerCase().includes(s) || productMatched;
-    })
-    .sort((a, b) => {
+  const filtered = useMemo(() => filterInvoicesList(invoiceHistory, {
+    payFilter,
+    deliveryFilter,
+    salesPersonFilter,
+    heldByFilter,
+    settlementFilter,
+    search,
+    matchesProductQuery: productResolver.matchesQuery,
+  }).sort((a, b) => {
       const nd = getInvNum(b) - getInvNum(a);
       if (nd !== 0) return nd;
       return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
@@ -198,28 +173,6 @@ export default function Invoices() {
   };
 
   const payColor = (ps) => ps === 'Paid' ? '#10b981' : ps === 'Partial' ? '#f59e0b' : '#ef4444';
-  const formatCompactCity = (rawCity, rawState) => {
-    const raw = String(rawCity || '').trim();
-    if (!raw) return '—';
-    const st = String(rawState || '').trim().toLowerCase();
-    const parts = raw.split(',').map(p => p.trim()).filter(Boolean);
-    const cleaned = parts
-      .map(p => p.replace(/\b\d{6}\b/g, '').trim())
-      .filter(p => {
-        if (!p) return false;
-        const l = p.toLowerCase();
-        if (l === 'india' || l === st || /^(ka|tn|ap|ts|kl|mh|gj|rj|up|mp|dl|wb|pb|hr|br|or|as|jh|cg|uk|hp|ga)$/i.test(l)) return false;
-        if (/^(karnataka|tamil nadu|andhra pradesh|telangana|kerala|maharashtra|gujarat|rajasthan|uttar pradesh|madhya pradesh)$/i.test(l)) return false;
-        return true;
-      });
-    const lastSeg = (cleaned[cleaned.length - 1] || parts[parts.length - 1] || raw).trim();
-    // If lastSeg still has a trailing state/pincode token after space (e.g. "Eswara Nagara KRISHNARAJANAGARA"), keep last 2 words max if > 24 chars
-    if (lastSeg.length > 26) {
-      const words = lastSeg.split(/\s+/).filter(Boolean);
-      return words.slice(-2).join(' ');
-    }
-    return lastSeg || '—';
-  };
   const getReceivedColor = (received, ps) => {
     const rec = parseFloat(received) || 0;
     if (rec <= 0) return 'var(--text-dim)';
@@ -878,7 +831,7 @@ export default function Invoices() {
                   </button>
                   <button 
                     className="btn btn-danger" 
-                    onClick={() => { if (window.confirm(`Delete invoice ${inv.invoiceNumber}?`)) { deleteInvoice(inv.invoiceNumber); showBanner('Invoice deleted', 'info'); } }}
+                    onClick={async () => { if (await appConfirm({ title: 'Delete Invoice', message: `Delete invoice ${inv.invoiceNumber}?`, confirmLabel: 'Delete', tone: 'danger' })) { deleteInvoice(inv.invoiceNumber); showBanner('Invoice deleted', 'info'); } }}
                     style={{ padding: '0.45rem 0.65rem', fontSize: '0.76rem', minHeight: 34 }}
                   >
                     <Trash2 size={13} />
@@ -911,8 +864,8 @@ export default function Invoices() {
                           </button>
                           {inv.versions.length > 1 && (
                             <button className="btn btn-danger" style={{ padding: '2px 6px', fontSize: '0.72rem', minHeight: 26 }}
-                              onClick={() => {
-                                if (window.confirm(`Delete version v${ver.version || vIdx + 1}?`)) {
+                              onClick={async () => {
+                                if (await appConfirm({ title: 'Delete Version', message: `Delete version v${ver.version || vIdx + 1}?`, confirmLabel: 'Delete', tone: 'danger' })) {
                                   deleteInvoiceVersion(inv.invoiceNumber, vIdx);
                                   showBanner(`Version v${ver.version || vIdx + 1} deleted`, 'info');
                                 }
@@ -1095,7 +1048,7 @@ export default function Invoices() {
                           <Copy size={14} />
                         </button>
                         <button className="btn-icon" style={{ color: '#ef4444', minWidth: 28, minHeight: 28 }} title="Delete"
-                          onClick={() => { if (window.confirm(`Delete invoice ${inv.invoiceNumber}?`)) { deleteInvoice(inv.invoiceNumber); showBanner('Invoice deleted', 'info'); } }}>
+                          onClick={async () => { if (await appConfirm({ title: 'Delete Invoice', message: `Delete invoice ${inv.invoiceNumber}?`, confirmLabel: 'Delete', tone: 'danger' })) { deleteInvoice(inv.invoiceNumber); showBanner('Invoice deleted', 'info'); } }}>
                           <Trash2 size={14} />
                         </button>
                       </div>
@@ -1144,8 +1097,8 @@ export default function Invoices() {
                               className="btn btn-danger" 
                               style={{ padding: '2px 6px', fontSize: '0.7rem', minHeight: 24 }}
                               title={`Delete version v${ver.version || vIdx + 1}`}
-                              onClick={() => {
-                                if (window.confirm(`Delete version v${ver.version || vIdx + 1} of invoice ${inv.invoiceNumber}?`)) {
+                              onClick={async () => {
+                                if (await appConfirm({ title: 'Delete Version', message: `Delete version v${ver.version || vIdx + 1} of invoice ${inv.invoiceNumber}?`, confirmLabel: 'Delete', tone: 'danger' })) {
                                   deleteInvoiceVersion(inv.invoiceNumber, vIdx);
                                   showBanner(`Version v${ver.version || vIdx + 1} deleted`, 'info');
                                 }

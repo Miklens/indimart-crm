@@ -9,6 +9,7 @@ import {
 } from '../utils/productIntelligence';
 import { computeProductDemandAnalytics } from '../utils/productDemand';
 import { useEscapeClose } from '../hooks/useModalBackHistory';
+import { appConfirm } from '../utils/dialogBus';
 
 function ProductModal({ product, onClose, onSave, companySettings }) {
   useEscapeClose(true, onClose);
@@ -391,7 +392,7 @@ export default function Catalog() {
                     <button className="btn btn-secondary" style={{ fontSize: '0.74rem', minHeight: 30, padding: '0.25rem 0.65rem', color: 'var(--primary)' }} onClick={() => setEditProduct(p)}>
                       <Edit3 size={13} /> Edit
                     </button>
-                    <button className="btn btn-danger" style={{ fontSize: '0.74rem', minHeight: 30, padding: '0.25rem 0.65rem' }} onClick={() => { if (window.confirm('Delete product?')) { deleteProduct(p.id); showBanner('Product deleted.', 'info'); } }}>
+                    <button className="btn btn-danger" style={{ fontSize: '0.74rem', minHeight: 30, padding: '0.25rem 0.65rem' }} onClick={async () => { if (await appConfirm({ title: 'Delete Product', message: `Delete "${p.name}" from catalog?`, confirmLabel: 'Delete', tone: 'danger' })) { deleteProduct(p.id); showBanner('Product deleted.', 'info'); } }}>
                       <Trash2 size={13} /> Delete
                     </button>
                   </div>
@@ -442,7 +443,7 @@ export default function Catalog() {
                   <td>
                     <div style={{ display: 'flex', gap: 4 }}>
                       <button className="btn-icon" style={{ color: 'var(--primary)' }} onClick={() => setEditProduct(p)}><Edit3 size={15} /></button>
-                      <button className="btn-icon" style={{ color: '#ef4444' }} onClick={() => { if (window.confirm('Delete product?')) { deleteProduct(p.id); showBanner('Product deleted.', 'info'); } }}><Trash2 size={15} /></button>
+                      <button className="btn-icon" style={{ color: '#ef4444' }} onClick={async () => { if (await appConfirm({ title: 'Delete Product', message: `Delete "${p.name}" from catalog?`, confirmLabel: 'Delete', tone: 'danger' })) { deleteProduct(p.id); showBanner('Product deleted.', 'info'); } }}><Trash2 size={15} /></button>
                     </div>
                   </td>
                 </tr>

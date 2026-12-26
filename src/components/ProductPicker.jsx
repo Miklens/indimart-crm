@@ -8,7 +8,7 @@ const EMPTY_NEW = { name: '', qty: 1, price: 0, gst: '5', hsn: '' };
 
 export default function ProductPicker({ lead, onConfirm, onClose }) {
   useEscapeClose(true, onClose);
-  const { products, customers, leads, invoiceHistory } = useApp();
+  const { products, customers, leads, invoiceHistory, showBanner } = useApp();
 
   const rawBaseItems = lead?.productList?.length
     ? lead.productList
@@ -120,7 +120,7 @@ export default function ProductPicker({ lead, onConfirm, onClose }) {
 
   const handleConfirm = () => {
     const chosen = items.filter((_, i) => selected.has(i));
-    if (!chosen.length) { alert('Please select at least one product.'); return; }
+    if (!chosen.length) { showBanner('⚠️ Please select at least one product.', 'warning'); return; }
     onConfirm(chosen);
   };
 

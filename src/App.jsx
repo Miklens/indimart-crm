@@ -7,6 +7,8 @@ const GlobalSearch = lazy(() => import('./components/GlobalSearch'));
 const Customer360 = lazy(() => import('./components/Customer360'));
 import PwaInstallPrompt from './components/PwaInstallPrompt';
 import ErrorBoundary from './components/ErrorBoundary';
+import ConfirmDialogHost from './components/ConfirmDialogHost';
+import { appConfirm } from './utils/dialogBus';
 import LoginPage from './pages/LoginPage';
 import TwoFactorGate from './components/TwoFactorGate';
 import { clearMfaTabSession, clearMfaTrustedPass, getLocalSecurityPrefs } from './services/mfaService';
@@ -325,10 +327,14 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut, onLock }) {
     return () => window.removeEventListener('app:sw-update', onSwUpdate);
   }, [showBanner]);
 
-  const confirmAndSignOut = () => {
-    if (window.confirm('Sign out of IndiaMART CRM? This will clear your trusted device pass and require re-verification on next login.')) {
-      onSignOut();
-    }
+  const confirmAndSignOut = async () => {
+    const ok = await appConfirm({
+      title: 'Sign Out',
+      message: 'Sign out of IndiaMART CRM? This will clear your trusted device pass and require re-verification on next login.',
+      confirmLabel: 'Sign Out',
+      tone: 'danger',
+    });
+    if (ok) onSignOut();
   };
 
   const isHome = currentSection === 'dashboard';
@@ -723,6 +729,7 @@ export default function App() {
         onSignOut={handleSignOut}
         onLock={securityPrefs.hasQuickUnlock ? handleLockNow : null}
       />
+      <ConfirmDialogHost />
     </AppProvider>
   );
 }

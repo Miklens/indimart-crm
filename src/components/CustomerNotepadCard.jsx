@@ -4,6 +4,7 @@ import {
   Search, Package, MessageSquareText, Clock, Sparkles,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { appConfirm } from '../utils/dialogBus';
 import { getCustomerProfileId } from '../utils/customerPricing';
 import { getNotesForCustomer } from '../utils/customerProfiles';
 
@@ -203,7 +204,7 @@ export default function CustomerNotepadCard({
   };
 
   const handleDeleteNote = async (note) => {
-    if (!window.confirm(`Delete this ${note.category || 'customer'} note?`)) return;
+    if (!(await appConfirm({ title: 'Delete Note', message: `Delete this ${note.category || 'customer'} note?`, confirmLabel: 'Delete', tone: 'danger' }))) return;
     try {
       await deleteCustomerNote(note.id);
       showBanner('🗑️ Note deleted', 'info');

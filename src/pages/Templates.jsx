@@ -5,6 +5,7 @@ import { getWhatsAppLink } from '../utils/dataConfig';
 import { safeOpenExternalUrl } from '../utils/security';
 import { useEscapeClose } from '../hooks/useModalBackHistory';
 import { fillTemplateText } from '../utils/paymentReminder';
+import { appConfirm } from '../utils/dialogBus';
 
 const CATEGORIES = ['Follow-up', 'Quotation', 'Reminder', 'Thank You', 'Other'];
 const CAT_COLORS = { 'Follow-up': '#3b82f6', 'Quotation': '#f59e0b', 'Reminder': '#8b5cf6', 'Thank You': '#10b981', 'Other': '#94a3b8' };
@@ -115,7 +116,7 @@ export default function Templates() {
                   <Copy size={14} />
                 </button>
                 <button className="btn-icon" style={{ color: 'var(--primary)' }} onClick={() => setEditTpl(tpl)}><Edit3 size={14} /></button>
-                <button className="btn-icon" style={{ color: '#ef4444' }} onClick={() => { if (window.confirm('Delete template?')) { deleteTemplate(tpl.id); showBanner('Template deleted.', 'info'); } }}><Trash2 size={14} /></button>
+                <button className="btn-icon" style={{ color: '#ef4444' }} onClick={async () => { if (await appConfirm({ title: 'Delete Template', message: `Delete template "${tpl.name}"?`, confirmLabel: 'Delete', tone: 'danger' })) { deleteTemplate(tpl.id); showBanner('Template deleted.', 'info'); } }}><Trash2 size={14} /></button>
               </div>
             </div>
             <div style={{ background: 'var(--bg-input)', border: '1px solid var(--glass-border)', borderRadius: '0.5rem', padding: '0.75rem', fontSize: '0.8rem', color: 'var(--text-dim)', whiteSpace: 'pre-wrap', flex: 1, maxHeight: 120, overflow: 'hidden' }}>{tpl.content || tpl.message}</div>

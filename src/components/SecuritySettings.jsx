@@ -4,6 +4,7 @@ import {
   KeyRound, Copy, RefreshCw, CheckCircle, AlertTriangle, Lock, Fingerprint, Key, ShieldAlert
 } from 'lucide-react';
 import QRCode from 'qrcode';
+import { appConfirm } from '../utils/dialogBus';
 import { useApp } from '../context/AppContext';
 import { getCurrentUser, sendUserEmailVerification } from '../firebase';
 import {
@@ -391,7 +392,13 @@ export default function SecuritySettings() {
   };
 
   const handleRegenerateBackupCodes = async () => {
-    if (!window.confirm('Generate 8 new backup codes? Your previous unused backup codes will stop working.')) return;
+    const ok = await appConfirm({
+      title: 'Regenerate Backup Codes',
+      message: 'Generate 8 new backup codes? Your previous unused backup codes will stop working.',
+      confirmLabel: 'Generate Codes',
+      tone: 'danger',
+    });
+    if (!ok) return;
     const { plainCodes, hashedCodes } = await generateBackupCodes(8);
     await fsSaveMfaConfig({ backupCodeHashes: hashedCodes });
     setMfa(prev => ({ ...prev, backupCodeHashes: hashedCodes }));
@@ -619,7 +626,13 @@ export default function SecuritySettings() {
   };
 
   const handleRevokeAll = async () => {
-    if (!window.confirm('Revoke ALL trusted devices? Every device (including this one) will require Email OTP verification on next login.')) return;
+    const ok = await appConfirm({
+      title: 'Revoke All Trusted Devices',
+      message: 'Revoke ALL trusted devices? Every device (including this one) will require Email OTP verification on next login.',
+      confirmLabel: 'Revoke All',
+      tone: 'danger',
+    });
+    if (!ok) return;
     try {
       await revokeAllTrustedDevices();
       const logs = await fsRecordSecurityEvent(mfa, {

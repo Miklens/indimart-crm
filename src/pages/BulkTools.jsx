@@ -4,6 +4,7 @@ import { useApp } from '../context/AppContext';
 import { DATA_CONFIG, getWhatsAppLink } from '../utils/dataConfig';
 import { normalizeDedupPhone, isGenericBuyerName, isGenericProductName } from '../utils/deduplication';
 import { safeOpenExternalUrl } from '../utils/security';
+import { appConfirm } from '../utils/dialogBus';
 import { useEscapeClose } from '../hooks/useModalBackHistory';
 
 const nowTimestamp = () => Date.now();
@@ -73,9 +74,15 @@ export default function BulkTools() {
     !isProtectedLead(l) && (isDummyContact(l.contact) || isDummyName(l.customerName))
   );
 
-  const handleCleanInvalidLeads = () => {
+  const handleCleanInvalidLeads = async () => {
     if (!invalidLeads.length) return;
-    if (!window.confirm(`Delete ${invalidLeads.length} dummy/invalid sync leads (e.g. date header banners and 0000000000)?\n\n🛡️ All leads with Invoices and your manual leads are 100% PROTECTED and will NOT be touched.`)) return;
+    const ok = await appConfirm({
+      title: 'Clean Dummy / Invalid Leads',
+      message: `Delete ${invalidLeads.length} dummy/invalid sync leads (e.g. date header banners and 0000000000)?\n\nAll leads with Invoices and your manual leads are 100% PROTECTED and will NOT be touched.`,
+      confirmLabel: `Delete ${invalidLeads.length} Leads`,
+      tone: 'danger',
+    });
+    if (!ok) return;
     invalidLeads.forEach(l => deleteLead(l.id));
     showBanner(`🧹 Cleaned up ${invalidLeads.length} dummy leads!`, 'success');
   };
@@ -126,9 +133,12 @@ export default function BulkTools() {
       : (group.find(l => !isGenericBuyerName(l.customerName))?.customerName || masterLead.customerName);
 
     if (prompt) {
-      if (!window.confirm(`Are you sure you want to merge these duplicate leads into ${bestCustomerName} (${masterLead.id})? This will combine products, remarks, and update invoices.`)) {
-        return;
-      }
+      const ok = await appConfirm({
+        title: 'Merge Duplicate Leads',
+        message: `Are you sure you want to merge these duplicate leads into ${bestCustomerName} (${masterLead.id})? This will combine products, remarks, and update invoices.`,
+        confirmLabel: 'Merge Leads',
+      });
+      if (!ok) return;
     }
 
     try {
@@ -234,9 +244,12 @@ export default function BulkTools() {
 
   const handleMergeAllDuplicates = async () => {
     if (!duplicateGroups.length) return;
-    if (!window.confirm(`⚡ Merge all ${duplicateGroups.length} duplicate groups automatically?\n\nThis will preserve all attached Invoices, combine all product enquiries, preserve genuine dates, and clean duplicates in 1 click.`)) {
-      return;
-    }
+    const ok = await appConfirm({
+      title: 'Merge All Duplicate Groups',
+      message: `Merge all ${duplicateGroups.length} duplicate groups automatically?\n\nThis will preserve all attached Invoices, combine all product enquiries, preserve genuine dates, and clean duplicates in 1 click.`,
+      confirmLabel: `Merge ${duplicateGroups.length} Groups`,
+    });
+    if (!ok) return;
 
     setIsMergingAll(true);
     let count = 0;
@@ -286,9 +299,15 @@ export default function BulkTools() {
     setSelected(new Set()); setFollowUpDate('');
   };
 
-  const bulkDeleteLeads = () => {
+  const bulkDeleteLeads = async () => {
     if (!selected.size) return;
-    if (!window.confirm(`Are you sure you want to delete ${selected.size} selected leads?`)) return;
+    const ok = await appConfirm({
+      title: 'Delete Selected Leads',
+      message: `Are you sure you want to delete ${selected.size} selected leads?`,
+      confirmLabel: `Delete ${selected.size} Leads`,
+      tone: 'danger',
+    });
+    if (!ok) return;
     selected.forEach(id => deleteLead(id));
     showBanner(`🗑️ Deleted ${selected.size} leads`, 'success');
     setSelected(new Set());

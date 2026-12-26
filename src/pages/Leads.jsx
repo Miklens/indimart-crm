@@ -4,6 +4,7 @@ import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
 import { DATA_CONFIG, normalizeDisplayDate, getWhatsAppLink, getTelLink, normalizeContact, PRODUCT_CATEGORIES, stripHtmlTags, getEffectiveLeadDeliveryStatus, normalizeDeliveryStatus } from '../utils/dataConfig';
 import { getSalesTeamMembers, getSalesPersonEntries, hasSalesPerson } from '../utils/salesTeam';
+import { appConfirm } from '../utils/dialogBus';
 import { mergeProductPrices } from '../utils/customerPricing';
 import { createProductResolver } from '../utils/productIntelligence';
 import { importLeadsFromCsvFile } from '../utils/csvImport';
@@ -292,8 +293,9 @@ export default function Leads() {
     return getNum(b.id) - getNum(a.id);
   }), [leads, search, productFilter, productResolver, statusFilter, sourceFilter, salesPersonFilter, activeTab, unpaidBilledLeadIds, invoicesByLeadId]);
 
-  const handleDelete = (id) => {
-    if (window.confirm('Delete this lead?')) { deleteLead(id); showBanner('Lead deleted.', 'info'); }
+  const handleDelete = async (id) => {
+    const ok = await appConfirm({ title: 'Delete Lead', message: 'Delete this lead?', confirmLabel: 'Delete', tone: 'danger' });
+    if (ok) { deleteLead(id); showBanner('Lead deleted.', 'info'); }
   };
 
   const payColor = (ps) => ps === 'Paid' ? '#10b981' : ps === 'Partial' ? '#f59e0b' : '#ef4444';

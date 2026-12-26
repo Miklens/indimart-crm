@@ -10,6 +10,7 @@ import {
   PAYMENT_MODES,
   summarizeInvoiceCashflow,
 } from '../utils/paymentSettlement';
+import { appConfirm } from '../utils/dialogBus';
 
 export default function InvoiceCashflowModal({ invoiceNumber, onClose, initialTab, initialFromParty }) {
   useEscapeClose(true, onClose);
@@ -395,8 +396,8 @@ export default function InvoiceCashflowModal({ invoiceNumber, onClose, initialTa
                         className="btn-icon"
                         style={{ color: '#ef4444', minWidth: 26, minHeight: 26 }}
                         title="Delete entry"
-                        onClick={() => {
-                          if (window.confirm('Delete this cashflow entry?')) {
+                        onClick={async () => {
+                          if (await appConfirm({ title: 'Delete Cashflow Entry', message: 'Delete this cashflow entry?', confirmLabel: 'Delete', tone: 'danger' })) {
                             deleteInvoiceCashflowEntry(inv.invoiceNumber, e.id);
                           }
                         }}

@@ -3,6 +3,7 @@ import { Tag, Plus, Edit3, Trash2, Check, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { findCustomerProfile, getSavedPricesForClient } from '../utils/customerPricing';
 import { createProductResolver } from '../utils/productIntelligence';
+import { appConfirm } from '../utils/dialogBus';
 
 export default function ClientPricingCard({ lead = null, contact = '', customerName = '', city = '', state = '', gst = '', compact = false }) {
   const { customers, invoiceHistory, products, upsertClientProductPrice, removeClientProductPrice, showBanner } = useApp();
@@ -100,8 +101,8 @@ export default function ClientPricingCard({ lead = null, contact = '', customerN
     setEditing(null);
   };
 
-  const handleDelete = (productName) => {
-    if (!window.confirm(`Remove saved client rate for "${productName}"?`)) return;
+  const handleDelete = async (productName) => {
+    if (!(await appConfirm({ title: 'Remove Saved Rate', message: `Remove saved client rate for "${productName}"?`, confirmLabel: 'Remove', tone: 'danger' }))) return;
     removeClientProductPrice({
       leadId: lead?.id || '',
       contact: resolvedContact,

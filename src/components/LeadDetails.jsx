@@ -4,6 +4,7 @@ import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
 import { DATA_CONFIG, detectCountry, getWhatsAppLink, getTelLink, stripHtmlTags, getLocalYmd, getEffectiveLeadDeliveryStatus } from '../utils/dataConfig';
 import { safeOpenExternalUrl } from '../utils/security';
+import { appConfirm } from '../utils/dialogBus';
 import { getSalesTeamMembers } from '../utils/salesTeam';
 const InvoiceModal = lazy(() => import('./InvoiceModal'));
 import ProductPicker from './ProductPicker';
@@ -59,8 +60,8 @@ export default function LeadDetails({ leadId, onBack, onEdit }) {
   const balance = totalInvoiceValue - totalPaid;
   const payPercent = totalInvoiceValue > 0 ? Math.min((totalPaid / totalInvoiceValue) * 100, 100).toFixed(0) : 0;
 
-  const reorder = () => {
-    if (!window.confirm(`Create a new enquiry for ${lead.customerName}?`)) return;
+  const reorder = async () => {
+    if (!(await appConfirm({ title: 'New Enquiry / Reorder', message: `Create a new enquiry for ${lead.customerName}?`, confirmLabel: 'Create Enquiry' }))) return;
     const rest = { ...lead };
     delete rest.id;
     delete rest.history;

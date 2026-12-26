@@ -9,6 +9,7 @@ import { isValidAppsScriptUrl } from '../utils/security';
 import { downloadBlobFile, exportExecutiveExcel } from '../utils/exportReports';
 import { getLocalYmd } from '../utils/dataConfig';
 import { getSalesTeamMembers } from '../utils/salesTeam';
+import { appConfirm } from '../utils/dialogBus';
 
 export default function Settings() {
   const { companySettings, saveSettings, setCurrentSection, gsUrl, saveGsUrl, gsApiSecret, saveGsApiSecret, autoSyncEnabled, lastGsBackup, toggleAutoSync, testConnection, pushToSheets, clearLocalCache, isSyncing, showBanner, leads, customers, customerNotes, invoiceHistory, products, importCompleteData, messageTemplates, gmailSyncing, lastGmailSync, syncGmailLeadsNow } = useApp();
@@ -230,7 +231,7 @@ export default function Settings() {
     }
   };
 
-  const handleImportBackup = (e) => {
+  const handleImportBackup = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
     if (file.size > 10 * 1024 * 1024) {
@@ -238,7 +239,13 @@ export default function Settings() {
       e.target.value = '';
       return;
     }
-    if (!window.confirm('WARNING: Restoring a complete backup will overwrite all current leads, catalog products, invoices, and settings. Are you sure you want to proceed?')) {
+    const confirmed = await appConfirm({
+      title: 'Restore Complete Backup',
+      message: 'WARNING: Restoring a complete backup will overwrite all current leads, catalog products, invoices, and settings. Are you sure you want to proceed?',
+      confirmLabel: 'Restore Backup',
+      tone: 'danger',
+    });
+    if (!confirmed) {
       e.target.value = '';
       return;
     }
@@ -703,7 +710,7 @@ export default function Settings() {
                   onClick={e => {
                     // Prevent navigation if clicked directly
                     e.preventDefault();
-                    alert("Drag this button to your Browser's Bookmarks bar instead of clicking it! Alternatively, use the Copy Code button.");
+                    showBanner("Drag this button to your Browser's Bookmarks bar instead of clicking it, or use the Copy Code button.", 'info');
                   }}
                   style={{
                     cursor: 'grab',

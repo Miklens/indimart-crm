@@ -500,7 +500,9 @@ export default function Invoices() {
         <button
           type="button"
           className={`tab-btn ${payFilter === 'Pending' && deliveryFilter === 'all' && settlementFilter === 'all' ? 'active' : ''}`}
-          style={payFilter !== 'Pending' ? { color: '#ef4444' } : undefined}
+          style={payFilter === 'Pending' && deliveryFilter === 'all' && settlementFilter === 'all'
+            ? { background: '#ef4444', borderColor: '#ef4444', color: '#fff' }
+            : { color: '#ef4444' }}
           onClick={() => { setPayFilter(payFilter === 'Pending' ? 'all' : 'Pending'); setDeliveryFilter('all'); setSettlementFilter('all'); setVisibleCount(50); }}
         >
           Unpaid <span style={{ marginLeft: 5, fontSize: '0.68rem', opacity: 0.85 }}>({payCounts.Pending})</span>
@@ -508,7 +510,9 @@ export default function Invoices() {
         <button
           type="button"
           className={`tab-btn ${settlementFilter === 'needs_settlement' ? 'active' : ''}`}
-          style={settlementFilter !== 'needs_settlement' ? { color: '#f59e0b' } : undefined}
+          style={settlementFilter === 'needs_settlement'
+            ? { background: '#f59e0b', borderColor: '#f59e0b', color: '#0b1424' }
+            : { color: '#f59e0b' }}
           onClick={() => { setSettlementFilter(settlementFilter === 'needs_settlement' ? 'all' : 'needs_settlement'); setPayFilter('all'); setDeliveryFilter('all'); setVisibleCount(50); }}
         >
           Needs Settlement <span style={{ marginLeft: 5, fontSize: '0.68rem', opacity: 0.85 }}>({settlementCounts.needs_settlement})</span>
@@ -524,7 +528,9 @@ export default function Invoices() {
         <button
           type="button"
           className={`tab-btn ${deliveryFilter === 'Pending' ? 'active' : ''}`}
-          style={deliveryFilter !== 'Pending' ? { color: '#38bdf8' } : undefined}
+          style={deliveryFilter === 'Pending'
+            ? { background: '#38bdf8', borderColor: '#38bdf8', color: '#0b1424' }
+            : { color: '#38bdf8' }}
           onClick={() => { setDeliveryFilter(deliveryFilter === 'Pending' ? 'all' : 'Pending'); setPayFilter('all'); setSettlementFilter('all'); setVisibleCount(50); }}
           title="Paid / Partial orders waiting for dispatch"
         >
@@ -544,7 +550,7 @@ export default function Invoices() {
           style={{ width: 'auto', minWidth: 125, flex: '1 1 125px', maxWidth: '100%' }}
           title="Filter by Payment Status"
         >
-          <option value="all">All Payments ({payCounts.all})</option>
+          <option value="all">All Payments</option>
           <option value="Pending">Pending ({payCounts.Pending})</option>
           <option value="Partial">Partial ({payCounts.Partial})</option>
           <option value="Paid">Paid ({payCounts.Paid})</option>
@@ -555,7 +561,7 @@ export default function Invoices() {
           style={{ width: 'auto', minWidth: 135, flex: '1 1 135px', maxWidth: '100%' }}
           title="Filter by Delivery Status"
         >
-          <option value="all">All Deliveries ({deliveryCounts.all})</option>
+          <option value="all">All Deliveries</option>
           <option value="Pending">Ready to Dispatch ({deliveryCounts.Pending})</option>
           <option value="Material Dispatched">In Transit ({deliveryCounts['Material Dispatched']})</option>
           <option value="Material Reached">Delivered ({deliveryCounts['Material Reached']})</option>

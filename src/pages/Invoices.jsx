@@ -229,18 +229,45 @@ export default function Invoices() {
   };
 
   const filteredSummary = useMemo(() => {
-    let billed = 0;
+    let confirmedBilled = 0;
+    let confirmedCount = 0;
+    let confirmedDue = 0;
+    let openQuotesTotal = 0;
+    let quoteCount = 0;
     let received = 0;
+    let settledToCompany = 0;
+
     filtered.forEach(inv => {
       const lat = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
-      billed += parseFloat(lat?.totalAmount) || 0;
-      received += parseFloat(lat?.receivedAmount) || 0;
+      const tot = parseFloat(lat?.totalAmount) || 0;
+      const rec = parseFloat(lat?.receivedAmount) || 0;
+      const ps = lat?.paymentStatus || 'Pending';
+      const isConfirmed = ps === 'Paid' || ps === 'Partial' || rec > 0;
+      const cf = summarizeInvoiceCashflow(inv);
+
+      received += rec;
+      settledToCompany += cf.settledToCompany || 0;
+
+      if (isConfirmed) {
+        confirmedCount++;
+        confirmedBilled += tot;
+        confirmedDue += cf.customerBalanceDue ?? Math.max(0, tot - rec);
+      } else {
+        quoteCount++;
+        openQuotesTotal += tot;
+      }
     });
+
     return {
       count: filtered.length,
-      billed: Math.round(billed),
+      confirmedCount,
+      quoteCount,
+      confirmedBilled: Math.round(confirmedBilled),
+      openQuotesTotal: Math.round(openQuotesTotal),
       received: Math.round(received),
-      due: Math.max(0, Math.round(billed - received)),
+      settledToCompany: Math.round(settledToCompany),
+      unsettledCollected: Math.max(0, Math.round(received - settledToCompany)),
+      confirmedDue: Math.max(0, Math.round(confirmedDue)),
     };
   }, [filtered]);
 
@@ -306,22 +333,34 @@ export default function Invoices() {
       </div>
 
       {/* Filtered Totals Summary Strip */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(130px, 100%), 1fr))', gap: '0.6rem', marginBottom: '0.9rem' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(155px, 100%), 1fr))', gap: '0.6rem', marginBottom: '0.9rem' }}>
         <div className="glass-card" style={{ padding: '0.6rem 0.8rem', borderLeft: '3px solid #38bdf8' }}>
           <div style={{ fontSize: '0.62rem', color: 'var(--text-dim)', fontWeight: 700, textTransform: 'uppercase' }}>Showing</div>
           <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#38bdf8' }}>{filteredSummary.count} invoice{filteredSummary.count !== 1 ? 's' : ''}</div>
+          <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)', marginTop: 2 }}>
+            {filteredSummary.confirmedCount} Confirmed · {filteredSummary.quoteCount} Unpaid Quotes
+          </div>
         </div>
         <div className="glass-card" style={{ padding: '0.6rem 0.8rem', borderLeft: '3px solid var(--primary)' }}>
-          <div style={{ fontSize: '0.62rem', color: 'var(--text-dim)', fontWeight: 700, textTransform: 'uppercase' }}>Total Billed</div>
-          <div style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--text-main)' }}>₹{filteredSummary.billed.toLocaleString('en-IN')}</div>
+          <div style={{ fontSize: '0.62rem', color: 'var(--text-dim)', fontWeight: 700, textTransform: 'uppercase' }}>Confirmed Sales</div>
+          <div style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--text-main)' }}>₹{filteredSummary.confirmedBilled.toLocaleString('en-IN')}</div>
+          <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)', marginTop: 2 }}>
+            {filteredSummary.openQuotesTotal > 0 ? `Open Quotes: ₹${filteredSummary.openQuotesTotal.toLocaleString('en-IN')}` : 'No unpaid quotes in view'}
+          </div>
         </div>
         <div className="glass-card" style={{ padding: '0.6rem 0.8rem', borderLeft: '3px solid #10b981' }}>
           <div style={{ fontSize: '0.62rem', color: 'var(--text-dim)', fontWeight: 700, textTransform: 'uppercase' }}>Collected</div>
           <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#10b981' }}>₹{filteredSummary.received.toLocaleString('en-IN')}</div>
+          <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)', marginTop: 2 }}>
+            In Co.: ₹{filteredSummary.settledToCompany.toLocaleString('en-IN')} · To Settle: ₹{filteredSummary.unsettledCollected.toLocaleString('en-IN')}
+          </div>
         </div>
-        <div className="glass-card" style={{ padding: '0.6rem 0.8rem', borderLeft: `3px solid ${filteredSummary.due > 0 ? '#ef4444' : '#10b981'}` }}>
-          <div style={{ fontSize: '0.62rem', color: 'var(--text-dim)', fontWeight: 700, textTransform: 'uppercase' }}>Balance Due</div>
-          <div style={{ fontSize: '1.05rem', fontWeight: 800, color: filteredSummary.due > 0 ? '#ef4444' : '#10b981' }}>₹{filteredSummary.due.toLocaleString('en-IN')}</div>
+        <div className="glass-card" style={{ padding: '0.6rem 0.8rem', borderLeft: `3px solid ${filteredSummary.confirmedDue > 0 ? '#ef4444' : '#10b981'}` }}>
+          <div style={{ fontSize: '0.62rem', color: 'var(--text-dim)', fontWeight: 700, textTransform: 'uppercase' }}>Order Balance Due</div>
+          <div style={{ fontSize: '1.05rem', fontWeight: 800, color: filteredSummary.confirmedDue > 0 ? '#ef4444' : '#10b981' }}>₹{filteredSummary.confirmedDue.toLocaleString('en-IN')}</div>
+          <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)', marginTop: 2 }}>
+            {filteredSummary.confirmedDue > 0 ? 'Pending on partial orders' : 'All confirmed orders paid'}
+          </div>
         </div>
       </div>
 

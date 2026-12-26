@@ -24,6 +24,7 @@ import {
 } from '../utils/salesTeam';
 import { computeProductDemandAnalytics } from '../utils/productDemand';
 import { exportElementToPdf } from '../utils/exportReports';
+import MonthlySalesRepBreakdown from '../components/MonthlySalesRepBreakdown';
 
 Chart.register(
   LineController, LineElement, PointElement,
@@ -1079,6 +1080,20 @@ export default function Dashboard() {
                 );
               })}
           </div>
+        </div>
+
+        {/* Row 4: Month-by-Month Sales & Who Sold How Much (12 cols) */}
+        <div style={{ gridColumn: '1 / -1' }}>
+          <MonthlySalesRepBreakdown
+            compact
+            invoiceHistory={invoiceHistory}
+            teamMembers={teamMembers}
+            commissionBasis={commissionBasis}
+            commissionEnabled={commissionEnabled}
+            yearFilter={periodFilter.startsWith('year:') ? periodFilter.slice(5) : undefined}
+            onSelectRep={() => setCurrentSection('commissions')}
+            onSelectMonth={() => setCurrentSection('commissions')}
+          />
         </div>
       </div>
       </div>

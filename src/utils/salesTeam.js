@@ -267,6 +267,263 @@ export function computeYearBreakdown({
     });
 }
 
+const SHORT_MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function formatYmLabel(ym) {
+  if (!ym || ym === 'Unknown') return 'Undated';
+  const [y, m] = ym.split('-');
+  const idx = parseInt(m, 10) - 1;
+  if (idx >= 0 && idx < 12 && y) return `${SHORT_MONTH_NAMES[idx]} ${y}`;
+  return ym;
+}
+
+/**
+ * Compute month-by-month sales totals AND per-salesperson attribution ("which month how much sales, who sold how much").
+ * Multi-rep invoices are split equally (1/N) across assigned reps while month totals count each invoice once.
+ */
+export function computeMonthlyBreakdown({
+  invoiceHistory = [],
+  teamMembers = [],
+  commissionBasis = 'collected',
+  commissionEnabled = true,
+  selectedRep = 'all',
+  yearFilter = 'all',
+} = {}) {
+  const members = Array.isArray(teamMembers) && teamMembers.length > 0 ? teamMembers : DEFAULT_SALES_TEAM;
+  const memberByLower = new Map(members.map(m => [m.name.toLowerCase(), m]));
+  const selectedRepKey = String(selectedRep || 'all').trim();
+  const selectedRepLower = selectedRepKey.toLowerCase();
+  const isSpecificRep = selectedRepLower !== 'all' && selectedRepKey !== '__unassigned__';
+  const yearTarget = yearFilter && yearFilter !== 'all' ? String(yearFilter).trim() : 'all';
+
+  const byMonth = new Map();
+  const repTotalsMap = new Map();
+
+  const ensureRepSummary = (repKey, name, color, isUnassigned = false) => {
+    if (!repTotalsMap.has(repKey)) {
+      repTotalsMap.set(repKey, {
+        key: repKey,
+        name,
+        color,
+        isUnassigned,
+        confirmedOrders: 0,
+        openQuotes: 0,
+        confirmedBilled: 0,
+        collectedRevenue: 0,
+        earnedCommission: 0,
+      });
+    }
+    return repTotalsMap.get(repKey);
+  };
+
+  (Array.isArray(invoiceHistory) ? invoiceHistory : []).forEach(inv => {
+    if (!inv) return;
+    const reps = getInvoiceSalesPersons(inv);
+    if (selectedRepKey === '__unassigned__' && reps.length > 0) return;
+    if (isSpecificRep && !reps.some(r => r.toLowerCase() === selectedRepLower)) return;
+
+    const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
+    const ymd = parseInvoiceYmd(latest?.invoiceDate || inv.invoiceDate, inv.createdAt);
+    const ym = ymd && /^\d{4}-\d{2}/.test(ymd) ? ymd.slice(0, 7) : 'Unknown';
+    const year = ym !== 'Unknown' ? ym.slice(0, 4) : 'Unknown';
+    if (yearTarget !== 'all' && year !== yearTarget) return;
+
+    if (!byMonth.has(ym)) {
+      byMonth.set(ym, {
+        ym,
+        label: formatYmLabel(ym),
+        year,
+        month: ym !== 'Unknown' ? ym.slice(5, 7) : '',
+        confirmedOrders: 0,
+        openQuotes: 0,
+        confirmedBilled: 0,
+        collectedRevenue: 0,
+        pendingDue: 0,
+        proformaTotal: 0,
+        earnedCommission: 0,
+        repBuckets: new Map(),
+      });
+    }
+
+    const row = byMonth.get(ym);
+    const confirmed = isConfirmedOrderInvoice(inv);
+    const totalAmt = parseFloat(latest?.totalAmount) || 0;
+    const receivedAmt = parseFloat(latest?.receivedAmount) || 0;
+    const dueAmt = confirmed ? Math.max(0, totalAmt - receivedAmt) : 0;
+    const base = commissionBasis === 'billed' ? totalAmt : receivedAmt;
+
+    const addRepSlice = (repKey, repName, color, isUnassigned, shareFactor, pct) => {
+      if (!row.repBuckets.has(repKey)) {
+        row.repBuckets.set(repKey, {
+          key: repKey,
+          name: repName,
+          color,
+          isUnassigned,
+          confirmedOrders: 0,
+          openQuotes: 0,
+          confirmedBilled: 0,
+          collectedRevenue: 0,
+          pendingDue: 0,
+          proformaTotal: 0,
+          earnedCommission: 0,
+        });
+      }
+      const rb = row.repBuckets.get(repKey);
+      const summary = ensureRepSummary(repKey, repName, color, isUnassigned);
+      if (confirmed) {
+        const billedShare = totalAmt * shareFactor;
+        const collectedShare = receivedAmt * shareFactor;
+        const dueShare = dueAmt * shareFactor;
+        const commShare = commissionEnabled && !isUnassigned
+          ? Math.round((((base * shareFactor) * (pct || 0)) / 100) * 100) / 100
+          : 0;
+
+        rb.confirmedOrders += shareFactor;
+        rb.confirmedBilled += billedShare;
+        rb.collectedRevenue += collectedShare;
+        rb.pendingDue += dueShare;
+        rb.earnedCommission += commShare;
+
+        summary.confirmedOrders += shareFactor;
+        summary.confirmedBilled += billedShare;
+        summary.collectedRevenue += collectedShare;
+        summary.earnedCommission += commShare;
+      } else {
+        const quoteShare = totalAmt * shareFactor;
+        rb.openQuotes += shareFactor;
+        rb.proformaTotal += quoteShare;
+        summary.openQuotes += shareFactor;
+      }
+    };
+
+    if (reps.length === 0) {
+      addRepSlice('__unassigned__', 'Unassigned', '#94a3b8', true, 1, 0);
+      if (confirmed) {
+        row.confirmedOrders += 1;
+        row.confirmedBilled += totalAmt;
+        row.collectedRevenue += receivedAmt;
+        row.pendingDue += dueAmt;
+      } else {
+        row.openQuotes += 1;
+        row.proformaTotal += totalAmt;
+      }
+      return;
+    }
+
+    const shareCount = reps.length;
+    const shareFactor = 1 / shareCount;
+    const activeRepsForRow = isSpecificRep
+      ? reps.filter(r => r.toLowerCase() === selectedRepLower)
+      : reps;
+
+    activeRepsForRow.forEach((repName, idx) => {
+      const lower = repName.toLowerCase();
+      const member = memberByLower.get(lower);
+      const color = member?.color || SALES_TEAM_COLORS[idx % SALES_TEAM_COLORS.length];
+      const pct = member?.commissionPct || 0;
+      addRepSlice(lower, member?.name || repName, color, false, shareFactor, pct);
+      if (confirmed && commissionEnabled) {
+        row.earnedCommission += Math.round((((base * shareFactor) * pct) / 100) * 100) / 100;
+      }
+    });
+
+    const rowFactor = isSpecificRep ? activeRepsForRow.length * shareFactor : 1;
+    if (confirmed) {
+      row.confirmedOrders += rowFactor;
+      row.confirmedBilled += totalAmt * rowFactor;
+      row.collectedRevenue += receivedAmt * rowFactor;
+      row.pendingDue += dueAmt * rowFactor;
+    } else {
+      row.openQuotes += rowFactor;
+      row.proformaTotal += totalAmt * rowFactor;
+    }
+  });
+
+  const round2 = v => Math.round((v || 0) * 100) / 100;
+  const round1 = v => Math.round((v || 0) * 10) / 10;
+
+  const totals = {
+    confirmedOrders: 0,
+    openQuotes: 0,
+    confirmedBilled: 0,
+    collectedRevenue: 0,
+    pendingDue: 0,
+    proformaTotal: 0,
+    earnedCommission: 0,
+  };
+
+  const months = Array.from(byMonth.values())
+    .sort((a, b) => {
+      if (a.ym === 'Unknown') return 1;
+      if (b.ym === 'Unknown') return -1;
+      return b.ym.localeCompare(a.ym);
+    })
+    .map(m => {
+      const byRep = Array.from(m.repBuckets.values())
+        .map(r => ({
+          ...r,
+          confirmedOrders: round1(r.confirmedOrders),
+          openQuotes: round1(r.openQuotes),
+          confirmedBilled: round2(r.confirmedBilled),
+          collectedRevenue: round2(r.collectedRevenue),
+          pendingDue: round2(r.pendingDue),
+          proformaTotal: round2(r.proformaTotal),
+          earnedCommission: round2(r.earnedCommission),
+        }))
+        .sort((a, b) => {
+          if (a.isUnassigned !== b.isUnassigned) return a.isUnassigned ? 1 : -1;
+          return (b.confirmedBilled - a.confirmedBilled) || (b.collectedRevenue - a.collectedRevenue) || (b.openQuotes - a.openQuotes);
+        });
+
+      const out = {
+        ym: m.ym,
+        label: m.label,
+        year: m.year,
+        month: m.month,
+        confirmedOrders: round1(m.confirmedOrders),
+        openQuotes: round1(m.openQuotes),
+        confirmedBilled: round2(m.confirmedBilled),
+        collectedRevenue: round2(m.collectedRevenue),
+        pendingDue: round2(m.pendingDue),
+        proformaTotal: round2(m.proformaTotal),
+        earnedCommission: round2(m.earnedCommission),
+        byRep,
+      };
+      totals.confirmedOrders += out.confirmedOrders;
+      totals.openQuotes += out.openQuotes;
+      totals.confirmedBilled += out.confirmedBilled;
+      totals.collectedRevenue += out.collectedRevenue;
+      totals.pendingDue += out.pendingDue;
+      totals.proformaTotal += out.proformaTotal;
+      totals.earnedCommission += out.earnedCommission;
+      return out;
+    });
+
+  totals.confirmedOrders = round1(totals.confirmedOrders);
+  totals.openQuotes = round1(totals.openQuotes);
+  totals.confirmedBilled = round2(totals.confirmedBilled);
+  totals.collectedRevenue = round2(totals.collectedRevenue);
+  totals.pendingDue = round2(totals.pendingDue);
+  totals.proformaTotal = round2(totals.proformaTotal);
+  totals.earnedCommission = round2(totals.earnedCommission);
+
+  const activeReps = Array.from(repTotalsMap.values())
+    .map(r => ({
+      ...r,
+      confirmedOrders: round1(r.confirmedOrders),
+      openQuotes: round1(r.openQuotes),
+      confirmedBilled: round2(r.confirmedBilled),
+      collectedRevenue: round2(r.collectedRevenue),
+      earnedCommission: round2(r.earnedCommission),
+    }))
+    .sort((a, b) => {
+      if (a.isUnassigned !== b.isUnassigned) return a.isUnassigned ? 1 : -1;
+      return (b.confirmedBilled - a.confirmedBilled) || (b.collectedRevenue - a.collectedRevenue);
+    });
+
+  return { months, activeReps, totals };
+}
+
 function getInvNumVal(inv) {
   const m = String(inv?.invoiceNumber || '').match(/(\d+)$/);
   return m ? parseInt(m[1], 10) : 0;

@@ -11,6 +11,7 @@ import {
   parseInvoiceYmd,
   getAvailableInvoiceYears,
   computeYearBreakdown,
+  computeMonthlyBreakdown,
   computeSalespersonAnalytics,
 } from '../salesTeam';
 
@@ -298,5 +299,57 @@ describe('multi-rep attribution & equal sale splitting', () => {
     expect(rahulYears[0].confirmedOrders).toBe(0.5);
     expect(rahulYears[0].confirmedBilled).toBe(5000);
     expect(rahulYears[0].earnedCommission).toBe(100);
+  });
+
+  it('computes month-by-month sales and per-rep split via computeMonthlyBreakdown', () => {
+    const monthlyInvoices = [
+      ...sharedInvoices,
+      {
+        invoiceNumber: 'IN203',
+        customerName: 'Buyer May',
+        customerContact: '9876543222',
+        versions: [{
+          invoiceDate: '18-05-2026',
+          salesPerson: 'Rahul',
+          totalAmount: 6000,
+          receivedAmount: 6000,
+          paymentStatus: 'Paid',
+        }],
+      },
+    ];
+
+    const all = computeMonthlyBreakdown({
+      invoiceHistory: monthlyInvoices,
+      teamMembers: team,
+      commissionBasis: 'collected',
+      commissionEnabled: true,
+    });
+
+    expect(all.months.map(m => m.ym)).toEqual(['2026-06', '2026-05']);
+    const june = all.months[0];
+    expect(june.label).toBe('Jun 2026');
+    expect(june.confirmedOrders).toBe(2);
+    expect(june.confirmedBilled).toBe(14000);
+    expect(june.collectedRevenue).toBe(11000);
+    expect(june.earnedCommission).toBe(280);
+
+    const junePavan = june.byRep.find(r => r.name === 'Pavan');
+    const juneRahul = june.byRep.find(r => r.name === 'Rahul');
+    expect(junePavan.confirmedOrders).toBe(1.5);
+    expect(junePavan.confirmedBilled).toBe(9000);
+    expect(juneRahul.confirmedOrders).toBe(0.5);
+    expect(juneRahul.confirmedBilled).toBe(5000);
+
+    const rahulOnly = computeMonthlyBreakdown({
+      invoiceHistory: monthlyInvoices,
+      teamMembers: team,
+      commissionBasis: 'collected',
+      commissionEnabled: true,
+      selectedRep: 'Rahul',
+      yearFilter: '2026',
+    });
+    expect(rahulOnly.months.map(m => m.ym)).toEqual(['2026-06', '2026-05']);
+    expect(rahulOnly.totals.confirmedBilled).toBe(11000); // 5000 (Jun split) + 6000 (May sole)
+    expect(rahulOnly.totals.confirmedOrders).toBe(1.5);
   });
 });

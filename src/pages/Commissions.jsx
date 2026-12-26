@@ -19,6 +19,7 @@ import {
 import { sanitizeSpreadsheetCell } from '../utils/security';
 import { downloadBlobFile, shareOrDownloadBlobFile } from '../utils/exportReports';
 import SalesPersonSelector from '../components/SalesPersonSelector';
+import MonthlySalesRepBreakdown from '../components/MonthlySalesRepBreakdown';
 
 function getMonthBounds(offsetMonths = 0) {
   const now = new Date();
@@ -880,6 +881,43 @@ export default function Commissions() {
             );
           })}
         </div>
+
+        {/* Month-by-Month Sales & Who Sold How Much */}
+        <MonthlySalesRepBreakdown
+          invoiceHistory={invoiceHistory}
+          teamMembers={teamMembers}
+          commissionBasis={commissionBasis}
+          commissionEnabled={commissionEnabled}
+          yearFilter={yearFilter}
+          onYearChange={yr => {
+            setYearFilter(yr);
+            setPeriod(yr === 'all' ? 'all' : 'year');
+            setVisibleCount(60);
+          }}
+          selectedRep={selectedRep}
+          onSelectRep={rep => {
+            setSelectedRep(rep);
+            setVisibleCount(60);
+          }}
+          activeMonthYm={period === 'custom' && customFrom?.length === 10 && customTo?.length === 10 && customFrom.slice(0, 7) === customTo.slice(0, 7) ? customFrom.slice(0, 7) : ''}
+          onSelectMonth={ym => {
+            const curYm = period === 'custom' && customFrom?.length === 10 && customTo?.length === 10 && customFrom.slice(0, 7) === customTo.slice(0, 7) ? customFrom.slice(0, 7) : '';
+            if (curYm === ym) {
+              setYearFilter('all');
+              setPeriod('all');
+              setCustomFrom('');
+              setCustomTo('');
+            } else {
+              const [y, m] = ym.split('-').map(Number);
+              const lastDay = new Date(y, m, 0).getDate();
+              setYearFilter('all');
+              setPeriod('custom');
+              setCustomFrom(`${ym}-01`);
+              setCustomTo(`${ym}-${String(lastDay).padStart(2, '0')}`);
+            }
+            setVisibleCount(60);
+          }}
+        />
 
         {/* Unassigned Warning & 1-click helper */}
         {totals.unassignedTotalCount > 0 && (

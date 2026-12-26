@@ -39,6 +39,7 @@ export default function Invoices() {
   const [cashflowInvoiceNo, setCashflowInvoiceNo] = useState(null);
   const [showSettlementPanel, setShowSettlementPanel] = useState(false);
   const [heldByFilter, setHeldByFilter] = useState('all');
+  const [settlementFilter, setSettlementFilter] = useState('all'); // 'all' | 'needs_settlement' | 'settled'
 
   const activeViewInvoice = useMemo(() => {
     if (viewInvoice) return viewInvoice;
@@ -113,6 +114,20 @@ export default function Invoices() {
     [invoiceHistory]
   );
 
+  const settlementCounts = useMemo(() => invoiceHistory.reduce((acc, inv) => {
+    const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
+    const received = parseFloat(latest?.receivedAmount) || 0;
+    const cf = summarizeInvoiceCashflow(inv);
+    acc.all++;
+    if (received <= 0 && !cf.hasEntries) return acc;
+    if (cf.totalHeldByReps > 0 || !cf.hasEntries || cf.settledToCompany <= 0) {
+      acc.needs_settlement++;
+    } else {
+      acc.settled++;
+    }
+    return acc;
+  }, { all: 0, needs_settlement: 0, settled: 0 }), [invoiceHistory]);
+
   const filtered = useMemo(() => invoiceHistory
     .filter(inv => {
       const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
@@ -122,9 +137,16 @@ export default function Invoices() {
       if (deliveryFilter !== 'all' && ds !== deliveryFilter) return false;
       const sp = getInvoiceSalesPerson(inv);
       if (salesPersonFilter !== 'all' && !hasSalesPerson(sp, salesPersonFilter)) return false;
-      if (heldByFilter !== 'all') {
+      if (heldByFilter !== 'all' || settlementFilter !== 'all') {
         const cfSum = summarizeInvoiceCashflow(inv);
-        if (!(cfSum.holderBalances[heldByFilter] > 0)) return false;
+        const rec = parseFloat(latest.receivedAmount) || 0;
+        if (heldByFilter !== 'all' && !(cfSum.holderBalances[heldByFilter] > 0)) return false;
+        if (settlementFilter === 'needs_settlement') {
+          if (rec <= 0 && !cfSum.hasEntries) return false;
+          if (cfSum.hasEntries && cfSum.totalHeldByReps === 0 && cfSum.settledToCompany > 0) return false;
+        } else if (settlementFilter === 'settled') {
+          if (!(cfSum.hasEntries && cfSum.totalHeldByReps === 0 && cfSum.settledToCompany > 0)) return false;
+        }
       }
       if (!search) return true;
       const s = search.toLowerCase();
@@ -140,7 +162,7 @@ export default function Invoices() {
       const nd = getInvNum(b) - getInvNum(a);
       if (nd !== 0) return nd;
       return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
-    }), [invoiceHistory, payFilter, deliveryFilter, salesPersonFilter, heldByFilter, search, productResolver]);
+    }), [invoiceHistory, payFilter, deliveryFilter, salesPersonFilter, heldByFilter, settlementFilter, search, productResolver]);
 
   const handlePaymentStatus = (invNo, val) => {
     const inv = invoiceHistory.find(i => i.invoiceNumber === invNo);
@@ -265,7 +287,7 @@ export default function Invoices() {
               </span>
             )}
           </button>
-          <button className="btn btn-secondary" onClick={() => { setSearch(''); setPayFilter('all'); setDeliveryFilter('all'); setSalesPersonFilter('all'); setHeldByFilter('all'); setVisibleCount(50); }}><RefreshCw size={14} /> Refresh</button>
+          <button className="btn btn-secondary" onClick={() => { setSearch(''); setPayFilter('all'); setDeliveryFilter('all'); setSalesPersonFilter('all'); setHeldByFilter('all'); setSettlementFilter('all'); setVisibleCount(50); }}><RefreshCw size={14} /> Refresh</button>
           <button className="btn btn-secondary" onClick={exportCSV}><Download size={14} /> Export CSV</button>
           <button className="btn btn-primary" onClick={() => setNewInvoiceOpen(true)}><Plus size={14} /> New Invoice</button>
         </div>
@@ -402,7 +424,7 @@ export default function Invoices() {
         ))}
       </div>
 
-      <div className="tabs" style={{ marginBottom: '0.85rem' }}>
+      <div className="tabs" style={{ marginBottom: '0.6rem' }}>
         {[
           { id: 'all', label: 'All Deliveries' },
           { id: 'Pending', label: 'Pending Dispatch' },
@@ -426,6 +448,37 @@ export default function Invoices() {
                 fontWeight: 800,
               }}>
                 {deliveryCounts[t.id]}
+              </span>
+            )}
+          </button>
+        ))}
+      </div>
+
+      {/* Top-Bar Settlement Filter Toggle (Settled vs Needs Settlement) */}
+      <div className="tabs" style={{ marginBottom: '0.85rem' }}>
+        {[
+          { id: 'all', label: 'All Settlement', color: 'var(--primary)', bg: 'var(--primary-light)' },
+          { id: 'needs_settlement', label: 'Needs Settlement', color: '#f59e0b', bg: 'rgba(245,158,11,0.16)' },
+          { id: 'settled', label: 'Settled ✓', color: '#10b981', bg: 'rgba(16,185,129,0.16)' },
+        ].map(t => (
+          <button
+            key={t.id}
+            className={`tab-btn ${settlementFilter === t.id ? 'active' : ''}`}
+            onClick={() => { setSettlementFilter(t.id); setVisibleCount(50); }}
+            style={settlementFilter !== t.id && t.id !== 'all' ? { color: t.color } : undefined}
+          >
+            {t.label}
+            {settlementCounts[t.id] > 0 && (
+              <span style={{
+                marginLeft: 6,
+                background: settlementFilter === t.id ? 'rgba(255,255,255,0.25)' : t.bg,
+                color: settlementFilter === t.id ? '#fff' : t.color,
+                borderRadius: 999,
+                padding: '1px 6px',
+                fontSize: '0.68rem',
+                fontWeight: 800,
+              }}>
+                {settlementCounts[t.id]}
               </span>
             )}
           </button>

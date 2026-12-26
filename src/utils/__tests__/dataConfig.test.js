@@ -93,7 +93,7 @@ describe('flattenInvoices & numberToWords', () => {
   });
 
   it('converts amounts to Indian numbering words', () => {
-    expect(numberToWords(125430)).toBe('one lakh twenty five thousand four hundred and thirty');
+    expect(numberToWords(125430)).toBe('One lakh twenty five thousand four hundred and thirty');
   });
 });
 

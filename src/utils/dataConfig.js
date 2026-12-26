@@ -217,7 +217,8 @@ export function numberToWords(num) {
   str += Number(p[3]) ? seg(p[3]) + 'thousand ' : '';
   str += Number(p[4]) ? a[Number(p[4])] + 'hundred ' : '';
   str += Number(p[5]) ? ((str !== '') ? 'and ' : '') + seg(p[5]) : '';
-  return str.replace(/\s+/g, ' ').trim();
+  const cleaned = str.replace(/\s+/g, ' ').trim();
+  return cleaned ? cleaned.charAt(0).toUpperCase() + cleaned.slice(1) : '';
 }
 
 export function flattenInvoices(invoiceHistory) {

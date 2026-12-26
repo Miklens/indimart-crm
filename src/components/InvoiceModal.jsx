@@ -967,7 +967,7 @@ export default function InvoiceModal(props) {
                       ✕
                     </button>
                   </td>
-                  <td contentEditable suppressContentEditableWarning onBlur={onCE('hsn')} style={{ ...tdStyle, textDecoration: 'underline' }}>
+                  <td contentEditable suppressContentEditableWarning onBlur={onCE('hsn')} style={{ ...tdStyle }}>
                     <span style={ceStyle}>{item.hsn || '-'}</span>
                   </td>
                   <td contentEditable suppressContentEditableWarning onBlur={onCE('name')} style={{ ...tdStyle, textAlign: 'left' }}>

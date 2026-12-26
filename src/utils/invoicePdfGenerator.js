@@ -380,13 +380,10 @@ export async function generateProformaInvoicePdfBlob(data) {
       doc.setFont('helvetica', 'normal');
       doc.text(String(globalIdx + 1), colXs[0] + cols[0].w / 2, rowTextY, { align: 'center' });
 
-      // Underlined HSN Code
+      // HSN Code
       const hsnStr = cleanText(item.hsn, '-');
       const hsnX = colXs[1] + cols[1].w / 2;
       doc.text(hsnStr, hsnX, rowTextY, { align: 'center' });
-      const hsnW = doc.getTextWidth(hsnStr);
-      doc.setLineWidth(0.2);
-      doc.line(hsnX - hsnW / 2, rowTextY + 0.6, hsnX + hsnW / 2, rowTextY + 0.6);
 
       // Description
       descLines.forEach((ln, li) => {

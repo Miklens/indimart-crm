@@ -229,13 +229,17 @@ export default function InvoiceModal(props) {
       return next;
     }));
   };
+  const nextRowUid = () => `r_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   const addItem = () => {
     setIsDirty(true);
-    setRawItems(prev => [...prev, { name: '', qty: 1, price: 0, gst: '5', hsn: '', unit: 'Ltr' }]);
+    setRawItems(prev => [...prev, { _uid: nextRowUid(), name: '', qty: 1, price: 0, gst: '5', hsn: '', unit: 'Ltr' }]);
   };
   const removeItem = (idx) => {
     setIsDirty(true);
-    setRawItems(prev => (prev.length > 1 ? prev.filter((_, i) => i !== idx) : prev));
+    setRawItems(prev => {
+      if (prev.length > 1) return prev.filter((_, i) => i !== idx);
+      return [{ _uid: nextRowUid(), name: '', qty: 1, price: 0, gst: '5', hsn: '', unit: 'Ltr' }];
+    });
   };
 
   const [freight, setFreight] = useState(() => activeVersion?.otherCharges ?? latest?.otherCharges ?? 0);
@@ -939,12 +943,29 @@ export default function InvoiceModal(props) {
               };
               const ceStyle = { outline: 'none', display: 'block', width: '100%' };
               return (
-                <tr key={i} style={{ height: 18 }}>
-                  <td style={{ ...tdStyle, textAlign: 'center' }}>
+                <tr key={item._uid || `row_${globalIdx}`} style={{ height: 18 }}>
+                  <td style={{ ...tdStyle, textAlign: 'center', whiteSpace: 'nowrap' }}>
                     {globalIdx + 1}
-                    {editMode && rawItems.length > 1 && (
-                      <span onClick={() => removeItem(globalIdx)} style={{ color: '#ef4444', cursor: 'pointer', marginLeft: 3, fontSize: '9pt' }}>✕</span>
-                    )}
+                    <button
+                      type="button"
+                      className="no-print"
+                      onClick={() => removeItem(globalIdx)}
+                      title={rawItems.length > 1 ? `Delete row ${globalIdx + 1}` : 'Clear row'}
+                      style={{
+                        background: '#fee2e2',
+                        color: '#dc2626',
+                        border: '1px solid #fca5a5',
+                        borderRadius: 3,
+                        cursor: 'pointer',
+                        marginLeft: 4,
+                        padding: '0 4px',
+                        fontSize: '7.5pt',
+                        fontWeight: 800,
+                        lineHeight: 1.2,
+                      }}
+                    >
+                      ✕
+                    </button>
                   </td>
                   <td contentEditable suppressContentEditableWarning onBlur={onCE('hsn')} style={{ ...tdStyle, textDecoration: 'underline' }}>
                     <span style={ceStyle}>{item.hsn || '-'}</span>
@@ -988,10 +1009,13 @@ export default function InvoiceModal(props) {
           )}
         </table>
 
-        {/* Add Row button */}
+        {/* Add / Delete Row buttons */}
         {pageNum === totalPages && (
-          <div className="no-print" style={{ padding: '4px 6px', borderBottom: '1px solid #000' }}>
-            <button onClick={addItem} style={{ fontSize: '7pt', background: '#e0f2fe', border: '1px dashed #0284c7', borderRadius: 3, padding: '2px 8px', cursor: 'pointer', color: '#0284c7', fontWeight: 600 }}>+ Add Row</button>
+          <div className="no-print" style={{ padding: '4px 6px', borderBottom: '1px solid #000', display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+            <button type="button" onClick={addItem} style={{ fontSize: '7pt', background: '#e0f2fe', border: '1px dashed #0284c7', borderRadius: 3, padding: '2px 8px', cursor: 'pointer', color: '#0284c7', fontWeight: 600 }}>+ Add Row</button>
+            {rawItems.length > 1 && (
+              <button type="button" onClick={() => removeItem(rawItems.length - 1)} style={{ fontSize: '7pt', background: '#fee2e2', border: '1px dashed #dc2626', borderRadius: 3, padding: '2px 8px', cursor: 'pointer', color: '#dc2626', fontWeight: 600 }}>− Delete Last Row</button>
+            )}
           </div>
         )}
 

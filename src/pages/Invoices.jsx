@@ -104,8 +104,15 @@ export default function Invoices() {
   const deliveryCounts = useMemo(() => invoiceHistory.reduce((acc, inv) => {
     const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
     const ds = normalizeDeliveryStatus(latest.deliveryStatus ?? inv.deliveryStatus);
+    const ps = latest.paymentStatus || 'Pending';
+    const rec = parseFloat(latest.receivedAmount) || 0;
+    const hasPaid = ps === 'Paid' || ps === 'Partial' || rec > 0;
     acc.all++;
-    acc[ds] = (acc[ds] || 0) + 1;
+    if (ds === 'Pending') {
+      if (hasPaid) acc.Pending++;
+    } else {
+      acc[ds] = (acc[ds] || 0) + 1;
+    }
     return acc;
   }, { all: 0, Pending: 0, 'Material Dispatched': 0, 'Material Reached': 0 }), [invoiceHistory]);
 
@@ -133,8 +140,13 @@ export default function Invoices() {
       const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
       const ps = latest.paymentStatus || 'Pending';
       const ds = normalizeDeliveryStatus(latest.deliveryStatus ?? inv.deliveryStatus);
+      const rec = parseFloat(latest.receivedAmount) || 0;
+      const hasPaid = ps === 'Paid' || ps === 'Partial' || rec > 0;
       if (payFilter !== 'all' && ps !== payFilter) return false;
-      if (deliveryFilter !== 'all' && ds !== deliveryFilter) return false;
+      if (deliveryFilter !== 'all') {
+        if (deliveryFilter === 'Pending' && !(ds === 'Pending' && hasPaid)) return false;
+        if (deliveryFilter !== 'Pending' && ds !== deliveryFilter) return false;
+      }
       const sp = getInvoiceSalesPerson(inv);
       if (salesPersonFilter !== 'all' && !hasSalesPerson(sp, salesPersonFilter)) return false;
       if (heldByFilter !== 'all' || settlementFilter !== 'all') {
@@ -394,106 +406,92 @@ export default function Invoices() {
         </div>
       )}
 
-      <div className="tabs" style={{ marginBottom: '0.6rem' }}>
-        {[
-          { id: 'all', label: 'All' },
-          { id: 'Pending', label: 'Pending' },
-          { id: 'Partial', label: 'Partial' },
-          { id: 'Paid', label: 'Paid' },
-        ].map(t => (
-          <button
-            key={t.id}
-            className={`tab-btn ${payFilter === t.id ? 'active' : ''}`}
-            onClick={() => { setPayFilter(t.id); setVisibleCount(50); }}
-          >
-            {t.label}
-            {payCounts[t.id] > 0 && (
-              <span style={{
-                marginLeft: 6,
-                background: payFilter === t.id ? 'rgba(255,255,255,0.25)' : 'var(--primary-light)',
-                color: payFilter === t.id ? '#fff' : 'var(--primary)',
-                borderRadius: 999,
-                padding: '1px 6px',
-                fontSize: '0.68rem',
-                fontWeight: 800,
-              }}>
-                {payCounts[t.id]}
-              </span>
-            )}
-          </button>
-        ))}
+      {/* Single Clean Quick-Filter Strip */}
+      <div className="tabs" style={{ marginBottom: '0.75rem' }}>
+        <button
+          type="button"
+          className={`tab-btn ${payFilter === 'all' && deliveryFilter === 'all' && settlementFilter === 'all' ? 'active' : ''}`}
+          onClick={() => { setPayFilter('all'); setDeliveryFilter('all'); setSettlementFilter('all'); setVisibleCount(50); }}
+        >
+          All <span style={{ marginLeft: 5, fontSize: '0.68rem', opacity: 0.85 }}>({payCounts.all})</span>
+        </button>
+        <button
+          type="button"
+          className={`tab-btn ${payFilter === 'Pending' && deliveryFilter === 'all' && settlementFilter === 'all' ? 'active' : ''}`}
+          style={payFilter !== 'Pending' ? { color: '#ef4444' } : undefined}
+          onClick={() => { setPayFilter(payFilter === 'Pending' ? 'all' : 'Pending'); setDeliveryFilter('all'); setSettlementFilter('all'); setVisibleCount(50); }}
+        >
+          Unpaid <span style={{ marginLeft: 5, fontSize: '0.68rem', opacity: 0.85 }}>({payCounts.Pending})</span>
+        </button>
+        <button
+          type="button"
+          className={`tab-btn ${settlementFilter === 'needs_settlement' ? 'active' : ''}`}
+          style={settlementFilter !== 'needs_settlement' ? { color: '#f59e0b' } : undefined}
+          onClick={() => { setSettlementFilter(settlementFilter === 'needs_settlement' ? 'all' : 'needs_settlement'); setPayFilter('all'); setDeliveryFilter('all'); setVisibleCount(50); }}
+        >
+          Needs Settlement <span style={{ marginLeft: 5, fontSize: '0.68rem', opacity: 0.85 }}>({settlementCounts.needs_settlement})</span>
+        </button>
+        <button
+          type="button"
+          className={`tab-btn ${settlementFilter === 'settled' ? 'active' : ''}`}
+          style={settlementFilter !== 'settled' ? { color: '#10b981' } : undefined}
+          onClick={() => { setSettlementFilter(settlementFilter === 'settled' ? 'all' : 'settled'); setPayFilter('all'); setDeliveryFilter('all'); setVisibleCount(50); }}
+        >
+          Settled ✓ <span style={{ marginLeft: 5, fontSize: '0.68rem', opacity: 0.85 }}>({settlementCounts.settled})</span>
+        </button>
+        <button
+          type="button"
+          className={`tab-btn ${deliveryFilter === 'Pending' ? 'active' : ''}`}
+          style={deliveryFilter !== 'Pending' ? { color: '#38bdf8' } : undefined}
+          onClick={() => { setDeliveryFilter(deliveryFilter === 'Pending' ? 'all' : 'Pending'); setPayFilter('all'); setSettlementFilter('all'); setVisibleCount(50); }}
+          title="Paid / Partial orders waiting for dispatch"
+        >
+          Ready to Dispatch <span style={{ marginLeft: 5, fontSize: '0.68rem', opacity: 0.85 }}>({deliveryCounts.Pending})</span>
+        </button>
       </div>
 
-      <div className="tabs" style={{ marginBottom: '0.6rem' }}>
-        {[
-          { id: 'all', label: 'All Deliveries' },
-          { id: 'Pending', label: 'Pending Dispatch' },
-          { id: 'Material Dispatched', label: 'In Transit' },
-          { id: 'Material Reached', label: 'Delivered' },
-        ].map(t => (
-          <button
-            key={t.id}
-            className={`tab-btn ${deliveryFilter === t.id ? 'active' : ''}`}
-            onClick={() => { setDeliveryFilter(t.id); setVisibleCount(50); }}
-          >
-            {t.label}
-            {deliveryCounts[t.id] > 0 && (
-              <span style={{
-                marginLeft: 6,
-                background: deliveryFilter === t.id ? 'rgba(255,255,255,0.25)' : 'rgba(56,189,248,0.14)',
-                color: deliveryFilter === t.id ? '#fff' : '#38bdf8',
-                borderRadius: 999,
-                padding: '1px 6px',
-                fontSize: '0.68rem',
-                fontWeight: 800,
-              }}>
-                {deliveryCounts[t.id]}
-              </span>
-            )}
-          </button>
-        ))}
-      </div>
-
-      {/* Top-Bar Settlement Filter Toggle (Settled vs Needs Settlement) */}
-      <div className="tabs" style={{ marginBottom: '0.85rem' }}>
-        {[
-          { id: 'all', label: 'All Settlement', color: 'var(--primary)', bg: 'var(--primary-light)' },
-          { id: 'needs_settlement', label: 'Needs Settlement', color: '#f59e0b', bg: 'rgba(245,158,11,0.16)' },
-          { id: 'settled', label: 'Settled ✓', color: '#10b981', bg: 'rgba(16,185,129,0.16)' },
-        ].map(t => (
-          <button
-            key={t.id}
-            className={`tab-btn ${settlementFilter === t.id ? 'active' : ''}`}
-            onClick={() => { setSettlementFilter(t.id); setVisibleCount(50); }}
-            style={settlementFilter !== t.id && t.id !== 'all' ? { color: t.color } : undefined}
-          >
-            {t.label}
-            {settlementCounts[t.id] > 0 && (
-              <span style={{
-                marginLeft: 6,
-                background: settlementFilter === t.id ? 'rgba(255,255,255,0.25)' : t.bg,
-                color: settlementFilter === t.id ? '#fff' : t.color,
-                borderRadius: 999,
-                padding: '1px 6px',
-                fontSize: '0.68rem',
-                fontWeight: 800,
-              }}>
-                {settlementCounts[t.id]}
-              </span>
-            )}
-          </button>
-        ))}
-      </div>
-
-      <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', marginBottom: '1.25rem', alignItems: 'center' }}>
-        <div style={{ position: 'relative', flex: '1 1 200px', minWidth: 0, maxWidth: '100%' }}>
+      {/* Unified Search & Compact Filter Dropdowns */}
+      <div style={{ display: 'flex', gap: '0.55rem', flexWrap: 'wrap', marginBottom: '1.15rem', alignItems: 'center' }}>
+        <div style={{ position: 'relative', flex: '1 1 210px', minWidth: 0, maxWidth: '100%' }}>
           <Search size={15} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-dim)' }} />
           <input value={search} onChange={e => { setSearch(e.target.value); setVisibleCount(50); }} placeholder="Search invoice #, customer, phone, sales rep..." style={{ paddingLeft: '2.25rem' }} />
         </div>
         <select
+          value={payFilter}
+          onChange={e => { setPayFilter(e.target.value); setVisibleCount(50); }}
+          style={{ width: 'auto', minWidth: 125, flex: '1 1 125px', maxWidth: '100%' }}
+          title="Filter by Payment Status"
+        >
+          <option value="all">All Payments ({payCounts.all})</option>
+          <option value="Pending">Pending ({payCounts.Pending})</option>
+          <option value="Partial">Partial ({payCounts.Partial})</option>
+          <option value="Paid">Paid ({payCounts.Paid})</option>
+        </select>
+        <select
+          value={deliveryFilter}
+          onChange={e => { setDeliveryFilter(e.target.value); setVisibleCount(50); }}
+          style={{ width: 'auto', minWidth: 135, flex: '1 1 135px', maxWidth: '100%' }}
+          title="Filter by Delivery Status"
+        >
+          <option value="all">All Deliveries ({deliveryCounts.all})</option>
+          <option value="Pending">Ready to Dispatch ({deliveryCounts.Pending})</option>
+          <option value="Material Dispatched">In Transit ({deliveryCounts['Material Dispatched']})</option>
+          <option value="Material Reached">Delivered ({deliveryCounts['Material Reached']})</option>
+        </select>
+        <select
+          value={settlementFilter}
+          onChange={e => { setSettlementFilter(e.target.value); setVisibleCount(50); }}
+          style={{ width: 'auto', minWidth: 140, flex: '1 1 140px', maxWidth: '100%' }}
+          title="Filter by Settlement Status"
+        >
+          <option value="all">All Settlement</option>
+          <option value="needs_settlement">Needs Settlement ({settlementCounts.needs_settlement})</option>
+          <option value="settled">Settled ✓ ({settlementCounts.settled})</option>
+        </select>
+        <select
           value={salesPersonFilter}
           onChange={e => { setSalesPersonFilter(e.target.value); setVisibleCount(50); }}
-          style={{ width: 'auto', minWidth: 145, maxWidth: '100%', flex: '0 1 auto' }}
+          style={{ width: 'auto', minWidth: 135, flex: '1 1 135px', maxWidth: '100%' }}
           title="Filter by Internal Sales Person"
         >
           <option value="all">All Salespeople</option>

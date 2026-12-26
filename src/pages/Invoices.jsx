@@ -198,6 +198,28 @@ export default function Invoices() {
   };
 
   const payColor = (ps) => ps === 'Paid' ? '#10b981' : ps === 'Partial' ? '#f59e0b' : '#ef4444';
+  const formatCompactCity = (rawCity, rawState) => {
+    const raw = String(rawCity || '').trim();
+    if (!raw) return '—';
+    const st = String(rawState || '').trim().toLowerCase();
+    const parts = raw.split(',').map(p => p.trim()).filter(Boolean);
+    const cleaned = parts
+      .map(p => p.replace(/\b\d{6}\b/g, '').trim())
+      .filter(p => {
+        if (!p) return false;
+        const l = p.toLowerCase();
+        if (l === 'india' || l === st || /^(ka|tn|ap|ts|kl|mh|gj|rj|up|mp|dl|wb|pb|hr|br|or|as|jh|cg|uk|hp|ga)$/i.test(l)) return false;
+        if (/^(karnataka|tamil nadu|andhra pradesh|telangana|kerala|maharashtra|gujarat|rajasthan|uttar pradesh|madhya pradesh)$/i.test(l)) return false;
+        return true;
+      });
+    const lastSeg = (cleaned[cleaned.length - 1] || parts[parts.length - 1] || raw).trim();
+    // If lastSeg still has a trailing state/pincode token after space (e.g. "Eswara Nagara KRISHNARAJANAGARA"), keep last 2 words max if > 24 chars
+    if (lastSeg.length > 26) {
+      const words = lastSeg.split(/\s+/).filter(Boolean);
+      return words.slice(-2).join(' ');
+    }
+    return lastSeg || '—';
+  };
   const getReceivedColor = (received, ps) => {
     const rec = parseFloat(received) || 0;
     if (rec <= 0) return 'var(--text-dim)';
@@ -338,7 +360,7 @@ export default function Invoices() {
         </div>
       </div>
 
-      {/* Filtered Totals Summary Strip (Context-aware for Settlement vs Billing views) */}
+      {/* Filtered Totals Summary Strip (Context-aware for Settlement, Unpaid, vs Billing views) */}
       {(settlementFilter === 'needs_settlement' || settlementFilter === 'settled' || heldByFilter !== 'all') ? (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(155px, 100%), 1fr))', gap: '0.6rem', marginBottom: '0.9rem' }}>
           <div className="glass-card" style={{ padding: '0.6rem 0.8rem', borderLeft: '3px solid #38bdf8' }}>
@@ -371,6 +393,43 @@ export default function Invoices() {
               {filteredSummary.unsettledCollected > 0
                 ? (filteredSummary.heldByReps > 0 ? `Held by reps: ₹${filteredSummary.heldByReps.toLocaleString('en-IN')}` : 'Needs deposit / log to company')
                 : 'All settled to company ✓'}
+            </div>
+          </div>
+        </div>
+      ) : payFilter === 'Pending' ? (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(155px, 100%), 1fr))', gap: '0.6rem', marginBottom: '0.9rem' }}>
+          <div className="glass-card" style={{ padding: '0.6rem 0.8rem', borderLeft: '3px solid #38bdf8' }}>
+            <div style={{ fontSize: '0.62rem', color: 'var(--text-dim)', fontWeight: 700, textTransform: 'uppercase' }}>Showing</div>
+            <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#38bdf8' }}>
+              {filteredSummary.count} unpaid quote{filteredSummary.count !== 1 ? 's' : ''}
+            </div>
+            <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)', marginTop: 2 }}>
+              Awaiting customer payment
+            </div>
+          </div>
+          <div className="glass-card" style={{ padding: '0.6rem 0.8rem', borderLeft: '3px solid #f59e0b' }}>
+            <div style={{ fontSize: '0.62rem', color: 'var(--text-dim)', fontWeight: 700, textTransform: 'uppercase' }}>Unpaid / Pending Value</div>
+            <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#f59e0b' }}>₹{filteredSummary.openQuotesTotal.toLocaleString('en-IN')}</div>
+            <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)', marginTop: 2 }}>
+              Open proforma quotes
+            </div>
+          </div>
+          <div className="glass-card" style={{ padding: '0.6rem 0.8rem', borderLeft: `3px solid ${filteredSummary.received > 0 ? '#10b981' : 'var(--glass-border)'}` }}>
+            <div style={{ fontSize: '0.62rem', color: 'var(--text-dim)', fontWeight: 700, textTransform: 'uppercase' }}>Collected</div>
+            <div style={{ fontSize: '1.05rem', fontWeight: 800, color: filteredSummary.received > 0 ? '#10b981' : 'var(--text-dim)' }}>
+              ₹{filteredSummary.received.toLocaleString('en-IN')}
+            </div>
+            <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)', marginTop: 2 }}>
+              {filteredSummary.received > 0 ? 'Partial payments received' : 'No payment received yet'}
+            </div>
+          </div>
+          <div className="glass-card" style={{ padding: '0.6rem 0.8rem', borderLeft: '3px solid #ef4444' }}>
+            <div style={{ fontSize: '0.62rem', color: 'var(--text-dim)', fontWeight: 700, textTransform: 'uppercase' }}>Balance to Collect</div>
+            <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#ef4444' }}>
+              ₹{Math.max(0, filteredSummary.openQuotesTotal - filteredSummary.received).toLocaleString('en-IN')}
+            </div>
+            <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)', marginTop: 2 }}>
+              Pending from customer{filteredSummary.count !== 1 ? 's' : ''}
             </div>
           </div>
         </div>
@@ -489,11 +548,11 @@ export default function Invoices() {
       )}
 
       {/* Single Clean Quick-Filter Strip */}
-      <div className="tabs" style={{ marginBottom: '0.75rem' }}>
+      <div className="tabs" style={{ marginBottom: '0.75rem', alignItems: 'center' }}>
         <button
           type="button"
           className={`tab-btn ${payFilter === 'all' && deliveryFilter === 'all' && settlementFilter === 'all' ? 'active' : ''}`}
-          onClick={() => { setPayFilter('all'); setDeliveryFilter('all'); setSettlementFilter('all'); setVisibleCount(50); }}
+          onClick={() => { setPayFilter('all'); setDeliveryFilter('all'); setSettlementFilter('all'); setHeldByFilter('all'); setVisibleCount(50); }}
         >
           All <span style={{ marginLeft: 5, fontSize: '0.68rem', opacity: 0.85 }}>({payCounts.all})</span>
         </button>
@@ -503,7 +562,14 @@ export default function Invoices() {
           style={payFilter === 'Pending' && deliveryFilter === 'all' && settlementFilter === 'all'
             ? { background: '#ef4444', borderColor: '#ef4444', color: '#fff' }
             : { color: '#ef4444' }}
-          onClick={() => { setPayFilter(payFilter === 'Pending' ? 'all' : 'Pending'); setDeliveryFilter('all'); setSettlementFilter('all'); setVisibleCount(50); }}
+          onClick={() => {
+            const next = payFilter === 'Pending' ? 'all' : 'Pending';
+            setPayFilter(next);
+            setDeliveryFilter('all');
+            setSettlementFilter('all');
+            setHeldByFilter('all');
+            setVisibleCount(50);
+          }}
         >
           Unpaid <span style={{ marginLeft: 5, fontSize: '0.68rem', opacity: 0.85 }}>({payCounts.Pending})</span>
         </button>
@@ -513,7 +579,14 @@ export default function Invoices() {
           style={settlementFilter === 'needs_settlement'
             ? { background: '#f59e0b', borderColor: '#f59e0b', color: '#0b1424' }
             : { color: '#f59e0b' }}
-          onClick={() => { setSettlementFilter(settlementFilter === 'needs_settlement' ? 'all' : 'needs_settlement'); setPayFilter('all'); setDeliveryFilter('all'); setVisibleCount(50); }}
+          onClick={() => {
+            const next = settlementFilter === 'needs_settlement' ? 'all' : 'needs_settlement';
+            setSettlementFilter(next);
+            setPayFilter('all');
+            setDeliveryFilter('all');
+            setHeldByFilter('all');
+            setVisibleCount(50);
+          }}
         >
           Needs Settlement <span style={{ marginLeft: 5, fontSize: '0.68rem', opacity: 0.85 }}>({settlementCounts.needs_settlement})</span>
         </button>
@@ -521,18 +594,36 @@ export default function Invoices() {
           type="button"
           className={`tab-btn ${settlementFilter === 'settled' ? 'active' : ''}`}
           style={settlementFilter !== 'settled' ? { color: '#10b981' } : undefined}
-          onClick={() => { setSettlementFilter(settlementFilter === 'settled' ? 'all' : 'settled'); setPayFilter('all'); setDeliveryFilter('all'); setVisibleCount(50); }}
+          onClick={() => {
+            const next = settlementFilter === 'settled' ? 'all' : 'settled';
+            setSettlementFilter(next);
+            setPayFilter('all');
+            setDeliveryFilter('all');
+            setHeldByFilter('all');
+            setVisibleCount(50);
+          }}
         >
           Settled ✓ <span style={{ marginLeft: 5, fontSize: '0.68rem', opacity: 0.85 }}>({settlementCounts.settled})</span>
         </button>
+
+        {/* Visual divider separating mutually exclusive status pills from overlapping Ready to Dispatch tag */}
+        <span aria-hidden="true" style={{ width: 1, height: 22, background: 'var(--glass-border)', margin: '0 2px', flexShrink: 0 }} />
+
         <button
           type="button"
           className={`tab-btn ${deliveryFilter === 'Pending' ? 'active' : ''}`}
           style={deliveryFilter === 'Pending'
             ? { background: '#38bdf8', borderColor: '#38bdf8', color: '#0b1424' }
-            : { color: '#38bdf8' }}
-          onClick={() => { setDeliveryFilter(deliveryFilter === 'Pending' ? 'all' : 'Pending'); setPayFilter('all'); setSettlementFilter('all'); setVisibleCount(50); }}
-          title="Paid / Partial orders waiting for dispatch"
+            : { color: '#38bdf8', borderStyle: 'dashed' }}
+          onClick={() => {
+            const next = deliveryFilter === 'Pending' ? 'all' : 'Pending';
+            setDeliveryFilter(next);
+            setPayFilter('all');
+            setSettlementFilter('all');
+            setHeldByFilter('all');
+            setVisibleCount(50);
+          }}
+          title="Paid / Partial orders waiting for dispatch (overlaps with Needs Settlement / Settled)"
         >
           Ready to Dispatch <span style={{ marginLeft: 5, fontSize: '0.68rem', opacity: 0.85 }}>({deliveryCounts.Pending})</span>
         </button>
@@ -546,7 +637,16 @@ export default function Invoices() {
         </div>
         <select
           value={payFilter}
-          onChange={e => { setPayFilter(e.target.value); setVisibleCount(50); }}
+          onChange={e => {
+            const val = e.target.value;
+            setPayFilter(val);
+            if (val === 'Pending') {
+              setSettlementFilter('all');
+              setDeliveryFilter('all');
+              setHeldByFilter('all');
+            }
+            setVisibleCount(50);
+          }}
           style={{ width: 'auto', minWidth: 125, flex: '1 1 125px', maxWidth: '100%' }}
           title="Filter by Payment Status"
         >
@@ -557,7 +657,12 @@ export default function Invoices() {
         </select>
         <select
           value={deliveryFilter}
-          onChange={e => { setDeliveryFilter(e.target.value); setVisibleCount(50); }}
+          onChange={e => {
+            const val = e.target.value;
+            setDeliveryFilter(val);
+            if (val !== 'all' && payFilter === 'Pending') setPayFilter('all');
+            setVisibleCount(50);
+          }}
           style={{ width: 'auto', minWidth: 135, flex: '1 1 135px', maxWidth: '100%' }}
           title="Filter by Delivery Status"
         >
@@ -568,7 +673,16 @@ export default function Invoices() {
         </select>
         <select
           value={settlementFilter}
-          onChange={e => { setSettlementFilter(e.target.value); setVisibleCount(50); }}
+          onChange={e => {
+            const val = e.target.value;
+            setSettlementFilter(val);
+            if (val !== 'all') {
+              if (payFilter === 'Pending') setPayFilter('all');
+              setDeliveryFilter('all');
+              setHeldByFilter('all');
+            }
+            setVisibleCount(50);
+          }}
           style={{ width: 'auto', minWidth: 140, flex: '1 1 140px', maxWidth: '100%' }}
           title="Filter by Settlement Status"
         >
@@ -978,7 +1092,12 @@ export default function Invoices() {
                       </div>
                     </td>
                     <td style={{ fontSize: '0.8rem', color: 'var(--text-dim)' }}>{inv.customerContact || '—'}</td>
-                    <td style={{ fontSize: '0.8rem', color: 'var(--text-dim)' }}>{inv.customerCity || '—'}</td>
+                    <td
+                      style={{ fontSize: '0.8rem', color: 'var(--text-dim)', maxWidth: 150, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
+                      title={inv.customerCity ? `${inv.customerCity}${inv.customerState ? `, ${inv.customerState}` : ''}` : undefined}
+                    >
+                      {formatCompactCity(inv.customerCity, inv.customerState)}
+                    </td>
                     <td style={{ fontWeight: 700 }}>₹{(latest.totalAmount || 0).toLocaleString()}</td>
                     <td style={{ fontWeight: 700, color: recColor }}>₹{recAmt.toLocaleString()}</td>
                     <td style={{ minWidth: 96 }}>

@@ -2,7 +2,7 @@ import { useMemo, useState, lazy, Suspense } from 'react';
 import {
   X, Phone, MapPin, TrendingUp, FileText, Clock, MessageCircle,
   ChevronDown, ChevronUp, ExternalLink, Edit3, Check, Plus,
-  RefreshCw, Mail, Building2, Eye, Copy, Share2, NotebookPen, UserCheck, FileDown, Bell,
+  RefreshCw, Mail, Building2, Eye, Copy, Share2, NotebookPen, UserCheck, FileDown, Bell, Wallet,
 } from 'lucide-react';
 import { buildPaymentReminderMessage } from '../utils/paymentReminder';
 import { useApp } from '../context/AppContext';
@@ -29,6 +29,7 @@ import { shareOrDownloadBlobFile } from '../utils/exportReports';
 import { safeOpenExternalUrl } from '../utils/security';
 import { useEscapeClose } from '../hooks/useModalBackHistory';
 const InvoiceModal = lazy(() => import('./InvoiceModal'));
+const InvoiceCashflowModal = lazy(() => import('./InvoiceCashflowModal'));
 import ClientPricingCard from './ClientPricingCard';
 import CustomerNotepadCard from './CustomerNotepadCard';
 import SalesPersonSelector from './SalesPersonSelector';
@@ -58,6 +59,7 @@ export default function Customer360({ customer, onClose }) {
   const [viewInvoice, setViewInvoice] = useState(null);
   const [createInvoiceOpen, setCreateInvoiceOpen] = useState(false);
   const [duplicateInvoice, setDuplicateInvoice] = useState(null);
+  const [cashflowInvoiceNo, setCashflowInvoiceNo] = useState(null);
   const [editingProfile, setEditingProfile] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
   const [assignExistingOrders, setAssignExistingOrders] = useState(false);
@@ -797,6 +799,9 @@ export default function Customer360({ customer, onClose }) {
                           <button className="btn-icon" style={{ minWidth: 24, minHeight: 24, color: 'var(--primary)' }} title="View / Print" onClick={() => setViewInvoice(inv)}>
                             <Eye size={12} />
                           </button>
+                          <button className="btn-icon" style={{ minWidth: 24, minHeight: 24, color: '#10b981' }} title="Cashflow & Settlement" onClick={() => setCashflowInvoiceNo(inv.invoiceNumber)}>
+                            <Wallet size={12} />
+                          </button>
                           <button className="btn-icon" style={{ minWidth: 24, minHeight: 24, color: '#25d366' }} title="Share PDF on WhatsApp" onClick={() => setViewInvoice({ ...inv, autoSharePdf: true })}>
                             <Share2 size={12} />
                           </button>
@@ -905,6 +910,12 @@ export default function Customer360({ customer, onClose }) {
               duplicateFrom={duplicateInvoice}
               isDuplicate
               onClose={() => setDuplicateInvoice(null)}
+            />
+          )}
+          {cashflowInvoiceNo && (
+            <InvoiceCashflowModal
+              invoiceNumber={cashflowInvoiceNo}
+              onClose={() => setCashflowInvoiceNo(null)}
             />
           )}
         </Suspense>

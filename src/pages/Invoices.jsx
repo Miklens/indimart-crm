@@ -1,15 +1,17 @@
 import React, { useState, useEffect, useMemo, lazy, Suspense } from 'react';
-import { Search, Trash2, Download, RefreshCw, Eye, Copy, MessageCircle, Plus, Bell } from 'lucide-react';
+import { Search, Trash2, Download, RefreshCw, Eye, Copy, MessageCircle, Plus, Bell, Wallet } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useAppUI } from '../context/AppUIContext';
 import { getLocalYmd, normalizeDeliveryStatus, getWhatsAppLink } from '../utils/dataConfig';
 import { sanitizeSpreadsheetCell, safeOpenExternalUrl } from '../utils/security';
 import { downloadBlobFile } from '../utils/exportReports';
 import { buildPaymentReminderMessage } from '../utils/paymentReminder';
+import { computeGlobalCashflowSummary, summarizeInvoiceCashflow } from '../utils/paymentSettlement';
 import { getSalesTeamMembers, getInvoiceSalesPerson, hasSalesPerson, parseInvoiceYmd } from '../utils/salesTeam';
 import { createProductResolver } from '../utils/productIntelligence';
 import { useModalBackHistory } from '../hooks/useModalBackHistory';
 const InvoiceModal = lazy(() => import('../components/InvoiceModal'));
+const InvoiceCashflowModal = lazy(() => import('../components/InvoiceCashflowModal'));
 import LeadDetails from '../components/LeadDetails';
 import SalesPersonSelector from '../components/SalesPersonSelector';
 
@@ -34,6 +36,9 @@ export default function Invoices() {
   const [viewLeadId, setViewLeadId] = useState(null);
   const [expandedVersions, setExpandedVersions] = useState(new Set());
   const [visibleCount, setVisibleCount] = useState(50);
+  const [cashflowInvoiceNo, setCashflowInvoiceNo] = useState(null);
+  const [showSettlementPanel, setShowSettlementPanel] = useState(false);
+  const [heldByFilter, setHeldByFilter] = useState('all');
 
   const activeViewInvoice = useMemo(() => {
     if (viewInvoice) return viewInvoice;
@@ -103,6 +108,11 @@ export default function Invoices() {
     return acc;
   }, { all: 0, Pending: 0, 'Material Dispatched': 0, 'Material Reached': 0 }), [invoiceHistory]);
 
+  const globalCashflow = useMemo(
+    () => computeGlobalCashflowSummary(invoiceHistory),
+    [invoiceHistory]
+  );
+
   const filtered = useMemo(() => invoiceHistory
     .filter(inv => {
       const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
@@ -112,6 +122,10 @@ export default function Invoices() {
       if (deliveryFilter !== 'all' && ds !== deliveryFilter) return false;
       const sp = getInvoiceSalesPerson(inv);
       if (salesPersonFilter !== 'all' && !hasSalesPerson(sp, salesPersonFilter)) return false;
+      if (heldByFilter !== 'all') {
+        const cfSum = summarizeInvoiceCashflow(inv);
+        if (!(cfSum.holderBalances[heldByFilter] > 0)) return false;
+      }
       if (!search) return true;
       const s = search.toLowerCase();
       const name = (inv.customerName || '').toLowerCase();
@@ -126,7 +140,7 @@ export default function Invoices() {
       const nd = getInvNum(b) - getInvNum(a);
       if (nd !== 0) return nd;
       return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
-    }), [invoiceHistory, payFilter, deliveryFilter, salesPersonFilter, search, productResolver]);
+    }), [invoiceHistory, payFilter, deliveryFilter, salesPersonFilter, heldByFilter, search, productResolver]);
 
   const handlePaymentStatus = (invNo, val) => {
     const inv = invoiceHistory.find(i => i.invoiceNumber === invNo);
@@ -187,6 +201,27 @@ export default function Invoices() {
     safeOpenExternalUrl(getWhatsAppLink(phone, msg));
   };
 
+  const exportCashflowCsv = () => {
+    const header = ['Date', 'Invoice #', 'Customer', 'Type', 'From', 'To', 'Amount (INR)', 'Deduction (INR)', 'Deduction Reason', 'Note', 'Mode', 'UTR / Ref'];
+    const rows = globalCashflow.allTransactions.map(t => [
+      t.date || '',
+      t.invoiceNumber || '',
+      t.customerName || '',
+      t.type || '',
+      t.fromParty || '',
+      t.toAccount || '',
+      t.amount || 0,
+      t.deductionAmount || 0,
+      t.deductionReason || 'None',
+      t.note || '',
+      t.mode || '',
+      t.refNo || '',
+    ]);
+    const csv = [header, ...rows].map(r => r.map(v => `"${String(sanitizeSpreadsheetCell(v)).replace(/"/g, '""')}"`).join(',')).join('\n');
+    downloadBlobFile(new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' }), `cashflow_settlement_${getLocalYmd()}.csv`);
+    showBanner('💰 Cashflow & Settlement CSV exported!', 'success');
+  };
+
   if (viewLeadId) return <LeadDetails leadId={viewLeadId} onBack={() => setViewLeadId(null)} />;
 
   return (
@@ -197,7 +232,19 @@ export default function Invoices() {
           <div style={{ fontSize: '0.78rem', color: 'var(--text-dim)', marginTop: 2 }}>{invoiceHistory.length} invoice{invoiceHistory.length !== 1 ? 's' : ''} total</div>
         </div>
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-          <button className="btn btn-secondary" onClick={() => { setSearch(''); setPayFilter('all'); setDeliveryFilter('all'); setSalesPersonFilter('all'); setVisibleCount(50); }}><RefreshCw size={14} /> Refresh</button>
+          <button
+            className={`btn ${showSettlementPanel ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setShowSettlementPanel(v => !v)}
+            title="Track who collected money, who holds it, and company settlement"
+          >
+            <Wallet size={14} /> Settlement
+            {globalCashflow.totalHeldByReps > 0 && (
+              <span style={{ marginLeft: 5, padding: '1px 6px', borderRadius: 999, fontSize: '0.68rem', fontWeight: 800, background: 'rgba(245,158,11,0.22)', color: '#fbbf24' }}>
+                ₹{Math.round(globalCashflow.totalHeldByReps).toLocaleString('en-IN')}
+              </span>
+            )}
+          </button>
+          <button className="btn btn-secondary" onClick={() => { setSearch(''); setPayFilter('all'); setDeliveryFilter('all'); setSalesPersonFilter('all'); setHeldByFilter('all'); setVisibleCount(50); }}><RefreshCw size={14} /> Refresh</button>
           <button className="btn btn-secondary" onClick={exportCSV}><Download size={14} /> Export CSV</button>
           <button className="btn btn-primary" onClick={() => setNewInvoiceOpen(true)}><Plus size={14} /> New Invoice</button>
         </div>
@@ -222,6 +269,87 @@ export default function Invoices() {
           <div style={{ fontSize: '1.05rem', fontWeight: 800, color: filteredSummary.due > 0 ? '#ef4444' : '#10b981' }}>₹{filteredSummary.due.toLocaleString('en-IN')}</div>
         </div>
       </div>
+
+      {/* Multi-hop Cashflow & Company Settlement Tracker */}
+      {(showSettlementPanel || heldByFilter !== 'all') && (
+        <div className="glass-card" style={{ marginBottom: '1rem', padding: '0.9rem 1.05rem', borderColor: 'rgba(16,185,129,0.35)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.75rem' }}>
+            <div>
+              <h3 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 800, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <Wallet size={16} style={{ color: 'var(--primary)' }} /> Cashflow &amp; Company Account Settlement
+              </h3>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)', marginTop: 2 }}>
+                Track who collected money, rep-to-rep handovers, courier/expense deductions, and final deposits to Company Account
+              </div>
+            </div>
+            {globalCashflow.allTransactions.length > 0 && (
+              <button type="button" className="btn btn-secondary" style={{ fontSize: '0.74rem', minHeight: 30, padding: '0.25rem 0.65rem' }} onClick={exportCashflowCsv}>
+                <Download size={13} /> Export Cashflow CSV
+              </button>
+            )}
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(150px, 100%), 1fr))', gap: '0.55rem', marginBottom: globalCashflow.holders.length ? '0.75rem' : 0 }}>
+            <div style={{ padding: '0.55rem 0.7rem', borderRadius: '0.6rem', background: 'var(--bg-card2)', border: '1px solid var(--glass-border)' }}>
+              <div style={{ fontSize: '0.64rem', color: 'var(--text-dim)', fontWeight: 700, textTransform: 'uppercase' }}>In Company Account</div>
+              <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#10b981' }}>₹{globalCashflow.totalSettledToCompany.toLocaleString('en-IN')}</div>
+            </div>
+            <div style={{ padding: '0.55rem 0.7rem', borderRadius: '0.6rem', background: 'var(--bg-card2)', border: '1px solid var(--glass-border)' }}>
+              <div style={{ fontSize: '0.64rem', color: 'var(--text-dim)', fontWeight: 700, textTransform: 'uppercase' }}>Held by Team</div>
+              <div style={{ fontSize: '1.05rem', fontWeight: 800, color: globalCashflow.totalHeldByReps > 0 ? '#f59e0b' : '#10b981' }}>
+                ₹{globalCashflow.totalHeldByReps.toLocaleString('en-IN')}
+              </div>
+            </div>
+            <div style={{ padding: '0.55rem 0.7rem', borderRadius: '0.6rem', background: 'var(--bg-card2)', border: '1px solid var(--glass-border)' }}>
+              <div style={{ fontSize: '0.64rem', color: 'var(--text-dim)', fontWeight: 700, textTransform: 'uppercase' }}>Courier / Expenses</div>
+              <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#38bdf8' }}>₹{globalCashflow.totalCourierAndExpenses.toLocaleString('en-IN')}</div>
+            </div>
+            <div style={{ padding: '0.55rem 0.7rem', borderRadius: '0.6rem', background: 'var(--bg-card2)', border: '1px solid var(--glass-border)' }}>
+              <div style={{ fontSize: '0.64rem', color: 'var(--text-dim)', fontWeight: 700, textTransform: 'uppercase' }}>Short-Paid / Discount</div>
+              <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#a855f7' }}>₹{globalCashflow.totalCustomerDiscountOrShort.toLocaleString('en-IN')}</div>
+            </div>
+          </div>
+
+          {globalCashflow.holders.length > 0 && (
+            <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', alignItems: 'center' }}>
+              <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#fbbf24' }}>Currently Held By:</span>
+              {globalCashflow.holders.map(h => {
+                const active = heldByFilter === h.name;
+                return (
+                  <button
+                    key={h.name}
+                    type="button"
+                    onClick={() => setHeldByFilter(active ? 'all' : h.name)}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      padding: '0.26rem 0.65rem',
+                      borderRadius: 999,
+                      fontSize: '0.74rem',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      background: active ? 'rgba(245,158,11,0.28)' : 'var(--bg-card2)',
+                      border: `1px solid ${active ? '#f59e0b' : 'var(--glass-border)'}`,
+                      color: 'var(--text-main)',
+                    }}
+                    title={`Click to filter invoices held by ${h.name}`}
+                  >
+                    <span>{h.name}</span>
+                    <strong style={{ color: '#fbbf24' }}>₹{h.amount.toLocaleString('en-IN')}</strong>
+                    <span style={{ fontSize: '0.66rem', color: 'var(--text-dim)' }}>({h.invoiceCount})</span>
+                  </button>
+                );
+              })}
+              {heldByFilter !== 'all' && (
+                <button type="button" className="btn btn-secondary" style={{ fontSize: '0.7rem', minHeight: 26, padding: '0.2rem 0.55rem' }} onClick={() => setHeldByFilter('all')}>
+                  Clear Filter
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="tabs" style={{ marginBottom: '0.6rem' }}>
         {[
@@ -527,6 +655,14 @@ export default function Invoices() {
                   >
                     <Eye size={13} /> View / Print
                   </button>
+                  <button
+                    className="btn btn-secondary"
+                    onClick={() => setCashflowInvoiceNo(inv.invoiceNumber)}
+                    style={{ padding: '0.45rem 0.65rem', fontSize: '0.76rem', minHeight: 34, gap: 4, color: summarizeInvoiceCashflow(inv).totalHeldByReps > 0 ? '#fbbf24' : '#10b981' }}
+                    title="Payment & Company Settlement"
+                  >
+                    <Wallet size={13} /> Settle
+                  </button>
                   <button 
                     className="btn btn-secondary" 
                     onClick={() => setDuplicateInvoice(inv)}
@@ -696,6 +832,14 @@ export default function Invoices() {
                           onClick={() => setViewInvoice({ ...inv, _editMode: false, initialVersion: Math.max(0, (inv.versions?.length || 1) - 1) })}>
                           <Eye size={14} />
                         </button>
+                        <button
+                          className="btn-icon"
+                          style={{ color: summarizeInvoiceCashflow(inv).totalHeldByReps > 0 ? '#f59e0b' : '#10b981', minWidth: 28, minHeight: 28 }}
+                          title="Cashflow & Company Settlement"
+                          onClick={() => setCashflowInvoiceNo(inv.invoiceNumber)}
+                        >
+                          <Wallet size={14} />
+                        </button>
                         <button className="btn-icon" style={{ color: '#25d366', minWidth: 28, minHeight: 28 }} title="Share Proforma Invoice PDF on WhatsApp"
                           onClick={() => setViewInvoice({ ...inv, _editMode: false, initialVersion: Math.max(0, (inv.versions?.length || 1) - 1), autoSharePdf: true })}>
                           <MessageCircle size={14} />
@@ -798,6 +942,12 @@ export default function Invoices() {
         )}
         {newInvoiceOpen && (
           <InvoiceModal onClose={() => setNewInvoiceOpen(false)} />
+        )}
+        {cashflowInvoiceNo && (
+          <InvoiceCashflowModal
+            invoiceNumber={cashflowInvoiceNo}
+            onClose={() => setCashflowInvoiceNo(null)}
+          />
         )}
       </Suspense>
     </div>

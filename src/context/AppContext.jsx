@@ -27,6 +27,7 @@ import { scheduleGsBackup, flushGsBackupNow, gsTestConnection, gsSyncAll, gsSync
 import { isValidAppsScriptUrl, sanitizeJsonObject, purgeAllSensitiveBrowserCaches } from '../utils/security';
 
 import { sanitizeInvoiceNumbers, DEFAULT_SETTINGS } from '../utils/invoiceSanitizer';
+import { summarizeInvoiceCashflow } from '../utils/paymentSettlement';
 export { sanitizeInvoiceNumbers };
 
 const AppContext = createContext(null);
@@ -1423,6 +1424,58 @@ export function AppProvider({ children, authUser }) {
     if (fbEnabled && upserted) fsSetInvoice(upserted).catch(console.error);
   }, [persist, fbEnabled, syncPaymentToLead]);
 
+  const mutateInvoiceCashflow = useCallback((invoiceNumber, transformEntries) => {
+    let upserted = null;
+    const updated = invoiceHistoryRef.current.map(inv => {
+      if (inv.invoiceNumber !== invoiceNumber) return inv;
+      const prevEntries = Array.isArray(inv.cashflowEntries) ? inv.cashflowEntries : [];
+      const nextEntries = transformEntries(prevEntries, inv);
+      const draftInv = { ...inv, cashflowEntries: nextEntries };
+      const summary = summarizeInvoiceCashflow(draftInv);
+      const versions = [...(inv.versions || [])];
+      if (nextEntries.length > 0) {
+        if (versions.length > 0) {
+          versions[versions.length - 1] = {
+            ...versions[versions.length - 1],
+            receivedAmount: summary.computedReceivedAmount,
+            paymentStatus: summary.computedPaymentStatus,
+          };
+        }
+        upserted = {
+          ...draftInv,
+          receivedAmount: summary.computedReceivedAmount,
+          paymentStatus: summary.computedPaymentStatus,
+          versions,
+          updatedAt: new Date().toISOString(),
+        };
+      } else {
+        upserted = {
+          ...draftInv,
+          updatedAt: new Date().toISOString(),
+        };
+      }
+      return upserted;
+    });
+    invoiceHistoryRef.current = updated;
+    setInvoiceHistory(updated);
+    persist('indimart_invoice_history', updated);
+    syncPaymentToLead(updated, invoiceNumber);
+    if (fbEnabled && upserted) fsSetInvoice(upserted).catch(console.error);
+  }, [persist, fbEnabled, syncPaymentToLead]);
+
+  const addInvoiceCashflowEntry = useCallback((invoiceNumber, entry) => {
+    const cleanEntry = {
+      ...entry,
+      id: entry?.id || `cf_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      createdAt: entry?.createdAt || new Date().toISOString(),
+    };
+    mutateInvoiceCashflow(invoiceNumber, prev => [...prev, cleanEntry]);
+  }, [mutateInvoiceCashflow]);
+
+  const deleteInvoiceCashflowEntry = useCallback((invoiceNumber, entryId) => {
+    mutateInvoiceCashflow(invoiceNumber, prev => prev.filter(e => e?.id !== entryId));
+  }, [mutateInvoiceCashflow]);
+
   const deleteInvoice = useCallback((invoiceNumber) => {
     const updated = invoiceHistoryRef.current.filter(inv => inv.invoiceNumber !== invoiceNumber);
     invoiceHistoryRef.current = updated;
@@ -2660,7 +2713,7 @@ export function AppProvider({ children, authUser }) {
     setCurrentSection, addLead, updateLead, updateLeadStatus, updateLeadDeliveryStatus, deleteLead,
     addProduct, updateProduct, deleteProduct,
     saveTemplate, deleteTemplate,
-    saveInvoiceToHistory, updateInvoiceField, updateInvoicePayment, deleteInvoice, deleteInvoiceVersion,
+    saveInvoiceToHistory, updateInvoiceField, updateInvoicePayment, addInvoiceCashflowEntry, deleteInvoiceCashflowEntry, deleteInvoice, deleteInvoiceVersion,
     batchAssignSalesPerson, renameSalesPersonRecords,
     upsertClientProductPrice, removeClientProductPrice, syncPastInvoicePricesToProfiles, saveCustomerProfile,
     saveCustomerScratchpad, saveCustomerNote, deleteCustomerNote, togglePinCustomerNote,

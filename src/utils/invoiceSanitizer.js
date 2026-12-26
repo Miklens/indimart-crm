@@ -162,6 +162,7 @@ export function sanitizeInvoiceNumbers(history) {
       status: latest.status || 'Pending',
       salesPerson: latest.salesPerson ?? inv.salesPerson ?? '',
       deliveryStatus: latest.deliveryStatus ?? inv.deliveryStatus ?? 'Converted',
+      cashflowEntries: Array.isArray(inv.cashflowEntries) ? inv.cashflowEntries : [],
       versions: fixedVersions,
       latestVersion: fixedVersions.length,
       createdAt: inv.createdAt ?? latest.createdAt ?? '',

@@ -164,6 +164,27 @@ export default function Invoices() {
   };
 
   const payColor = (ps) => ps === 'Paid' ? '#10b981' : ps === 'Partial' ? '#f59e0b' : '#ef4444';
+  const getReceivedColor = (received, ps) => {
+    const rec = parseFloat(received) || 0;
+    if (rec <= 0) return 'var(--text-dim)';
+    return ps === 'Paid' ? '#10b981' : '#f59e0b';
+  };
+  const getSettlementMeta = (inv, latest) => {
+    const received = parseFloat(latest?.receivedAmount) || 0;
+    const cf = summarizeInvoiceCashflow(inv);
+    if (received <= 0 && !cf.hasEntries) {
+      return { state: 'none', canSettle: false, label: 'Unpaid', color: '#ef4444', bg: 'rgba(239,68,68,0.1)', border: 'rgba(239,68,68,0.28)' };
+    }
+    if (cf.totalHeldByReps > 0) {
+      const firstHolder = Object.entries(cf.holderBalances).find(([, v]) => v > 0);
+      const label = firstHolder ? `Held: ${firstHolder[0]} ₹${Math.round(firstHolder[1]).toLocaleString('en-IN')}` : `Held ₹${Math.round(cf.totalHeldByReps).toLocaleString('en-IN')}`;
+      return { state: 'held', canSettle: true, label, color: '#f59e0b', bg: 'rgba(245,158,11,0.14)', border: 'rgba(245,158,11,0.38)' };
+    }
+    if (cf.hasEntries && cf.settledToCompany > 0) {
+      return { state: 'settled', canSettle: true, label: 'Settled ✓', color: '#10b981', bg: 'rgba(16,185,129,0.14)', border: 'rgba(16,185,129,0.35)' };
+    }
+    return { state: 'untracked', canSettle: true, label: 'Needs Settlement', color: '#f59e0b', bg: 'rgba(245,158,11,0.12)', border: 'rgba(245,158,11,0.35)' };
+  };
   const todayMs = useMemo(() => new Date(`${getLocalYmd()}T12:00:00`).getTime(), []);
   const getOpenAgeDays = (inv, latest) => {
     if ((latest?.paymentStatus || 'Pending') === 'Paid') return 0;
@@ -447,6 +468,8 @@ export default function Invoices() {
             const pending = Math.max(0, total - received);
             const ps = latest.paymentStatus || 'Pending';
             const openDays = getOpenAgeDays(inv, latest);
+            const recColor = getReceivedColor(received, ps);
+            const settleMeta = getSettlementMeta(inv, latest);
 
             return (
               <div 
@@ -458,6 +481,11 @@ export default function Invoices() {
                   flexDirection: 'column',
                   gap: '0.65rem',
                   borderLeft: `4px solid ${payColor(ps)}`,
+                  background: ps === 'Paid'
+                    ? 'rgba(16,185,129,0.04)'
+                    : ps === 'Partial'
+                      ? 'rgba(245,158,11,0.05)'
+                      : 'rgba(239,68,68,0.03)',
                 }}
               >
                 {/* Header: Invoice # + Date + WhatsApp */}
@@ -501,6 +529,19 @@ export default function Invoices() {
                       {openDays > 0 && (
                         <span style={{ fontSize: '0.62rem', fontWeight: 700, padding: '2px 6px', borderRadius: 999, background: 'rgba(245,158,11,0.14)', color: '#fbbf24', border: '1px solid rgba(245,158,11,0.35)' }}>
                           {openDays}d open
+                        </span>
+                      )}
+                      {settleMeta.canSettle && (
+                        <span style={{
+                          fontSize: '0.62rem',
+                          fontWeight: 800,
+                          padding: '2px 7px',
+                          borderRadius: 999,
+                          background: settleMeta.bg,
+                          color: settleMeta.color,
+                          border: `1px solid ${settleMeta.border}`,
+                        }}>
+                          {settleMeta.label}
                         </span>
                       )}
                       {hasVersions && (
@@ -585,7 +626,7 @@ export default function Invoices() {
                   </div>
                   <div>
                     <div style={{ fontSize: '0.65rem', color: 'var(--text-dim)', fontWeight: 700 }}>RECEIVED</div>
-                    <div style={{ fontWeight: 800, fontSize: '0.95rem', color: '#10b981' }}>₹{received.toLocaleString()}</div>
+                    <div style={{ fontWeight: 800, fontSize: '0.95rem', color: recColor }}>₹{received.toLocaleString()}</div>
                   </div>
                   <div>
                     <div style={{ fontSize: '0.65rem', color: 'var(--text-dim)', fontWeight: 700 }}>BALANCE</div>
@@ -600,7 +641,7 @@ export default function Invoices() {
                     <select 
                       value={ps} 
                       onChange={e => handlePaymentStatus(inv.invoiceNumber, e.target.value)}
-                      style={{ fontSize: '0.82rem', padding: '0.45rem 0.6rem', minHeight: 36 }}
+                      style={{ fontSize: '0.82rem', padding: '0.45rem 0.6rem', minHeight: 36, color: payColor(ps), fontWeight: 800, borderColor: `${payColor(ps)}55` }}
                     >
                       <option value="Pending">Pending</option>
                       <option value="Partial">Partial</option>
@@ -655,14 +696,24 @@ export default function Invoices() {
                   >
                     <Eye size={13} /> View / Print
                   </button>
-                  <button
-                    className="btn btn-secondary"
-                    onClick={() => setCashflowInvoiceNo(inv.invoiceNumber)}
-                    style={{ padding: '0.45rem 0.65rem', fontSize: '0.76rem', minHeight: 34, gap: 4, color: summarizeInvoiceCashflow(inv).totalHeldByReps > 0 ? '#fbbf24' : '#10b981' }}
-                    title="Payment & Company Settlement"
-                  >
-                    <Wallet size={13} /> Settle
-                  </button>
+                  {settleMeta.canSettle && (
+                    <button
+                      className="btn btn-secondary"
+                      onClick={() => setCashflowInvoiceNo(inv.invoiceNumber)}
+                      style={{
+                        padding: '0.45rem 0.65rem',
+                        fontSize: '0.76rem',
+                        minHeight: 34,
+                        gap: 4,
+                        color: settleMeta.color,
+                        borderColor: settleMeta.border,
+                        background: settleMeta.bg,
+                      }}
+                      title={settleMeta.label}
+                    >
+                      <Wallet size={13} /> {settleMeta.state === 'settled' ? 'Settled' : 'Settle'}
+                    </button>
+                  )}
                   <button 
                     className="btn btn-secondary" 
                     onClick={() => setDuplicateInvoice(inv)}
@@ -731,7 +782,7 @@ export default function Invoices() {
           <thead>
             <tr>
               <th>Invoice #</th><th>Date</th><th>Customer</th><th>Contact</th><th>City</th>
-              <th>Amount</th><th>Received</th><th style={{ minWidth: 96 }}>Payment</th><th style={{ minWidth: 112 }}>Delivery</th><th style={{ minWidth: 125 }}>Sales Rep</th><th>Status</th><th>Actions</th>
+              <th>Amount</th><th>Received</th><th style={{ minWidth: 96 }}>Payment</th><th style={{ minWidth: 112 }}>Delivery</th><th style={{ minWidth: 125 }}>Sales Rep</th><th>Settlement</th><th>Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -743,6 +794,10 @@ export default function Invoices() {
               const hasVersions = (inv.versions?.length || 0) > 1;
               const isExpanded = expandedVersions.has(inv.invoiceNumber);
               const openDays = getOpenAgeDays(inv, latest);
+              const ps = latest.paymentStatus || 'Pending';
+              const recAmt = parseFloat(latest.receivedAmount) || 0;
+              const recColor = getReceivedColor(recAmt, ps);
+              const settleMeta = getSettlementMeta(inv, latest);
 
               return (
                 <React.Fragment key={inv.invoiceNumber}>
@@ -786,7 +841,7 @@ export default function Invoices() {
                     <td style={{ fontSize: '0.8rem', color: 'var(--text-dim)' }}>{inv.customerContact || '—'}</td>
                     <td style={{ fontSize: '0.8rem', color: 'var(--text-dim)' }}>{inv.customerCity || '—'}</td>
                     <td style={{ fontWeight: 700 }}>₹{(latest.totalAmount || 0).toLocaleString()}</td>
-                    <td style={{ fontWeight: 700, color: '#10b981' }}>₹{(latest.receivedAmount || 0).toLocaleString()}</td>
+                    <td style={{ fontWeight: 700, color: recColor }}>₹{recAmt.toLocaleString()}</td>
                     <td style={{ minWidth: 96 }}>
                       <select className="table-inline-select" value={latest.paymentStatus || 'Pending'}
                         onChange={e => handlePaymentStatus(inv.invoiceNumber, e.target.value)}
@@ -825,21 +880,46 @@ export default function Invoices() {
                         teamMembers={teamMembers}
                       />
                     </td>
-                    <td><span className="badge" style={{ background: 'var(--bg-input)', color: 'var(--text-dim)' }}>{latest.status || 'Active'}</span></td>
+                    <td>
+                      {settleMeta.canSettle ? (
+                        <button
+                          type="button"
+                          onClick={() => setCashflowInvoiceNo(inv.invoiceNumber)}
+                          style={{
+                            fontSize: '0.7rem',
+                            fontWeight: 700,
+                            padding: '2px 8px',
+                            borderRadius: 999,
+                            cursor: 'pointer',
+                            background: settleMeta.bg,
+                            color: settleMeta.color,
+                            border: `1px solid ${settleMeta.border}`,
+                            whiteSpace: 'nowrap',
+                          }}
+                          title="Open Cashflow & Settlement"
+                        >
+                          {settleMeta.label}
+                        </button>
+                      ) : (
+                        <span style={{ fontSize: '0.7rem', color: 'var(--text-dim)' }}>—</span>
+                      )}
+                    </td>
                     <td>
                       <div style={{ display: 'flex', gap: 2 }}>
                         <button className="btn-icon" style={{ color: 'var(--primary)', minWidth: 28, minHeight: 28 }} title="View"
                           onClick={() => setViewInvoice({ ...inv, _editMode: false, initialVersion: Math.max(0, (inv.versions?.length || 1) - 1) })}>
                           <Eye size={14} />
                         </button>
-                        <button
-                          className="btn-icon"
-                          style={{ color: summarizeInvoiceCashflow(inv).totalHeldByReps > 0 ? '#f59e0b' : '#10b981', minWidth: 28, minHeight: 28 }}
-                          title="Cashflow & Company Settlement"
-                          onClick={() => setCashflowInvoiceNo(inv.invoiceNumber)}
-                        >
-                          <Wallet size={14} />
-                        </button>
+                        {settleMeta.canSettle && (
+                          <button
+                            className="btn-icon"
+                            style={{ color: settleMeta.color, minWidth: 28, minHeight: 28 }}
+                            title={settleMeta.label}
+                            onClick={() => setCashflowInvoiceNo(inv.invoiceNumber)}
+                          >
+                            <Wallet size={14} />
+                          </button>
+                        )}
                         <button className="btn-icon" style={{ color: '#25d366', minWidth: 28, minHeight: 28 }} title="Share Proforma Invoice PDF on WhatsApp"
                           onClick={() => setViewInvoice({ ...inv, _editMode: false, initialVersion: Math.max(0, (inv.versions?.length || 1) - 1), autoSharePdf: true })}>
                           <MessageCircle size={14} />

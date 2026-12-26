@@ -27,6 +27,7 @@ import { parseFlexibleDateMs, summarizeCustomerFinancials, getNotesForCustomer }
 import { getSalesTeamMembers, getSalesPersonEntries } from '../utils/salesTeam';
 import { shareOrDownloadBlobFile } from '../utils/exportReports';
 import { safeOpenExternalUrl } from '../utils/security';
+import { summarizeInvoiceCashflow } from '../utils/paymentSettlement';
 import { useEscapeClose } from '../hooks/useModalBackHistory';
 const InvoiceModal = lazy(() => import('./InvoiceModal'));
 const InvoiceCashflowModal = lazy(() => import('./InvoiceCashflowModal'));
@@ -799,9 +800,16 @@ export default function Customer360({ customer, onClose }) {
                           <button className="btn-icon" style={{ minWidth: 24, minHeight: 24, color: 'var(--primary)' }} title="View / Print" onClick={() => setViewInvoice(inv)}>
                             <Eye size={12} />
                           </button>
-                          <button className="btn-icon" style={{ minWidth: 24, minHeight: 24, color: '#10b981' }} title="Cashflow & Settlement" onClick={() => setCashflowInvoiceNo(inv.invoiceNumber)}>
-                            <Wallet size={12} />
-                          </button>
+                          {(received > 0 || (inv.cashflowEntries?.length > 0)) && (() => {
+                            const cfSum = summarizeInvoiceCashflow(inv);
+                            const color = cfSum.totalHeldByReps > 0 ? '#f59e0b' : (cfSum.hasEntries && cfSum.settledToCompany > 0 ? '#10b981' : '#f59e0b');
+                            const title = cfSum.totalHeldByReps > 0 ? `Held by Rep: ₹${cfSum.totalHeldByReps}` : (cfSum.hasEntries && cfSum.settledToCompany > 0 ? 'Settled to Company ✓' : 'Needs Settlement Log');
+                            return (
+                              <button className="btn-icon" style={{ minWidth: 24, minHeight: 24, color }} title={title} onClick={() => setCashflowInvoiceNo(inv.invoiceNumber)}>
+                                <Wallet size={12} />
+                              </button>
+                            );
+                          })()}
                           <button className="btn-icon" style={{ minWidth: 24, minHeight: 24, color: '#25d366' }} title="Share PDF on WhatsApp" onClick={() => setViewInvoice({ ...inv, autoSharePdf: true })}>
                             <Share2 size={12} />
                           </button>

@@ -6,7 +6,7 @@ import { getLocalYmd, normalizeDeliveryStatus, getWhatsAppLink } from '../utils/
 import { sanitizeSpreadsheetCell, safeOpenExternalUrl } from '../utils/security';
 import { downloadBlobFile } from '../utils/exportReports';
 import { buildPaymentReminderMessage } from '../utils/paymentReminder';
-import { computeGlobalCashflowSummary, summarizeInvoiceCashflow } from '../utils/paymentSettlement';
+import { computeGlobalCashflowSummary, summarizeInvoiceCashflow, computeInvoicesGlobalKpis } from '../utils/paymentSettlement';
 import { getSalesTeamMembers, getInvoiceSalesPerson, hasSalesPerson, parseInvoiceYmd } from '../utils/salesTeam';
 import { createProductResolver } from '../utils/productIntelligence';
 import { useModalBackHistory } from '../hooks/useModalBackHistory';
@@ -250,54 +250,17 @@ export default function Invoices() {
     return diff >= 7 ? diff : 0;
   };
 
-  const filteredSummary = useMemo(() => {
-    let confirmedBilled = 0;
-    let confirmedCount = 0;
-    let confirmedDue = 0;
-    let openQuotesTotal = 0;
-    let quoteCount = 0;
-    let received = 0;
-    let settledToCompany = 0;
-    let heldByReps = 0;
-    let repDeductions = 0;
+  const globalKpis = useMemo(
+    () => computeInvoicesGlobalKpis(invoiceHistory),
+    [invoiceHistory]
+  );
 
-    filtered.forEach(inv => {
+  const filteredTableTotal = useMemo(() => Math.round(
+    filtered.reduce((sum, inv) => {
       const lat = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
-      const tot = parseFloat(lat?.totalAmount) || 0;
-      const rec = parseFloat(lat?.receivedAmount) || 0;
-      const ps = lat?.paymentStatus || 'Pending';
-      const isConfirmed = ps === 'Paid' || ps === 'Partial' || rec > 0;
-      const cf = summarizeInvoiceCashflow(inv);
-
-      received += rec;
-      settledToCompany += cf.settledToCompany || 0;
-      heldByReps += cf.totalHeldByReps || 0;
-      repDeductions += cf.repDeductions || 0;
-
-      if (isConfirmed) {
-        confirmedCount++;
-        confirmedBilled += tot;
-        confirmedDue += cf.customerBalanceDue ?? Math.max(0, tot - rec);
-      } else {
-        quoteCount++;
-        openQuotesTotal += tot;
-      }
-    });
-
-    return {
-      count: filtered.length,
-      confirmedCount,
-      quoteCount,
-      confirmedBilled: Math.round(confirmedBilled),
-      openQuotesTotal: Math.round(openQuotesTotal),
-      received: Math.round(received),
-      settledToCompany: Math.round(settledToCompany),
-      heldByReps: Math.round(heldByReps),
-      repDeductions: Math.round(repDeductions),
-      unsettledCollected: Math.max(0, Math.round(received - settledToCompany - repDeductions)),
-      confirmedDue: Math.max(0, Math.round(confirmedDue)),
-    };
-  }, [filtered]);
+      return sum + (parseFloat(lat?.totalAmount) || 0);
+    }, 0)
+  ), [filtered]);
 
   const sendPaymentReminder = (inv, latest) => {
     const phone = inv.customerContact || inv.contact || '';
@@ -360,111 +323,42 @@ export default function Invoices() {
         </div>
       </div>
 
-      {/* Filtered Totals Summary Strip (Context-aware for Settlement, Unpaid, vs Billing views) */}
-      {(settlementFilter === 'needs_settlement' || settlementFilter === 'settled' || heldByFilter !== 'all') ? (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(155px, 100%), 1fr))', gap: '0.6rem', marginBottom: '0.9rem' }}>
-          <div className="glass-card" style={{ padding: '0.6rem 0.8rem', borderLeft: '3px solid #38bdf8' }}>
-            <div style={{ fontSize: '0.62rem', color: 'var(--text-dim)', fontWeight: 700, textTransform: 'uppercase' }}>Actual Billed ({filteredSummary.count})</div>
-            <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#38bdf8' }}>₹{filteredSummary.confirmedBilled.toLocaleString('en-IN')}</div>
-            <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)', marginTop: 2 }}>
-              {filteredSummary.count} invoice{filteredSummary.count !== 1 ? 's' : ''} in {settlementFilter === 'settled' ? 'Settled' : 'Settlement'} view
-            </div>
-          </div>
-          <div className="glass-card" style={{ padding: '0.6rem 0.8rem', borderLeft: '3px solid var(--primary)' }}>
-            <div style={{ fontSize: '0.62rem', color: 'var(--text-dim)', fontWeight: 700, textTransform: 'uppercase' }}>Received from Buyers</div>
-            <div style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--text-main)' }}>₹{filteredSummary.received.toLocaleString('en-IN')}</div>
-            <div style={{ fontSize: '0.66rem', color: filteredSummary.confirmedDue > 0 ? '#ef4444' : 'var(--text-dim)', marginTop: 2 }}>
-              {filteredSummary.confirmedDue > 0 ? `Customer Balance Due: ₹${filteredSummary.confirmedDue.toLocaleString('en-IN')}` : 'Full billed amount received'}
-            </div>
-          </div>
-          <div className="glass-card" style={{ padding: '0.6rem 0.8rem', borderLeft: '3px solid #10b981' }}>
-            <div style={{ fontSize: '0.62rem', color: 'var(--text-dim)', fontWeight: 700, textTransform: 'uppercase' }}>Settled to Company</div>
-            <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#10b981' }}>₹{filteredSummary.settledToCompany.toLocaleString('en-IN')}</div>
-            <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)', marginTop: 2 }}>
-              {filteredSummary.repDeductions > 0 ? `Courier / Exp Deducted: ₹${filteredSummary.repDeductions.toLocaleString('en-IN')}` : 'Deposited in company A/c'}
-            </div>
-          </div>
-          <div className="glass-card" style={{ padding: '0.6rem 0.8rem', borderLeft: `3px solid ${filteredSummary.unsettledCollected > 0 ? '#f59e0b' : '#10b981'}` }}>
-            <div style={{ fontSize: '0.62rem', color: 'var(--text-dim)', fontWeight: 700, textTransform: 'uppercase' }}>Pending to Settle</div>
-            <div style={{ fontSize: '1.05rem', fontWeight: 800, color: filteredSummary.unsettledCollected > 0 ? '#f59e0b' : '#10b981' }}>
-              ₹{filteredSummary.unsettledCollected.toLocaleString('en-IN')}
-            </div>
-            <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)', marginTop: 2 }}>
-              {filteredSummary.unsettledCollected > 0
-                ? (filteredSummary.heldByReps > 0 ? `Held by reps: ₹${filteredSummary.heldByReps.toLocaleString('en-IN')}` : 'Needs deposit / log to company')
-                : 'All settled to company ✓'}
-            </div>
+      {/* Permanent Global KPI Cards (always calculated across ALL invoices) */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(155px, 100%), 1fr))', gap: '0.6rem', marginBottom: '0.9rem' }}>
+        <div className="glass-card" style={{ padding: '0.6rem 0.8rem', borderLeft: '3px solid #38bdf8' }}>
+          <div style={{ fontSize: '0.62rem', color: 'var(--text-dim)', fontWeight: 700, textTransform: 'uppercase' }}>Total Collected</div>
+          <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#38bdf8' }}>₹{globalKpis.totalCollected.toLocaleString('en-IN')}</div>
+          <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)', marginTop: 2 }}>
+            {globalKpis.paidCount} paid invoice{globalKpis.paidCount !== 1 ? 's' : ''}
           </div>
         </div>
-      ) : payFilter === 'Pending' ? (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(155px, 100%), 1fr))', gap: '0.6rem', marginBottom: '0.9rem' }}>
-          <div className="glass-card" style={{ padding: '0.6rem 0.8rem', borderLeft: '3px solid #38bdf8' }}>
-            <div style={{ fontSize: '0.62rem', color: 'var(--text-dim)', fontWeight: 700, textTransform: 'uppercase' }}>Showing</div>
-            <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#38bdf8' }}>
-              {filteredSummary.count} unpaid quote{filteredSummary.count !== 1 ? 's' : ''}
-            </div>
-            <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)', marginTop: 2 }}>
-              Awaiting customer payment
-            </div>
-          </div>
-          <div className="glass-card" style={{ padding: '0.6rem 0.8rem', borderLeft: '3px solid #f59e0b' }}>
-            <div style={{ fontSize: '0.62rem', color: 'var(--text-dim)', fontWeight: 700, textTransform: 'uppercase' }}>Unpaid / Pending Value</div>
-            <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#f59e0b' }}>₹{filteredSummary.openQuotesTotal.toLocaleString('en-IN')}</div>
-            <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)', marginTop: 2 }}>
-              Open proforma quotes
-            </div>
-          </div>
-          <div className="glass-card" style={{ padding: '0.6rem 0.8rem', borderLeft: `3px solid ${filteredSummary.received > 0 ? '#10b981' : 'var(--glass-border)'}` }}>
-            <div style={{ fontSize: '0.62rem', color: 'var(--text-dim)', fontWeight: 700, textTransform: 'uppercase' }}>Collected</div>
-            <div style={{ fontSize: '1.05rem', fontWeight: 800, color: filteredSummary.received > 0 ? '#10b981' : 'var(--text-dim)' }}>
-              ₹{filteredSummary.received.toLocaleString('en-IN')}
-            </div>
-            <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)', marginTop: 2 }}>
-              {filteredSummary.received > 0 ? 'Partial payments received' : 'No payment received yet'}
-            </div>
-          </div>
-          <div className="glass-card" style={{ padding: '0.6rem 0.8rem', borderLeft: '3px solid #ef4444' }}>
-            <div style={{ fontSize: '0.62rem', color: 'var(--text-dim)', fontWeight: 700, textTransform: 'uppercase' }}>Balance to Collect</div>
-            <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#ef4444' }}>
-              ₹{Math.max(0, filteredSummary.openQuotesTotal - filteredSummary.received).toLocaleString('en-IN')}
-            </div>
-            <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)', marginTop: 2 }}>
-              Pending from customer{filteredSummary.count !== 1 ? 's' : ''}
-            </div>
+        <div className="glass-card" style={{ padding: '0.6rem 0.8rem', borderLeft: '3px solid #10b981' }}>
+          <div style={{ fontSize: '0.62rem', color: 'var(--text-dim)', fontWeight: 700, textTransform: 'uppercase' }}>Settled to Company</div>
+          <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#10b981' }}>₹{globalKpis.settledToCompany.toLocaleString('en-IN')}</div>
+          <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)', marginTop: 2 }}>
+            {globalKpis.settledCount} invoice{globalKpis.settledCount !== 1 ? 's' : ''} settled
           </div>
         </div>
-      ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(155px, 100%), 1fr))', gap: '0.6rem', marginBottom: '0.9rem' }}>
-          <div className="glass-card" style={{ padding: '0.6rem 0.8rem', borderLeft: '3px solid #38bdf8' }}>
-            <div style={{ fontSize: '0.62rem', color: 'var(--text-dim)', fontWeight: 700, textTransform: 'uppercase' }}>Showing</div>
-            <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#38bdf8' }}>{filteredSummary.count} invoice{filteredSummary.count !== 1 ? 's' : ''}</div>
-            <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)', marginTop: 2 }}>
-              {filteredSummary.confirmedCount} Confirmed · {filteredSummary.quoteCount} Unpaid Quotes
-            </div>
+        <div className="glass-card" style={{ padding: '0.6rem 0.8rem', borderLeft: `3px solid ${globalKpis.needToSettle > 0 ? '#f59e0b' : '#10b981'}` }}>
+          <div style={{ fontSize: '0.62rem', color: 'var(--text-dim)', fontWeight: 700, textTransform: 'uppercase' }}>Need to Settle</div>
+          <div style={{ fontSize: '1.05rem', fontWeight: 800, color: globalKpis.needToSettle > 0 ? '#f59e0b' : '#10b981' }}>
+            ₹{globalKpis.needToSettle.toLocaleString('en-IN')}
           </div>
-          <div className="glass-card" style={{ padding: '0.6rem 0.8rem', borderLeft: '3px solid var(--primary)' }}>
-            <div style={{ fontSize: '0.62rem', color: 'var(--text-dim)', fontWeight: 700, textTransform: 'uppercase' }}>Confirmed Sales</div>
-            <div style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--text-main)' }}>₹{filteredSummary.confirmedBilled.toLocaleString('en-IN')}</div>
-            <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)', marginTop: 2 }}>
-              {filteredSummary.openQuotesTotal > 0 ? `Open Quotes: ₹${filteredSummary.openQuotesTotal.toLocaleString('en-IN')}` : 'No unpaid quotes in view'}
-            </div>
-          </div>
-          <div className="glass-card" style={{ padding: '0.6rem 0.8rem', borderLeft: '3px solid #10b981' }}>
-            <div style={{ fontSize: '0.62rem', color: 'var(--text-dim)', fontWeight: 700, textTransform: 'uppercase' }}>Collected</div>
-            <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#10b981' }}>₹{filteredSummary.received.toLocaleString('en-IN')}</div>
-            <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)', marginTop: 2 }}>
-              In Co.: ₹{filteredSummary.settledToCompany.toLocaleString('en-IN')} · To Settle: ₹{filteredSummary.unsettledCollected.toLocaleString('en-IN')}
-            </div>
-          </div>
-          <div className="glass-card" style={{ padding: '0.6rem 0.8rem', borderLeft: `3px solid ${filteredSummary.confirmedDue > 0 ? '#ef4444' : '#10b981'}` }}>
-            <div style={{ fontSize: '0.62rem', color: 'var(--text-dim)', fontWeight: 700, textTransform: 'uppercase' }}>Order Balance Due</div>
-            <div style={{ fontSize: '1.05rem', fontWeight: 800, color: filteredSummary.confirmedDue > 0 ? '#ef4444' : '#10b981' }}>₹{filteredSummary.confirmedDue.toLocaleString('en-IN')}</div>
-            <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)', marginTop: 2 }}>
-              {filteredSummary.confirmedDue > 0 ? 'Pending on partial orders' : 'All confirmed orders paid'}
-            </div>
+          <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)', marginTop: 2 }}>
+            {globalKpis.needsSettlementCount} invoice{globalKpis.needsSettlementCount !== 1 ? 's' : ''} pending deposit
+            {globalKpis.repDeductions > 0 ? ` · ₹${globalKpis.repDeductions.toLocaleString('en-IN')} deducted` : ''}
           </div>
         </div>
-      )}
+        <div className="glass-card" style={{ padding: '0.6rem 0.8rem', borderLeft: `3px solid ${globalKpis.unpaidByCustomers > 0 ? '#ef4444' : '#10b981'}` }}>
+          <div style={{ fontSize: '0.62rem', color: 'var(--text-dim)', fontWeight: 700, textTransform: 'uppercase' }}>Unpaid by Customers</div>
+          <div style={{ fontSize: '1.05rem', fontWeight: 800, color: globalKpis.unpaidByCustomers > 0 ? '#ef4444' : '#10b981' }}>
+            ₹{globalKpis.unpaidByCustomers.toLocaleString('en-IN')}
+          </div>
+          <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)', marginTop: 2 }}>
+            {globalKpis.unpaidCount} invoice{globalKpis.unpaidCount !== 1 ? 's' : ''} awaiting payment
+          </div>
+        </div>
+      </div>
 
       {/* Multi-hop Cashflow & Company Settlement Tracker */}
       {(showSettlementPanel || heldByFilter !== 'all') && (
@@ -702,6 +596,14 @@ export default function Invoices() {
           ))}
           <option value="__unassigned__">Unassigned Only</option>
         </select>
+      </div>
+
+      {/* Concise Filter Summary Line */}
+      <div style={{ fontSize: '0.78rem', color: 'var(--text-dim)', marginBottom: '0.75rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.4rem' }}>
+        <span>
+          Showing <strong style={{ color: 'var(--text-main)' }}>{filtered.length}</strong> of <strong style={{ color: 'var(--text-main)' }}>{invoiceHistory.length}</strong> invoices
+          {' · '}Table total: <strong style={{ color: 'var(--primary)' }}>₹{filteredTableTotal.toLocaleString('en-IN')}</strong>
+        </span>
       </div>
 
       {/* ── MOBILE TOUCH CARDS (Invoices) ── */}

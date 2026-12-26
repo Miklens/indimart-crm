@@ -223,3 +223,62 @@ export function computeGlobalCashflowSummary(invoiceHistory = []) {
     allTransactions,
   };
 }
+
+/**
+ * Compute fixed global KPIs across ALL invoices so top cards never change when switching tabs.
+ * Guarantees:
+ *  - paidCount + unpaidCount === totalCount
+ *  - settledCount + needsSettlementCount === paidCount
+ *  - settledToCompany + needToSettle + repDeductions === totalCollected (when totalCollected >= settledToCompany + repDeductions)
+ */
+export function computeInvoicesGlobalKpis(invoiceHistory = []) {
+  const list = Array.isArray(invoiceHistory) ? invoiceHistory.filter(Boolean) : [];
+  let totalCollected = 0;
+  let settledToCompany = 0;
+  let repDeductions = 0;
+  let unpaidByCustomers = 0;
+  let paidCount = 0;
+  let unpaidCount = 0;
+  let settledCount = 0;
+  let needsSettlementCount = 0;
+
+  list.forEach(inv => {
+    const latest = inv.versions?.length ? inv.versions[inv.versions.length - 1] : inv;
+    const tot = Math.max(0, parseFloat(latest?.totalAmount ?? inv.totalAmount) || 0);
+    const rec = Math.max(0, parseFloat(latest?.receivedAmount ?? inv.receivedAmount) || 0);
+    const cf = summarizeInvoiceCashflow(inv);
+
+    if (rec <= 0 && !cf.hasEntries) {
+      unpaidCount++;
+      unpaidByCustomers += tot;
+    } else {
+      paidCount++;
+      totalCollected += rec;
+      settledToCompany += cf.settledToCompany || 0;
+      repDeductions += cf.repDeductions || 0;
+      if (cf.hasEntries && cf.totalHeldByReps === 0 && cf.settledToCompany > 0) {
+        settledCount++;
+      } else {
+        needsSettlementCount++;
+      }
+    }
+  });
+
+  const roundedCollected = Math.round(totalCollected);
+  const roundedSettled = Math.round(settledToCompany);
+  const roundedDeductions = Math.round(repDeductions);
+  const needToSettle = Math.max(0, roundedCollected - roundedSettled - roundedDeductions);
+
+  return {
+    totalCount: list.length,
+    totalCollected: roundedCollected,
+    settledToCompany: roundedSettled,
+    repDeductions: roundedDeductions,
+    needToSettle,
+    unpaidByCustomers: Math.round(unpaidByCustomers),
+    paidCount,
+    unpaidCount,
+    settledCount,
+    needsSettlementCount,
+  };
+}

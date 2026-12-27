@@ -9,6 +9,7 @@ import PwaInstallPrompt from './components/PwaInstallPrompt';
 import ErrorBoundary from './components/ErrorBoundary';
 import ConfirmDialogHost from './components/ConfirmDialogHost';
 import { appConfirm } from './utils/dialogBus';
+import { activatePendingSwUpdate, vibrateTap, setThemeColorMeta } from './utils/pwaInstall';
 import LoginPage from './pages/LoginPage';
 import TwoFactorGate from './components/TwoFactorGate';
 import { clearMfaTabSession, clearMfaTrustedPass, getLocalSecurityPrefs } from './services/mfaService';
@@ -251,7 +252,7 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut, onLock }) {
   ).length;
 
   const handleMobileNav = (id) => {
-    try { navigator.vibrate?.(8); } catch { /* ignore */ }
+    vibrateTap(8);
     if (id === 'settings') {
       openDrawerWithHistory(true);
     } else {
@@ -299,7 +300,7 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut, onLock }) {
     if (pullOffset >= 52 && !isPullRefreshing) {
       setIsPullRefreshing(true);
       setPullOffset(48);
-      try { navigator.vibrate?.(12); } catch { /* ignore */ }
+      vibrateTap(12);
       try {
         if (gsUrl) {
           await syncGmailLeadsNow({ silent: false, force: true });
@@ -316,15 +317,27 @@ function AuthenticatedShell({ theme, onThemeToggle, onSignOut, onLock }) {
   };
 
   useEffect(() => {
-    const onSwUpdate = () => {
-      showBanner('🔄 App update ready — reload to get the latest version.', 'info', {
+    const onSwUpdate = (e) => {
+      showBanner('🔄 App update ready — tap Reload to get the latest version.', 'info', {
         actionLabel: 'Reload App',
-        onAction: () => window.location.reload(),
+        onAction: () => activatePendingSwUpdate(e?.detail),
         sticky: true,
       });
     };
     window.addEventListener('app:sw-update', onSwUpdate);
     return () => window.removeEventListener('app:sw-update', onSwUpdate);
+  }, [showBanner]);
+
+  // Handle Web Share Target payloads (?share_text=... / ?share_title=...)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const shared = (params.get('share_text') || params.get('share_title') || params.get('share_url') || '').trim();
+    if (!shared) return;
+    try {
+      navigator.clipboard?.writeText(shared);
+    } catch { /* ignore */ }
+    showBanner(`📲 Shared text copied: "${shared.slice(0, 60)}${shared.length > 60 ? '…' : ''}"`, 'info');
+    window.history.replaceState(window.history.state, '', window.location.pathname);
   }, [showBanner]);
 
   const confirmAndSignOut = async () => {
@@ -578,10 +591,7 @@ export default function App() {
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     localStorage.setItem('indimart_theme', theme);
-    const metaTheme = document.querySelector('meta[name="theme-color"]');
-    if (metaTheme) {
-      metaTheme.setAttribute('content', theme === 'dark' ? '#070d18' : '#f8fafc');
-    }
+    setThemeColorMeta(theme);
   }, [theme]);
 
   const toggleTheme = () => setTheme(t => t === 'dark' ? 'light' : 'dark');

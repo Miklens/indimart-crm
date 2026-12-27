@@ -1,5 +1,5 @@
 /**
- * Offline-Resilient, Security-First PWA Service Worker for IndiaMART CRM
+ * Offline-Resilient, Security-First PWA Service Worker for IndiaMART CRM (v8)
  *
  * Security model:
  * - Caches static app shell (HTML shell, manifest, icons, and Vite JS/CSS bundles)
@@ -10,7 +10,7 @@
  *   IndexedDB persistentLocalCache and remain gated by Biometric / PIN / 2FA lock.
  */
 
-const SHELL_CACHE = 'indimart-shell-v7';
+const SHELL_CACHE = 'indimart-shell-v8';
 const CORE_SHELL_PATHS = [
   '/',
   '/index.html',
@@ -20,12 +20,13 @@ const CORE_SHELL_PATHS = [
   '/icon-192.png',
   '/icon-512.png',
   '/icon-maskable-512.png',
+  '/qrcode.min.js',
 ];
 
 function isImmutableStaticAsset(url) {
   if (url.origin !== self.location.origin) return false;
   if (url.pathname.startsWith('/assets/')) return true;
-  return CORE_SHELL_PATHS.includes(url.pathname) || url.pathname === '/qrcode.min.js';
+  return CORE_SHELL_PATHS.includes(url.pathname);
 }
 
 const OFFLINE_FALLBACK_HTML = `<!doctype html>
@@ -112,6 +113,52 @@ self.addEventListener('activate', (event) => {
     caches.keys()
       .then((names) => Promise.all(names.filter((n) => n !== SHELL_CACHE).map((n) => caches.delete(n))))
       .then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener('message', (event) => {
+  const data = event.data || {};
+  if (data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+    return;
+  }
+  if (data.type === 'GET_SW_STATUS' && event.ports?.[0]) {
+    caches.open(SHELL_CACHE)
+      .then((cache) => cache.keys())
+      .then((keys) => {
+        event.ports[0].postMessage({ version: SHELL_CACHE, cachedCount: keys.length });
+      })
+      .catch(() => {
+        event.ports[0].postMessage({ version: SHELL_CACHE, cachedCount: 0 });
+      });
+  }
+});
+
+self.addEventListener('sync', (event) => {
+  if (event.tag === 'indimart-crm-sync') {
+    event.waitUntil(
+      self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+        clients.forEach((client) => client.postMessage({ type: 'APP_BACKGROUND_SYNC' }));
+      })
+    );
+  }
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetUrl = event.notification?.data?.url || '/';
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+      for (const client of clients) {
+        if ('focus' in client) {
+          client.focus();
+          if (targetUrl !== '/' && 'navigate' in client) return client.navigate(targetUrl);
+          return client;
+        }
+      }
+      if (self.clients.openWindow) return self.clients.openWindow(targetUrl);
+      return null;
+    })
   );
 });
 
